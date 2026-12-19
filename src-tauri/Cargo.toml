@@ -1,0 +1,39 @@
+[package]
+name = "wardrobe"
+version = "0.1.0"
+description = "衣橱 · 私人衣帽间 — 本地优先的个人衣橱、自动抠图与今日着装桌面软件"
+authors = ["衣橱 Wardrobe"]
+edition = "2021"
+license = "MIT"
+default-run = "wardrobe"
+
+[lib]
+name = "wardrobe_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "wardrobe"
+path = "src/main.rs"
+
+[features]
+# 供 `cargo build --release --features custom-protocol` 内嵌前端资源；调试时不加也可运行
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+# 天气（Open-Meteo）与 AI 推荐（OpenAI 兼容接口）的网络请求；默认 TLS 为 rustls，无需系统 OpenSSL
+reqwest = { version = "0.13", features = ["json"] }
+
+[profile.release]
+codegen-units = 16
+lto = "thin"
+opt-level = "s"
+panic = "abort"
+strip = true

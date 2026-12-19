@@ -1,0 +1,15 @@
+# Rust / Tauri 构建产物（约 12 GB，不入库）
+/src-tauri/target/
+/src-tauri/gen/schemas/
+*.pdb
+
+# 本地工作记录与 AI 助手内部目录
+/.workbuddy/
+
+# 本地环境与临时文件
+.env
+.env.*
+*.tmp
+*.log
+.DS_Store
+Thumbs.db

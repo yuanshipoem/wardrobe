@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>衣橱 · 私人衣帽间 — MAISON WARDROBE</title>
+<meta name="description" content="衣橱 · 私人衣帽间：自动抠图、统一影调、编目收藏、今日着装与自定搭配。本地优先的高奢桌面衣橱。">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="stylesheet" href="styles.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#collection">跳到馆藏</a>
+
+<header class="masthead" data-tauri-drag-region>
+  <div class="head-left">
+    <a class="brand" href="#" id="brandHome" aria-label="衣橱 · 回到展厅">
+      <svg class="brand-mark" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+        <circle cx="24" cy="4.6" r="1" fill="currentColor"/>
+        <path d="M10 42.5V22.3C10 14.1 16.2 7.8 24 7.8s14 6.3 14 14.5v20.2" stroke="currentColor" stroke-width="1.1"/>
+        <path d="M4.5 42.5h39" stroke="currentColor" stroke-width="1.1"/>
+        <path d="M24 16.2c-1.75 0-3 1.18-3 2.75 0 1.15.72 1.98 1.9 2.42" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
+        <path d="M22.86 21.4 11.7 31.05c-.82.7-.34 2 .74 2h23.12c1.08 0 1.56-1.3.74-2L25.14 21.4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span class="brand-words">
+        <span class="brand-cn">衣橱</span>
+        <span class="brand-en">MAISON WARDROBE</span>
+      </span>
+    </a>
+    <span class="brand-sub" aria-hidden="true">私人衣帽间</span>
+  </div>
+  <nav class="nav" aria-label="主导航">
+    <button class="nav-btn is-active" data-nav="hall">展厅</button>
+    <button class="nav-btn" data-nav="look">今日着装</button>
+    <button class="nav-btn" data-nav="lab">存档室</button>
+    <button class="nav-btn" data-nav="archive">档案馆</button>
+  </nav>
+  <div class="head-right">
+    <span class="head-weather" id="headWeather">上海 <b>8°</b> 阴</span>
+    <button class="icon-btn" id="openSettings" type="button" aria-label="设置" title="设置">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="2.7" fill="none" stroke="currentColor" stroke-width="1"/><path d="M10 2.2v2.5M10 15.3v2.5M2.2 10h2.5M15.3 10h2.5M4.48 4.48l1.76 1.76M13.76 13.76l1.76 1.76M15.52 4.48l-1.76 1.76M6.24 13.76l-1.76 1.76" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg>
+    </button>
+    <button class="btn-add" id="openLabTop"><span>＋</span>入藏一件</button>
+    <div class="wincontrols" id="wincontrols" aria-label="窗口控制">
+      <button type="button" id="winMin" aria-label="最小化" title="最小化"><svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="5.5" width="10" height="1" fill="currentColor"/></svg></button>
+      <button type="button" id="winMax" aria-label="最大化" title="最大化 / 还原"><svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.6" y="1.6" width="8.8" height="8.8" fill="none" stroke="currentColor" stroke-width="1"/></svg></button>
+      <button type="button" class="wc-close" id="winClose" aria-label="关闭" title="关闭"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 1.5 10.5 10.5M10.5 1.5 1.5 10.5" stroke="currentColor" stroke-width="1" fill="none"/></svg></button>
+    </div>
+  </div>
+</header>
+
+<main class="shell">
+  <aside class="rail" id="rail" aria-label="索引与展区筛选"></aside>
+
+  <section class="stage" id="stage" aria-label="展厅">
+    <div class="catbar" id="catbar" aria-label="类别筛选"></div>
+
+    <section class="hero" id="hero" aria-label="今日着装">
+      <div class="hero-meta">
+        <span class="hm-left">SALON I — 今日着装 <em>Today's Edit</em></span>
+        <span class="hero-meta-right"><button type="button" class="link-journal" id="openJournalHero">穿着志 ↗</button><span id="heroDate">—</span></span>
+      </div>
+      <div class="hero-grid">
+        <div class="hero-copy" id="heroCopy">
+          <div class="hero-weather">
+            <span class="weather-temp" id="weatherTemp">08<span class="deg">°</span></span>
+            <div class="weather-meta">
+              <b id="weatherCond">阴 · 体感 5°</b>
+              <span id="weatherWhere">上海 / 周六 / 12.19</span>
+              <span id="weatherSummary">适合：羊毛 · 羊绒 · 短靴</span>
+            </div>
+          </div>
+          <h1 class="hero-title" id="heroTitle"></h1>
+          <p class="hero-note" id="heroNote"></p>
+          <div class="hero-pieces" id="heroPieces"></div>
+          <div class="hero-actions">
+            <button class="btn-main" id="btnRecord">今日着此套 <span>→</span></button>
+            <button class="btn-ghost" id="btnShuffle">更替一套 <span aria-hidden="true">↻</span></button>
+            <button class="btn-ghost btn-own" id="btnCustom" type="button">自定搭配 <span aria-hidden="true">✎</span></button>
+          </div>
+        </div>
+        <div class="hero-art" id="heroArt" aria-label="今日搭配">
+          <span class="ha-arch" aria-hidden="true"></span>
+          <span class="ha-vert" id="heroVert">LOOK 01 — WARDROBE 2026</span>
+          <div class="ha ha-card slot-0"><span class="ha-tag">N° 01</span><img alt=""></div>
+          <div class="ha ha-card slot-1"><span class="ha-tag">N° 02</span><img alt=""></div>
+          <div class="ha ha-card slot-2"><span class="ha-tag">N° 03</span><img alt=""></div>
+          <div class="ha ha-card slot-3"><span class="ha-tag">N° 04</span><img alt=""></div>
+          <span class="stamp" id="heroStamp">已着 · 12.19</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="collection" id="collection" aria-label="馆藏">
+      <div class="col-head">
+        <div class="col-title">
+          <h2>馆藏</h2>
+          <span class="col-en">The Collection</span>
+          <span class="col-count" id="colCount">—</span>
+        </div>
+        <div class="col-tools">
+          <label class="search" for="search">
+            <svg class="s-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg>
+            <input id="search" type="search" placeholder="搜名称 · 品牌 · 材质 · 颜色　按 / 聚焦" autocomplete="off" aria-label="搜索藏品">
+            <button type="button" id="clearSearch" aria-label="清空搜索" hidden>×</button>
+          </label>
+          <button class="sortbtn" id="sortBtn" type="button">策展顺序 ↓</button>
+        </div>
+      </div>
+      <div class="filter-note" id="filterNote"></div>
+      <div class="wall" id="wall"></div>
+      <footer class="stage-foot">
+        <span id="footLeft">衣橱 · 私人衣帽间 / MAISON WARDROBE — 2026 冬</span>
+        <span>照片仅在本机自动抠图与统一影调 · 数据只留在这台电脑 <i class="foot-ver" id="footVer">· v0.1.0</i></span>
+      </footer>
+    </section>
+  </section>
+
+  <aside class="labelpanel" id="labelPanel" aria-label="展签" aria-live="polite"></aside>
+</main>
+
+<!-- ============ LAB MODAL · 存档室 ============ -->
+<div class="modal" id="labModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="labTitle">
+  <div class="modal-panel lab-panel">
+    <div class="modal-bar">
+      <div class="modal-title" id="labTitle">存档室 <em>Archive Room</em></div>
+      <div class="steps" aria-hidden="true">
+        <b>01 原片</b><i>—</i><b class="hot">02 自动抠图 &amp; 影调</b><i>—</i><b>03 入藏编目</b>
+      </div>
+      <button class="modal-x" type="button" data-close aria-label="关闭存档室">×</button>
+    </div>
+    <div class="lab-body">
+      <div class="lab-left">
+        <div class="lab-eyebrow">Before — After　·　拖动中线，查看自动抠图</div>
+        <div class="compare is-empty" id="compare" role="slider" tabindex="0" aria-label="对比原片与自动抠图成片" aria-valuemin="0" aria-valuemax="100" aria-valuenow="52">
+          <div class="compare-after" id="compareAfter">
+            <img class="lab-cut fx-none" id="labCut" alt="自动抠图后的成片" draggable="false">
+          </div>
+          <div class="compare-before">
+            <img id="labRaw" alt="拍摄的原片" draggable="false">
+          </div>
+          <span class="cmp-tag before">原片 BEFORE</span>
+          <span class="cmp-tag after">成片 AFTER</span>
+          <i class="compare-bar" aria-hidden="true"></i>
+          <div class="compare-handle" id="compareHandle" aria-hidden="true">⇄</div>
+          <div class="scan" id="scanOverlay" aria-hidden="true"></div>
+          <div class="lab-drop" id="labDrop">
+            <div class="dz-no" aria-hidden="true">＋</div>
+            <div class="dz-h">把衣物照片置于此处</div>
+            <p class="dz-p">自动分离背景、补柔光投影、提取主色，并统一为同一影调。照片只在本机处理，不会上传。</p>
+            <div class="dz-btns">
+              <button type="button" class="dz-btn" id="pickPhoto">选择照片…</button>
+              <button type="button" class="dz-btn alt" id="tryDemo">用示例原片试览</button>
+            </div>
+          </div>
+        </div>
+        <input type="file" id="labFile" accept="image/*" hidden>
+        <div class="lab-controls">
+          <div class="lab-row">
+            <span class="ctrl-label">影调 TONE</span>
+            <div class="chips" id="labTones">
+              <button type="button" class="chip is-active" data-tone="none">原色</button>
+              <button type="button" class="chip" data-tone="warm">暖阳</button>
+              <button type="button" class="chip" data-tone="cool">冷雾</button>
+              <button type="button" class="chip" data-tone="mono">黑白</button>
+            </div>
+          </div>
+          <div class="lab-row">
+            <span class="ctrl-label">衬底 STAGE</span>
+            <div class="bg-dots" id="labBgs">
+              <button type="button" class="bgdot" data-bg="#F2EEE4" data-name="纸白" style="--c:#F2EEE4" aria-label="纸白衬底"></button>
+              <button type="button" class="bgdot is-active" data-bg="#D9DEE2" data-name="烟蓝" style="--c:#D9DEE2" aria-label="烟蓝衬底"></button>
+              <button type="button" class="bgdot" data-bg="#E7DBC1" data-name="香槟" style="--c:#E7DBC1" aria-label="香槟衬底"></button>
+              <button type="button" class="bgdot" data-bg="#E5D2CA" data-name="干玫瑰" style="--c:#E5D2CA" aria-label="干玫瑰衬底"></button>
+            </div>
+          </div>
+        </div>
+        <div class="credit">
+          <span class="ok"><i></i><b id="labStatus">等待原片</b></span>
+          <span id="labEngine">端侧处理 · 不上传云端</span>
+        </div>
+        <button type="button" class="btn-ai" id="labAiFill" disabled>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1.6 11.7 7 17 8.7 11.7 10.4 10 15.8 8.3 10.4 3 8.7 8.3 7 10 1.6Z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/><path d="M15.5 13.3 16.2 15.4 18.3 16.1 16.2 16.8 15.5 18.9 14.8 16.8 12.7 16.1 14.8 15.4 15.5 13.3Z" fill="currentColor"/></svg>
+          <span id="labAiLabel">AI 辅助识别编目</span>
+        </button>
+      </div>
+      <div class="lab-right">
+        <div class="lab-eyebrow">Auto Catalogue　·　自动编目</div>
+        <h3 class="lab-h">只差一个名字，<br>与一份<span class="mark">档案</span>。</h3>
+        <p class="lab-p">衣物已从原片里分离，并套用统一影调。品牌、材质与价格可以现在填写，也可入藏后再于展签中补全。</p>
+        <form class="lab-form" id="labForm" autocomplete="off">
+          <div class="fld-row">
+            <label class="fld"><span>名称 NAME *</span><input id="labName" type="text" maxlength="18" placeholder="如：驼色羊毛长大衣" spellcheck="false" required></label>
+            <label class="fld"><span>品牌 BRAND</span><input id="labBrand" type="text" maxlength="24" placeholder="如：ICICLE 之禾" spellcheck="false"></label>
+          </div>
+          <div class="fld"><span>类别 CATEGORY</span>
+            <div class="chips" id="labCats">
+              <button type="button" class="chip is-active" data-lcat="外套">外套</button>
+              <button type="button" class="chip" data-lcat="针织">针织</button>
+              <button type="button" class="chip" data-lcat="上装">上装</button>
+              <button type="button" class="chip" data-lcat="下装">下装</button>
+              <button type="button" class="chip" data-lcat="连衣裙">连衣裙</button>
+              <button type="button" class="chip" data-lcat="鞋履">鞋履</button>
+              <button type="button" class="chip" data-lcat="配饰">配饰</button>
+            </div>
+          </div>
+          <div class="fld-row">
+            <label class="fld"><span>材质 MATERIAL</span><input id="labMaterial" type="text" maxlength="24" placeholder="如：羊毛 100%" spellcheck="false"></label>
+            <label class="fld"><span>价格 PRICE (¥)</span><input id="labPrice" type="number" min="0" step="1" inputmode="decimal" placeholder="0"></label>
+          </div>
+          <label class="fld"><span>详细材质 COMPOSITION</span><textarea id="labDetail" rows="2" maxlength="160" placeholder="成分与工艺，如：面料 100% 精纺羊毛；里料 100% 铜氨纤维；克重 480g/m²" spellcheck="false"></textarea></label>
+          <div class="fld-row">
+            <div class="fld"><span>主色 COLOUR · 自动提取</span><div class="color-read" id="labColorRead"><i></i><span>—</span><em>—</em></div></div>
+            <div class="fld"><span>季节 SEASON</span>
+              <div class="chips" id="labSeasons">
+                <button type="button" class="chip is-active" data-lseason="秋冬">秋冬</button>
+                <button type="button" class="chip" data-lseason="春秋">春秋</button>
+                <button type="button" class="chip" data-lseason="四季">四季</button>
+              </div>
+            </div>
+          </div>
+          <div class="fld-row">
+            <label class="fld"><span>位置 PLACEMENT</span>
+              <div class="selwrap"><select id="labRoom"></select></div>
+            </label>
+            <label class="fld"><span>入藏时间 ACQUIRED</span><input id="labAcquired" type="text" maxlength="7" placeholder="2026.12" spellcheck="false"></label>
+          </div>
+          <div class="lab-meta" id="labMetaWrap"><i></i><span id="labMeta">等待照片…</span></div>
+          <button class="btn-hang" type="submit" id="labSubmit" disabled>纳入馆藏 <span>→</span></button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ EDIT MODAL · 编目 ============ -->
+<div class="modal" id="editModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="editTitle">
+  <div class="modal-panel edit-panel">
+    <div class="modal-bar">
+      <div class="modal-title" id="editTitle">编目 <em>Catalogue</em></div>
+      <div class="steps" aria-hidden="true"><b id="editNo">NO. 01</b></div>
+      <button class="modal-x" type="button" data-close aria-label="关闭编目">×</button>
+    </div>
+    <div class="edit-body">
+      <form id="editForm" autocomplete="off" novalidate>
+        <div class="edit-grid">
+          <div class="edit-preview">
+            <span class="th" id="edThumb"></span>
+            <p><b id="edPreviewName">—</b><span id="edPreviewMeta">—</span></p>
+          </div>
+          <div class="edit-sec">基本信息 / Identity</div>
+          <label class="fld"><span>名称 NAME *</span><input id="edName" maxlength="18" spellcheck="false"></label>
+          <label class="fld"><span>英文名 LATIN NAME</span><input id="edEn" maxlength="48" spellcheck="false"></label>
+          <label class="fld"><span>品牌 BRAND</span><input id="edBrand" maxlength="24" spellcheck="false"></label>
+          <div class="fld"><span>类别 CATEGORY</span><div class="chips" id="edCats"></div></div>
+          <div class="edit-sec">材质与价值 / Material &amp; Value</div>
+          <label class="fld"><span>材质 MATERIAL（短）</span><input id="edMaterial" maxlength="24" spellcheck="false"></label>
+          <label class="fld"><span>价格 PRICE (¥)</span><input id="edPrice" type="number" min="0" step="1" inputmode="decimal"></label>
+          <label class="fld full"><span>详细材质 COMPOSITION</span><textarea id="edDetail" rows="2" maxlength="160" spellcheck="false"></textarea></label>
+          <label class="fld"><span>入藏时间 ACQUIRED</span><input id="edAcquired" maxlength="7" placeholder="2023.11" spellcheck="false"></label>
+          <label class="fld"><span>购买渠道 BOUGHT AT</span><input id="edBought" maxlength="32" placeholder="如：上海 iapm 专柜" spellcheck="false"></label>
+          <div class="edit-sec">陈列与状态 / Placement</div>
+          <div class="fld"><span>季节 SEASON</span><div class="chips" id="edSeasons"></div></div>
+          <label class="fld"><span>位置 PLACEMENT</span><div class="selwrap"><select id="edRoom"></select></div></label>
+          <label class="fld"><span>洗护 CARE</span><input id="edCare" maxlength="32" spellcheck="false"></label>
+          <label class="fld"><span>备注 NOTE</span><input id="edNote" maxlength="32" spellcheck="false"></label>
+        </div>
+        <div class="edit-foot">
+          <div class="left"><button type="button" class="btn-line danger" id="edDelete">删除这件藏品</button></div>
+          <div class="right">
+            <button type="button" class="btn-line" data-close>取消</button>
+            <button type="submit" class="btn-ink">保存档案 <span>→</span></button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ============ STYLING MODAL · 自定今日着装 ============ -->
+<div class="modal" id="styleModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="styleTitle">
+  <div class="modal-panel style-panel">
+    <div class="modal-bar">
+      <div class="modal-title" id="styleTitle">自定着装 <em>Your Own Edit</em></div>
+      <div class="steps" aria-hidden="true"><b>馆藏任选 1–4 件 · 组成今天的着装</b></div>
+      <button class="modal-x" type="button" data-close aria-label="关闭自定着装">×</button>
+    </div>
+    <div class="style-body">
+      <div class="style-stage">
+        <div class="style-eyebrow">Look Board　·　今日造型板</div>
+        <div class="sp-grid" id="styleSlots"></div>
+        <label class="fld style-name"><span>这套的名字 NAME（选填）</span><input id="styleName" type="text" maxlength="16" placeholder="如：周五见客户、雨天不出错" spellcheck="false"></label>
+      </div>
+      <div class="style-pick">
+        <div class="style-eyebrow">From the Collection　·　从馆藏挑选</div>
+        <div class="style-pick-head">
+          <div class="chips" id="styleCats"></div>
+          <span class="pick-count" id="stylePickCount"></span>
+        </div>
+        <div class="pick-grid" id="pickGrid" role="group" aria-label="可选藏品"></div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <div class="left" id="styleSummary">尚未选择单品</div>
+      <div class="right">
+        <button type="button" class="btn-line" data-close>取消</button>
+        <button type="button" class="btn-ink" id="styleSubmit" disabled>今日着此套 <span>→</span></button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ SETTINGS MODAL · 设置 ============ -->
+<div class="modal" id="setModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+  <div class="modal-panel set-panel">
+    <div class="modal-bar">
+      <div class="modal-title" id="setTitle">设置 <em>Preferences</em></div>
+      <div class="steps" aria-hidden="true"><b>偏好只写入本机 wardrobe.json</b></div>
+      <button class="modal-x" type="button" data-close aria-label="关闭设置">×</button>
+    </div>
+    <div class="set-body">
+      <section class="set-sec">
+        <div class="set-sec-head">
+          <h3>环境手记 <em>Climate</em></h3>
+          <p>显示在「今日着装」顶部的天气与穿衣提示。开启自动获取后由 Open-Meteo 联网拉取，也可随时手动改写。</p>
+        </div>
+        <div class="set-controls">
+          <div class="set-row">
+            <span class="set-lbl">天气来源</span>
+            <div class="chips" id="setWeatherMode">
+              <button type="button" class="chip" data-wmode="auto" aria-pressed="true">自动获取 <em>ONLINE</em></button>
+              <button type="button" class="chip" data-wmode="manual" aria-pressed="false">手动填写 <em>OFFLINE</em></button>
+            </div>
+            <button type="button" class="btn-line" id="setFetchWeather">立即获取天气 ↻</button>
+          </div>
+          <div class="set-fields">
+            <label class="fld"><span>城市 CITY</span><input id="setCity" type="text" maxlength="12" placeholder="上海" spellcheck="false"></label>
+            <label class="fld"><span>天气 CONDITION</span><div class="selwrap"><select id="setCond"></select></div></label>
+            <label class="fld"><span>气温 °C</span><input id="setTemp" type="number" min="-30" max="50" step="1" inputmode="numeric"></label>
+            <label class="fld"><span>体感 °C</span><input id="setFeels" type="number" min="-30" max="50" step="1" inputmode="numeric"></label>
+          </div>
+          <p class="set-preview" id="setAmbientPreview">—</p>
+          <p class="set-src" id="setWeatherSrc">—</p>
+        </div>
+      </section>
+      <section class="set-sec">
+        <div class="set-sec-head">
+          <h3>入藏默认 <em>Intake Defaults</em></h3>
+          <p>存档室每次打开时预选的影调，以及展厅的默认排序。</p>
+        </div>
+        <div class="set-controls">
+          <div class="set-row"><span class="set-lbl">默认影调</span><div class="chips" id="setTones"></div></div>
+          <div class="set-row"><span class="set-lbl">馆藏排序</span><div class="chips" id="setSorts"></div></div>
+        </div>
+      </section>
+      <section class="set-sec">
+        <div class="set-sec-head">
+          <h3>智能造型 <em>Intelligence</em></h3>
+          <p>填入任意 OpenAI 兼容接口（OpenAI / DeepSeek / 通义 / 本地 Ollama 等）。启用后「今日着装」会读取你的衣橱与天气，由 AI 给出搭配提案；留空则使用内置离线推荐。</p>
+        </div>
+        <div class="set-controls">
+          <div class="set-row">
+            <span class="set-lbl">AI 推荐</span>
+            <div class="chips" id="setAiEnabled">
+              <button type="button" class="chip" data-ai="on" aria-pressed="false">启用 <em>ON</em></button>
+              <button type="button" class="chip" data-ai="off" aria-pressed="true">关闭 <em>OFF</em></button>
+            </div>
+            <button type="button" class="btn-line" id="setAiTest">测试连接 ↗</button>
+          </div>
+          <div class="set-fields set-fields-ai">
+            <label class="fld fld-wide"><span>接口地址 API BASE URL</span><input id="setAiBase" type="text" placeholder="https://api.openai.com/v1" spellcheck="false"></label>
+            <label class="fld fld-wide"><span>密钥 API KEY</span><input id="setAiKey" type="password" placeholder="sk-…（仅存本机）" spellcheck="false" autocomplete="off"></label>
+            <label class="fld"><span>模型 MODEL</span><input id="setAiModel" type="text" placeholder="gpt-4o-mini" spellcheck="false"></label>
+          </div>
+          <p class="set-preview" id="setAiHint">密钥只保存在本机 wardrobe.json，不会上传到任何第三方服务器。</p>
+        </div>
+      </section>
+      <section class="set-sec">
+        <div class="set-sec-head">
+          <h3>数据与备份 <em>Data</em></h3>
+          <p>照片与档案只保存在这台电脑。备份是一份带日期的 wardrobe.json 副本。</p>
+        </div>
+        <div class="set-controls">
+          <span class="set-lbl">数据目录 / DATA FOLDER</span>
+          <code class="set-dir" id="setDataDir">—</code>
+          <p class="set-counts" id="setDataCounts">—</p>
+          <div class="set-data-actions">
+            <button type="button" class="btn-line" id="setReveal">打开数据文件夹 ↗</button>
+            <button type="button" class="btn-line" id="setBackup">备份一份 wardrobe.json</button>
+          </div>
+        </div>
+      </section>
+      <section class="set-sec set-about">
+        <div class="set-sec-head">
+          <h3>关于 <em>Colophon</em></h3>
+        </div>
+        <div class="set-controls">
+          <div class="about-row">
+            <svg class="about-mark" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+              <circle cx="24" cy="4.6" r="1" fill="currentColor"/>
+              <path d="M10 42.5V22.3C10 14.1 16.2 7.8 24 7.8s14 6.3 14 14.5v20.2" stroke="currentColor" stroke-width="1.3"/>
+              <path d="M4.5 42.5h39" stroke="currentColor" stroke-width="1.3"/>
+              <path d="M24 16.2c-1.75 0-3 1.18-3 2.75 0 1.15.72 1.98 1.9 2.42" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+              <path d="M22.86 21.4 11.7 31.05c-.82.7-.34 2 .74 2h23.12c1.08 0 1.56-1.3.74-2L25.14 21.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <div class="about-words"><b>衣橱 · 私人衣帽间</b><em>MAISON WARDROBE</em></div>
+            <span class="about-ver" id="aboutVer">v0.1.0 · Tauri 2</span>
+          </div>
+          <p class="set-preview">离线字体：Noto Serif SC · Cormorant Garamond · Noto Sans SC · Archivo（SIL OFL）。自动抠图、影调与编目全部在本机完成，不上传云端。</p>
+        </div>
+      </section>
+    </div>
+    <div class="modal-foot">
+      <div class="left" id="setFootNote">修改后点「保存设置」生效</div>
+      <div class="right">
+        <button type="button" class="btn-line" data-close>取消</button>
+        <button type="button" class="btn-ink" id="setSave">保存设置 <span>→</span></button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ ARCHIVE MODAL · 档案馆 ============ -->
+<div class="modal" id="archModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="archTitle">
+  <div class="modal-panel arch-panel">
+    <div class="modal-bar">
+      <div class="modal-title" id="archTitle">档案馆 <em id="archSub">The Archive</em></div>
+      <div class="arch-tools">
+        <button class="btn-line" type="button" id="openJournal">穿着志 <span aria-hidden="true">↗</span></button>
+      </div>
+      <button class="modal-x" type="button" data-close aria-label="关闭档案馆">×</button>
+    </div>
+    <div class="arch-body" id="archBody"></div>
+  </div>
+</div>
+
+<!-- ============ JOURNAL MODAL · 穿着日志（可编辑） ============ -->
+<div class="modal" id="journalModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="journalTitle">
+  <div class="modal-panel journal-panel">
+    <div class="modal-bar">
+      <div class="modal-title" id="journalTitle">穿着志 <em>Wear Journal</em></div>
+      <div class="steps" aria-hidden="true"><b id="journalCount">—</b></div>
+      <button class="modal-x" type="button" data-close aria-label="关闭穿着志">×</button>
+    </div>
+    <div class="journal-body">
+      <div class="journal-head">
+        <div>
+          <h3>穿过什么，<span class="mark">一目了然</span>。</h3>
+          <p>每一天穿过的单品都记在这里。可补记、改日期、增删单品，统计会同步更新。</p>
+        </div>
+        <button type="button" class="btn-line" id="journalAdd">＋ 补记一天</button>
+      </div>
+      <div class="journal-list" id="journalList"></div>
+    </div>
+    <div class="modal-foot">
+      <div class="left" id="journalNote">删除记录会同步校正单品的穿着次数</div>
+      <div class="right"><button type="button" class="btn-ink" data-close>完成 <span>→</span></button></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ JOURNAL EDIT SUBMODAL · 编辑某一天 ============ -->
+<div class="modal modal-sub" id="journalEditModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="jeditTitle">
+  <div class="modal-panel jedit-panel">
+    <div class="modal-bar">
+      <div class="modal-title" id="jeditTitle">编辑这一天的着装 <em>Edit Entry</em></div>
+      <button class="modal-x" type="button" data-close aria-label="关闭编辑">×</button>
+    </div>
+    <div class="jedit-body">
+      <div class="jedit-row"><span class="set-lbl">日期 DATE</span><input id="jeditDate" type="date" class="jedit-date"></div>
+      <div class="jedit-row"><span class="set-lbl">当日单品 PIECES</span><span class="jedit-hint" id="jeditHint">点击缩略图移除</span></div>
+      <div class="jedit-picks" id="jeditPicks"></div>
+      <div class="jedit-row"><span class="set-lbl">添加单品 ADD</span></div>
+      <div class="jedit-add" id="jeditAdd"></div>
+      <div class="jedit-row jedit-danger-row"><button type="button" class="btn-line danger" id="jeditDelete">删除这一天</button></div>
+    </div>
+    <div class="modal-foot">
+      <div class="left" id="jeditNote">—</div>
+      <div class="right">
+        <button type="button" class="btn-line" data-close>取消</button>
+        <button type="button" class="btn-ink" id="jeditSave">保存 <span>→</span></button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<div class="fatal" id="fatal" role="alert">
+  <div>
+    <h1>衣橱没能打开</h1>
+    <p id="fatalMsg">读取本机数据时出错。</p>
+    <code id="fatalDetail"></code>
+  </div>
+</div>
+</body>
+</html>

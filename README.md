@@ -1,0 +1,355 @@
+# 衣橱 · 私人衣帽间 / MAISON WARDROBE
+
+> 把衣橱挂成一场私展的本地优先桌面软件。
+> **自动抠图 → 统一影调 → 编目收藏（品牌 / 材质 / 价格）→ 今日着装（内置推荐 / AI 推荐 / 自定）→ 可编辑的穿着志 → 档案馆**，带独立设置页。
+
+![version](https://img.shields.io/badge/version-0.1.0-96764B)
+![platform](https://img.shields.io/badge/platform-Windows-191510)
+![stack](https://img.shields.io/badge/stack-Tauri%202%20%2B%20Rust%20%2B%20vanilla%20JS-5E2027)
+![license](https://img.shields.io/badge/license-MIT-857B6C)
+
+界面采用静奢（quiet luxury）高定沙龙视觉系统：象牙纸底 `#F3F0E9`、墨 `#191510`、灰褐、古铜 `#96764B`、波尔多红 `#5E2027`，发丝线分隔、留白、圆形印章与细体宋 / 衬线排印；离线字体随包分发，不依赖任何在线资源。
+
+---
+
+## 目录
+
+1. [它是什么](#1-它是什么)
+2. [界面预览](#2-界面预览)
+3. [快速开始](#3-快速开始)
+4. [功能地图](#4-功能地图)
+5. [自动抠图与统一影调](#5-自动抠图与统一影调)
+6. [数据模型](#6-数据模型)
+7. [工程结构](#7-工程结构)
+8. [Tauri 命令与前后端通信](#8-tauri-命令与前后端通信)
+9. [测试](#9-测试)
+10. [说明与边界](#10-说明与边界)
+11. [开发工作流](#11-开发工作流)
+12. [许可与致谢](#12-许可与致谢)
+
+---
+
+## 1. 它是什么
+
+**衣橱 · MAISON WARDROBE**（`v0.1.0`）是一个 **Tauri 2 + Rust + 原生前端** 的 Windows 桌面软件，帮个人打理每天穿什么，并把衣橱当成一座私人博物馆来经营：
+
+- **本地优先**：无账号、无遥测，数据只落在本机 `%APPDATA%\cn.atelier.wardrobe\`。
+- **离线抠图**：内置纯 Rust、基于颜色与边缘的透明底抠图引擎，不下载任何模型。
+- **AI 可选**：可接入任意 OpenAI 兼容接口（OpenAI / DeepSeek / 通义 / 本地 Ollama），用于衣橱问答式穿搭推荐与照片识图编目；不配置也能完整使用全部核心流程。
+- **天气自动**：经 Open-Meteo 拉取实时天气与城市地理编码，失败时自动降级为手填。
+
+### 当前状态（v0.1.0）
+
+| 项 | 状态 |
+|---|---|
+| 核心功能 | 展厅 / 展签 / 今日着装 / 自定着装 / 存档室 / 编目 / 穿着志 / 档案馆 / 设置 全部可用 |
+| 数据落盘 | 已实现原子写入（临时文件 + 替换）与前后端防抖 |
+| 发布版 | `src-tauri/target/release/wardrobe.exe`（约 13.2 MB，LTO + strip） |
+| 单元测试 | `cargo test --lib` 9/9 通过 |
+| 安装包 | 已配置 NSIS 目标，需自行执行 `cargo tauri build` 生成 |
+| 已知边界 | 见 [第 10 节](#10-说明与边界) |
+
+---
+
+## 2. 界面预览
+
+> 首次启动会自动写入 18 件示例藏品（驼色大衣、炭灰高领羊绒衫、白色球鞋……），你可以在展厅里直接体验筛选、排序、今日着装与档案馆；改过的数据只存在本机。
+
+主界面采用「展墙 + 展签」布局：
+
+- **顶栏**：自绘无边框标题栏（拖拽 / 最小化 / 最大化 / 关闭）、品牌标记与字标、四栏导航（展厅 / 今日着装 / 存档室 / 档案馆）、城市天气、设置齿轮与「＋ 入藏一件」。
+- **索引栏**：按类别、展区、待洗、换季箱叠加筛选；窄屏（≤1240px）自动收起。
+- **展厅**：藏品卡片按「策展顺序 / 穿着次数 / 价格高低」排序，展示卡片缩略图与编号。
+- **展签**：选中藏品的完整档案——品牌、材质与成分、颜色、位置、入藏时间与购入地、价格与单次穿着成本、近 9 周穿着柱状图、备注，以及四个操作按钮。
+
+---
+
+## 3. 快速开始
+
+### 3.1 环境要求
+
+| 用途 | 需要 |
+|---|---|
+| 直接运行发布版 | Windows 10 / 11 |
+| 从源码构建 | Rust stable + MSVC Build Tools + WebView2 Runtime（Win10/11 一般自带） |
+| 浏览器预览 | 任意现代浏览器 + Python 3（起静态服务器） |
+| 生成 NSIS 安装包 | 以上 + [Tauri CLI](https://v2.tauri.app/start/) |
+
+### 3.2 克隆仓库
+
+```bash
+git clone https://github.com/yuanshipoem/wardrobe.git
+cd wardrobe
+```
+
+仓库已用 `.gitignore` 排除 `src-tauri/target/`（约 12 GB 构建缓存）与 `.workbuddy/`（本地工作记录）。发布版 exe 需在本地构建，或从 Release 下载（若已发布）。
+
+### 3.3 从源码构建
+
+```powershell
+cd src-tauri
+
+# 调试版（内嵌前端资源，可直接运行）
+cargo build --features custom-protocol
+.\target\debug\wardrobe.exe
+
+# 发布版（LTO + 体积优化，推荐）
+cargo build --release --features custom-protocol
+.\target\release\wardrobe.exe
+```
+
+### 3.4 浏览器预览模式（无需 Rust）
+
+`app/` 是纯静态前端，可直接用任意静态服务器托管：
+
+```powershell
+cd app
+python -m http.server 8765
+# 浏览器访问 http://127.0.0.1:8765
+```
+
+浏览器模式下数据落在 `localStorage`；没有 Rust 抠图引擎，存档室会走预置示例成片并在界面标注「浏览器预览模式」。**天气与 AI 推荐在浏览器下受 CORS 限制，完整功能请使用桌面版。**
+
+### 3.5 打包 NSIS 安装程序（可选）
+
+```powershell
+cd src-tauri
+cargo tauri build
+```
+
+`tauri.conf.json` 已声明 `targets: ["nsis"]` 与图标集，产物在 `src-tauri/target/release/bundle/nsis/`。
+
+---
+
+## 4. 功能地图
+
+| 模块 | 说明 |
+|---|---|
+| **展厅（馆藏墙）** | 全部藏品按「策展顺序 / 穿着次数 / 价格高低」排序；索引栏可按类别、展区、待洗、换季箱叠加筛选；搜索覆盖名称、品牌、材质详情、颜色、备注、购入地 |
+| **展签（右侧面板）** | 品牌、材质与成分（里料 / 克重 / 洗护）、颜色、位置、入藏时间与购入地、**价格与单次穿着成本**、近 9 周穿着柱状图、备注；操作：今日着此件 / 送洗养护 / 影调切换 / 编目 |
+| **今日着装** | 4 套推荐搭配轮换展示（拱形影棚 + 四件单品），含天气与穿衣建议；「今日着此套」写入今日穿着日志并落圆形印章「已着 · MM.DD」（同一天同一件不重复计数），「更替一套」轮换提案或调用 AI 推荐，**「自定搭配」打开造型板**；启用 AI 后提案标注 `AI ATELIER`，「今日着此套」会把 AI 搭配固化为正式 look；顶部「穿着志」入口直达可编辑的每日穿着日志 |
+| **自定着装** | 左侧 2×2 造型板 + 右侧馆藏选片（类别筛选、已选古铜序号、最多 4 件）：可从当前搭配出发增删单品、给这套起名（选填）；「今日着此套」把自定搭配存入 `looks[]`（`custom: true`，同组合自动去重），加入「更替一套」轮换并写入今日穿着志 |
+| **存档室** | 拖入或选择衣物照片（JPG/PNG/WebP ≤ 40MB）→ 自动抠图、统一底光、自动识别主色 → 选影调（原色/暖阳/冷雾/黑白，默认取设置里的影调）、衬底颜色 → 补齐名称、**品牌、材质、价格、详细成分** → 挂上展墙。原片与透明底成片都会落盘。**「AI 辅助识别编目」**：配置 AI 接口且载入原片后按钮亮起，点一下把原片交给视觉模型识别，自动回填名称 / 品牌 / 类别 / 材质 / 价格 / 季节等字段（结果仍可手动修改，未配置时按钮禁用并提示去设置） |
+| **编目（编辑档案）** | 修改任意藏品的全部字段；删除为两步确认，同时清理该藏品的媒体文件、穿着日志与搭配引用 |
+| **穿着志** | 从今日着装顶部或档案馆「穿着志 ↗」进入：**按日期倒序**列出每天穿过的单品（缩略图 + 名称 + 件数 + 距今），每条可「编辑」；支持**补记一天**、改日期、增删单品、删除整天；每次改动都从 `logs[]` 重建每件单品的 `wears / lastFull`，统计始终一致，今天无记录时自动撤下「已着」印章 |
+| **档案馆** | 藏品数、总穿着次数、待洗件数、30 天内上新占比；**衣橱价值条**（收藏总值、平均单价、中位数、最贵一件、单次成本最低）；最常穿 Top 5；类别分布；色彩分布；**价格带分布**；四条整理建议 |
+| **设置** | 顶栏齿轮进入：**环境手记**（自动 / 手动天气来源切换、城市、天气、气温、体感，自动模式经 Open-Meteo 联网拉取并标注来源与时间，实时预览穿衣提示；「立即获取天气」随时刷新）、入藏默认（默认影调、馆藏默认排序）、**智能造型**（启用开关、接口地址、API Key、模型，兼容 OpenAI / DeepSeek / 通义 / 本地 Ollama 等任意 OpenAI 格式端点，「测试连接」验证；配置后「更替一套」由 AI 读取衣橱与天气给出搭配）、数据与备份（数据目录、打开文件夹、`backup_db` 备份一份 `wardrobe.json`）、关于（**动态版本号**、离线字体致谢）；全部写入 `settings` 并持久化。版本号取自 `Cargo.toml`，同时显示在页脚、关于区与设置按钮悬停提示 |
+| **顶栏** | 自绘无边框标题栏（拖拽移动、最小化、最大化、关闭）；品牌标记（拱形壁龛 + 衣架线描）与「衣橱 / MAISON WARDROBE」字标；四栏导航、城市天气、设置齿轮与「＋ 入藏一件」；应用图标与 favicon 为同一标记的纸底墨线版本 |
+
+**快捷键**：`/` 聚焦搜索，`Esc` 关闭弹窗并清除搜索。
+
+### 4.1 视觉系统（静奢高定）
+
+- **色彩**：象牙纸 `#F3F0E9`（底）/ `#F8F6F1`（展签面板）/ `#EAE6DC`（凹槽），墨 `#191510`，灰褐 `#857B6C`，古铜 `#96764B`（强调），波尔多红 `#5E2027`（仅作提示）。展墙衬底为低饱和纸白 / 烟蓝 / 香槟 / 干玫瑰 / 薄荷灰五组色洗。
+- **字体**：`Noto Serif SC` 300/400/600 承担中文标题与正文；`Cormorant Garamond` 300–500（含斜体）承担拉丁、数字、编号与价格；`Archivo` + `Noto Sans SC` 500 用于大写微标签（宽字距）。
+- **标记**：拱形壁龛线 + 衣架轮廓 + 底线的线性 SVG 标记，随字标「衣橱 / MAISON WARDROBE」出现并沿用为交互锚点；同一标记的纸底墨线版本（象牙纸圆角方、加粗墨线、古铜圆点）生成 `src-tauri/icons` 全套应用图标与 `app/favicon.png`。
+- **细节**：1px 发丝线、圆形古铜索引点、无硬投影（仅柔光 drop-shadow 与极淡纸纹）、细滚动条、`prefers-reduced-motion` 降级；响应式断点 1700 / 1400 / 1240 / 1120 / 820 / 520。
+
+---
+
+## 5. 自动抠图与统一影调
+
+### 5.1 Rust 本机抠图引擎（`src-tauri/src/cutout.rs`）
+
+纯 Rust、离线运行、只依赖 `image` crate，不下载任何模型。处理流程：
+
+1. 解码照片，RGBA 先在白底压平；计算 4× 后工作尺寸（约 800–1100px 长边）提速并轻度平滑。
+2. 取四条边各约 3px 的边带作为背景样本：逐通道中位数得背景色，同时统计边带方差得到 `complexity`。
+3. 逐像素与背景色算自适应阈值距离 `t_col = clamp(mean + 3σ, 17, 46)`；显著暗于背景且色相接近的区域判为投影一并接受。
+4. Sobel 梯度作为边界屏障，从边缘种子点做区域生长（flood fill），得到连通的前景掩膜。
+5. 连通域清理：保留最大域 + 面积 ≥0.5% 的域，其余视作噪点。
+6. 用 BFS 距离变换做亚像素抗锯齿 alpha（0 / 0.56 / 1），再做 3×3 可分离高斯 + smoothstep 羽化。
+7. 对半透明边缘做颜色净化（去掉背景色渗色），按 3% 留白紧致裁切。
+8. 主色取前景 RGB 中位数 → 在 46 色中文色板中按 CIELAB 最近色命名（色值十六进制如 `#A07B58`，色名如「驼色」）。
+
+**质量自检（不假装成功）**：`remove_background` 会返回可空的 `warning`：
+
+- 前景占比过小（<3.5%）→ 未识别到主体或衣物太小；
+- 前景占比过大（>95.5%）→ 没找到背景；
+- 掩膜碎裂且前景占比过大（`complexity > 12 && fg_ratio > 0.08`）→「背景与衣物的颜色或纹理太接近，分离结果可能不完整，换一块纯色、反差更大的背景重拍会更干净」。
+
+提示会在存档室的元信息行以黄色显示，但不会阻止入藏。
+
+**已知边界**：这是基于颜色与边缘的经典算法，不是神经网络分割。浅色衣物放在米色 / 木纹等低反差背景上（例如自带的 `cardigan-raw.jpg` 示例）会触发警告且抠图不完整；纯色或高反差背景（如 `camel-raw.jpg`：驼色大衣放在灰白墙前）结果干净。
+
+**命令行试验**：
+
+```powershell
+cd src-tauri
+cargo run --example cutout_preview -- "你的照片.jpg" ".\demo_out"
+# 输出 cut.png（透明底成片）与 preview.png（原图 / 成片 / 合成三栏对照），并打印主色、耗时与 warning
+```
+
+### 5.2 统一「入藏影调」
+
+存档室与展签提供 4 种 CSS 滤镜预设（`fx-none / fx-warm / fx-cool / fx-mono`）和 6 种衬底色，让来源各异的衣物照片在展墙上保持统一观感；影调随藏品保存。
+
+---
+
+## 6. 数据模型
+
+**本机数据库**：`%APPDATA%\cn.atelier.wardrobe\wardrobe.json`（原子写入：先写 `.tmp` 再替换）。
+
+**用户媒体**：`%APPDATA%\cn.atelier.wardrobe\media\`（`u-<时间戳>-orig.jpg` 原片存档，最长边 1400；`u-<时间戳>-cut.png` 透明底成片）。种子藏品的成片随前端分发在 `app/media/*.webp`。
+
+### 6.1 单件藏品（`items[]`）
+
+| 字段 | 含义 |
+| --- | --- |
+| `id / no / name / en / short` | 编号与名称 |
+| `brand` | **品牌** |
+| `material` | **材质（简短标签）**，如「羊毛 100%」 |
+| `materialDetail` | **详细材质与工艺**：成分比例、里料、克重、版型 / 工艺、产地 |
+| `price` | **购买价格**（元，数字；0 表示未记录） |
+| `acquired / boughtAt` | 入藏年月、购买地点 |
+| `color / hex` | 颜色名与色值（存档室自动识别，可改） |
+| `cat / seasons / room` | 类别、适穿季节、展区（位置） |
+| `care / note` | 洗护说明、备注 |
+| `filter / tone` | 影调预设、展墙色块（蓝 / 红 / 黄 / 墨等） |
+| `wears / lastFull / addedAt` | 穿着次数、最近穿着日、入藏日期 |
+| `wash / isNew / featured` | 待洗标记、新入藏标记、重点陈列 |
+| `img / orig` | 成片文件名、原片文件名 |
+
+### 6.2 其他集合
+
+- **`looks[]`**：搭配列表。4 套推荐 + 用户自定（`custom: true`、`label` 名称、`pieces` 单品 id、`madeAt`；同组合自动去重）+ AI 提案被记录后固化（`ai: true`）。
+- **`logs[]`**：穿着日志（日期 `d` + 单品 `id`）。穿着志对其增删改后统一重建单品统计。
+- **`settings`**：城市天气（`city / condition / temperature / feelsLike / summary`、天气来源 `weatherSource` 与拉取时间 `weatherAt`）、天气自动获取开关 `weatherAuto`、AI 配置 `ai { enabled, baseUrl, apiKey, model }`、每日已记录搭配索引 `recorded[YYYY-MM-DD]` 与偏好 `prefs { tone, sort }`。
+
+### 6.3 备份
+
+设置页「备份一份」调用 `backup_db(stamp)`，在数据目录生成 `wardrobe-backup-YYYYMMDD-HHMM.json` 副本（不覆盖主库）。
+
+### 6.4 字段在各处的体现
+
+- **展签**：品牌行、材质与成分区块（材质 + `materialDetail` + 洗护）、价格行（`¥6,980` + 单次成本约 `¥…/次` + 购入地）
+- **展墙卡片副标题**：`品牌 · 类别 · 颜色`
+- **搜索**：品牌、材质、成分详情、备注均可命中
+- **排序**：新增「按价格高低」
+- **档案馆**：收藏总值、平均单价、中位价、最贵一件、单次成本最低、价格带分布
+
+---
+
+## 7. 工程结构
+
+```text
+wardrobe/
+├─ README.md
+├─ .gitignore                   排除 target/（12GB）、.workbuddy/、临时文件
+├─ app/                          纯静态前端（Tauri 与浏览器共用）
+│  ├─ index.html                 语义化页面：顶栏 / 索引栏 / 展厅 / 展签 / 存档室 / 编目 / 穿着志 / 自定着装 / 设置 / 档案馆
+│  ├─ favicon.png                应用标记 favicon
+│  ├─ styles.css                 设计系统（静奢令牌、高定排版、细体字阶、响应式、reduced-motion）
+│  ├─ app.js                     单 IIFE：状态、持久化适配、渲染、事件、存档室流程（含 AI 识图）、穿着志编辑、自定着装、设置
+│  ├─ fonts/                     离线字体（Noto Serif SC 300/400/600、Cormorant Garamond、Archivo、Noto Sans SC 500）
+│  ├─ media/                     18 件种子藏品透明底成片 + lab/ 示例原片
+│  └─ seed.json                  种子数据（浏览器模式直读）
+└─ src-tauri/                    Tauri 2 (Rust) 桌面壳
+   ├─ Cargo.toml
+   ├─ tauri.conf.json            窗口（1480×930，无边框自绘标题栏）、CSP、内嵌 ../app
+   ├─ capabilities/default.json  窗口权限：minimize / toggle-maximize / is-maximized / close / start-dragging
+   ├─ icons/                     应用图标（纸底拱形衣架标记：32 / 128 / 256 / 512 PNG 与多尺寸 ICO）
+   ├─ seed/seed.json             种子数据（首次运行写入本机）
+   ├─ examples/cutout_preview.rs 抠图命令行试验工具
+   └─ src/
+      ├─ main.rs
+      ├─ lib.rs                  bootstrap / save_db / process_photo / delete_media / reveal_data / backup_db + 测试
+      └─ cutout.rs               抠图、主色命名（46 色 CIELAB 色板）、质量自检 + 单元测试
+```
+
+---
+
+## 8. Tauri 命令与前后端通信
+
+| 命令 | 作用 |
+|---|---|
+| `bootstrap()` | 首次写入种子库；读取 `wardrobe.json`；把用户成片转 data URL 供前端显示 |
+| `save_db(db)` | 原子写盘（180ms 防抖，关闭窗口前强制落盘） |
+| `process_photo(dataB64)` | 后台线程抠图 → 写原片与成片 → 返回主色、尺寸、耗时、warning 与预览 data URL |
+| `delete_media(names)` | 删除指定媒体文件（拒绝任何路径分隔符与 `..`） |
+| `reveal_data()` | 在资源管理器中打开数据目录 |
+| `backup_db(stamp)` | 复制当前 `wardrobe.json` 为 `wardrobe-backup-<stamp>.json`，返回备份路径 |
+| `app_version()` | 返回 `Cargo.toml` 中的 `package.version`，供界面显示版本号 |
+| `fetch_weather(city)` | 经 Open-Meteo 地理编码 + 当前天气接口，返回 `{ city, temperature, feelsLike, condition, source }`；WMO 天气码映射为中文天气；无需 API Key，失败由前端降级到手填 |
+| `ai_recommend(baseUrl, apiKey, model, context)` | 把衣橱单品摘要与天气交给 OpenAI 兼容的 `/chat/completions`，稳健解析 `choices[0].message.content`（含代码块围栏），返回 `{ ids, title, note }`；兼容 OpenAI / DeepSeek / 通义 / Ollama 等 |
+| `ai_catalogue(baseUrl, apiKey, model, image)` | 把存档室原片（data URL）以多模态 `image_url` 交给视觉模型识别，返回归一化的 `{ name, brand, cat, material, materialDetail, color, hex, price, seasons, en }` 供表单回填；沿用同一套 AI 配置，需模型支持视觉输入，失败由前端提示并保留手填 |
+
+前端通过 `window.__TAURI__` 检测运行环境：Tauri 下调用上述命令；浏览器下退回 `localStorage`、示例抠图、直接 `fetch` 的天气 / AI 请求（AI 受浏览器跨域限制，完整功能请用桌面版）。天气与 AI 走 Rust 后端是因为 CSP 禁止前端连接外部域名。
+
+**CSP**：
+
+```text
+default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline';
+font-src 'self' data:; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost
+```
+
+---
+
+## 9. 测试
+
+```powershell
+cd src-tauri
+cargo test --lib          # 抠图、种子数据、媒体落盘等单元测试（9 项）
+cargo clippy --all-targets  # 静态检查
+```
+
+前端端到端脚本在开发期通过无头 Chrome（浏览器预览模式）与 WebView2 调试端口（真实 Tauri 窗口）运行，覆盖：
+
+- 启动、展签字段、筛选 / 搜索 / 排序
+- 今日着装记录、自定着装（造型板增删、最多 4 件、命名、去重、轮换、持久化）
+- 穿着志（补记 / 改日期 / 增删单品 / 删除整天、统计重建一致性）
+- 设置（校验、环境与排序生效、存档室默认影调、备份导出）
+- 存档室抠图与入库、AI 辅助编目（配置、视觉请求、字段回填、未配置禁用）
+- 编目编辑与两步删除、媒体落盘 / 清理、档案馆聚合、窗口最大化切换
+
+> 注：这些 E2E 脚本为开发期一次性脚本，尚未纳入仓库。若需复现可在后续提交中补入 `tests/` 与 `app/package.json`。
+
+---
+
+## 10. 说明与边界
+
+- **完全本地**：无账号、无网络请求（天气与 AI 需你主动开启 / 配置）、无遥测；删除 `%APPDATA%\cn.atelier.wardrobe` 即恢复出厂状态。
+- **抠图是经典算法而非 AI 分割**：对纯色 / 高反差背景效果好；低反差或复杂纹理背景会给出质量警告。后续若引入 ONNX 分割模型，只需替换 `cutout::remove_background` 的实现，命令与前端无需改动。
+- **浏览器预览模式与桌面端数据不互通**：前者 `localStorage`，后者 `wardrobe.json`。
+- **应用关闭时落盘**：依赖 `saveDb` 的 180ms 防抖与 `beforeunload` 兜底；若需更强的关闭保证，可在 Rust 侧补 `on_window_event(CloseRequested)` 强制 flush。
+- **打包安装程序**：`tauri.conf.json` 已配置 NSIS 目标与图标；安装 [Tauri CLI](https://v2.tauri.app/start/) 后可在 `src-tauri` 下执行 `cargo tauri build` 生成安装包。
+- **首次运行**：会写入 18 件示例藏品与示例穿着日志；这些只是初始数据，可自由编辑或删除。
+
+---
+
+## 11. 开发工作流
+
+```bash
+# 1. 改前端（app/）后重跑浏览器预览即可看到效果
+cd app && python -m http.server 8765
+
+# 2. 改 Rust 后重建
+cd src-tauri && cargo build --release --features custom-protocol
+
+# 3. 提交
+git add -A
+git commit -m "feat: ..."
+git push origin main
+```
+
+### 提交前自检清单
+
+- [ ] `cargo test --lib` 通过
+- [ ] `cargo clippy --all-targets` 无新增警告
+- [ ] 浏览器预览无控制台报错，断网 / 坏 JSON 可启动
+- [ ] 关键流程手测：选品 → 展签 → 今日着此件 → 穿着志 → 档案馆
+- [ ] 新增字段同步更新本 README 的数据模型与字段体现章节
+
+---
+
+## 12. 许可与致谢
+
+- **许可**：MIT（见 `src-tauri/Cargo.toml` 的 `license` 字段）。
+- **字体**：`Noto Serif SC`、`Noto Sans SC`（SIL Open Font License）、`Cormorant Garamond`、`Archivo`（SIL Open Font License），全部离线随包分发。
+- **开源**：[Tauri](https://tauri.app/)、[Rust](https://www.rust-lang.org/)、[Open-Meteo](https://open-meteo.com/)（天气数据）。
+
+---
+
+<p align="center">
+  <sub>衣橱 · 私人衣帽间 — MAISON WARDROBE · 把衣橱挂成一场私展</sub>
+</p>
