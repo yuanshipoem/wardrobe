@@ -7,6 +7,7 @@
 <meta name="description" content="衣橱 · 私人衣帽间：自动抠图、统一影调、编目收藏、今日着装与自定搭配。本地优先的高奢桌面衣橱。">
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="stylesheet" href="styles.css">
+<script src="js/color.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -88,7 +89,6 @@
           <div class="ha ha-card slot-3"><span class="ha-tag">N° 04</span><img alt=""></div>
           <span class="stamp" id="heroStamp">已着 · 12.19</span>
         </div>
-      </div>
     </section>
 
     <section class="collection" id="collection" aria-label="馆藏">
@@ -225,6 +225,11 @@
             </label>
             <label class="fld"><span>入藏时间 ACQUIRED</span><input id="labAcquired" type="text" maxlength="7" placeholder="2026.12" spellcheck="false"></label>
           </div>
+          <div class="fld-row">
+            <label class="fld"><span>购买渠道 BOUGHT AT</span><input id="labBought" type="text" maxlength="32" placeholder="如：上海 iapm 专柜" spellcheck="false"></label>
+            <label class="fld"><span>洗护 CARE</span><input id="labCare" type="text" maxlength="32" placeholder="如：仅限干洗 · 悬挂存放" spellcheck="false"></label>
+          </div>
+          <label class="fld"><span>备注 NOTE</span><input id="labNote" type="text" maxlength="32" placeholder="版型、尺码或搭配记忆……" spellcheck="false"></label>
           <div class="lab-meta" id="labMetaWrap"><i></i><span id="labMeta">等待照片…</span></div>
           <button class="btn-hang" type="submit" id="labSubmit" disabled>纳入馆藏 <span>→</span></button>
         </form>

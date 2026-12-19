@@ -10,41 +10,9 @@
   const TAURI = window.__TAURI__ || null;
   const IS_TAURI = !!(TAURI && TAURI.core && typeof TAURI.core.invoke === 'function');
 
-  // 中文色名调色板（与 Rust 端 cutout::PALETTE 保持一致）。浏览器预览模式的“主色”按它命名，
-  // 这样预览取到的颜色与桌面端口径一致，不会出现两套理解。
-  const COLOR_PALETTE = [
-    ['黑', [23, 24, 26]], ['炭黑', [42, 41, 40]], ['炭灰', [59, 59, 62]], ['烟灰', [75, 75, 78]],
-    ['深灰', [90, 90, 92]], ['浅灰', [185, 183, 178]], ['银灰', [200, 203, 207]], ['白', [244, 242, 238]],
-    ['象牙白', [239, 233, 218]], ['米白', [232, 221, 198]], ['米色', [200, 176, 139]], ['驼色', [181, 137, 95]],
-    ['卡其', [168, 139, 94]], ['杏色', [217, 176, 140]], ['深棕', [74, 44, 34]], ['棕', [107, 70, 50]],
-    ['咖啡', [92, 62, 46]], ['铁锈红', [158, 63, 39]], ['酒红', [94, 26, 37]], ['正红', [192, 57, 43]],
-    ['砖红', [176, 86, 66]], ['珊瑚粉', [232, 140, 124]], ['粉', [232, 160, 168]], ['裸粉', [224, 189, 177]],
-    ['橙', [217, 123, 41]], ['姜黄', [217, 164, 65]], ['奶油黄', [240, 223, 160]], ['柠檬黄', [236, 220, 90]],
-    ['森林绿', [47, 90, 58]], ['墨绿', [31, 58, 48]], ['军绿', [85, 107, 63]], ['橄榄绿', [122, 128, 78]],
-    ['薄荷绿', [168, 205, 181]], ['水洗蓝', [76, 110, 156]], ['牛仔蓝', [63, 94, 140]], ['藏青', [35, 47, 75]],
-    ['天蓝', [143, 179, 217]], ['雾霾蓝', [126, 147, 168]], ['湖蓝', [64, 150, 170]], ['淡紫', [184, 166, 201]],
-    ['紫', [91, 62, 107]]
-  ];
-  function srgbToLab(rgb) {
-    const lin = c => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
-    const r = lin(rgb[0]), g = lin(rgb[1]), b = lin(rgb[2]);
-    const x = (0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047;
-    const y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b;
-    const z = (0.0193339 * r + 0.1191920 * g + 0.9503041 * b) / 1.08883;
-    const f = t => (t > 0.008856 ? Math.pow(t, 1 / 3) : 7.787 * t + 16 / 116);
-    const fx = f(x), fy = f(y), fz = f(z);
-    return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
-  }
-  function colorNameOf(rgb) {
-    const lab = srgbToLab(rgb);
-    let best = '灰', bestD = Infinity;
-    for (const [name, c] of COLOR_PALETTE) {
-      const l2 = srgbToLab(c);
-      const de = (lab[0] - l2[0]) ** 2 + (lab[1] - l2[1]) ** 2 + (lab[2] - l2[2]) ** 2;
-      if (de < bestD) { bestD = de; best = name; }
-    }
-    return best;
-  }
+  // 色板与 CIELAB 命名在 js/color.js（与 Rust 端 cutout::PALETTE 对齐）
+  const WC = window.WardrobeColor;
+  const { COLOR_PALETTE, srgbToLab, colorNameOf } = WC;
   const toHex = ([r, g, b]) => '#' + [r, g, b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('').toUpperCase();
   // 浏览器预览：从原片约 64×64 的下采样里取平均色，并返回原图实际尺寸。
   async function previewAverageColor(dataUrl) {
@@ -93,6 +61,14 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const pad = n => String(n).padStart(2, '0');
+  // 入藏时给英文副题兜底：AI 回填的 en 若是占位式重复文案（空/纯年份/带 acquisition 字样）则丢弃
+  function sanitizeEn(s) {
+    const t = String(s == null ? '' : s).trim().replace(/\s+/g, ' ');
+    if (!t || t.length > 48) return '';
+    if (/^acquisition\b|new acquisition|无题|n\/a|unknown/i.test(t)) return '';
+    if (/^\d{4}$/.test(t)) return '';
+    return t;
+  }
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
@@ -361,6 +337,15 @@
 
   /* ================= 6. 持久化 ================= */
   let saveTimer = null, saving = false, dirty = false;
+  // 关闭/隐藏窗口时尽量把防抖队列里尚未落盘的改动推给后端（Tauri 侧另有 CloseRequested 兜底写入）
+  function flushOnExit() {
+    if (!dirty || !db || saving) return;
+    try { api.saveDb(JSON.parse(JSON.stringify(db))); dirty = false; } catch (_) {}
+  }
+  if (IS_TAURI) {
+    window.addEventListener('pagehide', flushOnExit);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushOnExit(); });
+  }
   function saveDb() {
     dirty = true;
     clearTimeout(saveTimer);
@@ -1045,12 +1030,13 @@
   const labStatusEl = $('#labStatus'), labEngineEl = $('#labEngine'), labMetaEl = $('#labMeta'), labMetaWrapEl = $('#labMetaWrap');
   const labFormEl = $('#labForm'), labNameEl = $('#labName'), labBrandEl = $('#labBrand'), labMaterialEl = $('#labMaterial'), labPriceEl = $('#labPrice'), labDetailEl = $('#labDetail');
   const labRoomEl = $('#labRoom'), labAcquiredEl = $('#labAcquired'), labSubmitEl = $('#labSubmit'), labColorReadEl = $('#labColorRead');
+  const labBoughtEl = $('#labBought'), labCareEl = $('#labCare'), labNoteEl = $('#labNote');
   const labTonesEl = $('#labTones'), labBgsEl = $('#labBgs'), labCatsEl = $('#labCats'), labSeasonsEl = $('#labSeasons');
   const labFileEl = $('#labFile');
   const labAiBtnEl = $('#labAiFill'), labAiLabelEl = $('#labAiLabel');
 
   const lab = { tone: 'none', bg: '#D9DEE2', bgName: '烟蓝', cat: '外套', season: '秋冬', room: ROOMS[0], processing: false, result: null, error: '', aiBusy: false, aiDone: false };
-  let compareP = 52, draggingCompare = false;
+  let compareP = 52, draggingCompare = false, labEnAutofill = '';
 
   function setCompareP(p) {
     compareP = Math.max(0, Math.min(100, p));
@@ -1089,6 +1075,10 @@
     $$('[data-bg]', labBgsEl).forEach(b => b.classList.toggle('is-active', b.dataset.bg === lab.bg));
     $$('[data-lcat]', labCatsEl).forEach(b => b.classList.toggle('is-active', b.dataset.lcat === lab.cat));
     $$('[data-lseason]', labSeasonsEl).forEach(b => b.classList.toggle('is-active', b.dataset.lseason === lab.season));
+    // aria-pressed 与视觉态同步（无障碍：读屏能听出当前选择）
+    $$('[data-tone]', labTonesEl).forEach(b => b.setAttribute('aria-pressed', b.classList.contains('is-active') ? 'true' : 'false'));
+    $$('[data-lcat]', labCatsEl).forEach(b => b.setAttribute('aria-pressed', b.classList.contains('is-active') ? 'true' : 'false'));
+    $$('[data-lseason]', labSeasonsEl).forEach(b => b.setAttribute('aria-pressed', b.classList.contains('is-active') ? 'true' : 'false'));
 
     const r = lab.result;
     if (r) {
@@ -1133,7 +1123,7 @@
     lab.tone = FILTERS[prefs.tone] ? prefs.tone : 'none';
     lab.bg = '#D9DEE2'; lab.bgName = '烟蓝'; lab.cat = '外套'; lab.season = '秋冬'; lab.room = ROOMS[0];
     lab.processing = false; lab.result = null; lab.error = '';
-    lab.aiBusy = false; lab.aiDone = false;
+    lab.aiBusy = false; lab.aiDone = false; labEnAutofill = '';
     compareEl.classList.add('is-empty');
     compareEl.classList.remove('scanning', 'is-drag');
     labRawEl.removeAttribute('src');
@@ -1141,6 +1131,8 @@
     labFormEl.reset();
     fillSelect(labRoomEl, ROOMS[0]);
     labAcquiredEl.value = THIS_MONTH;
+    labEnAutofill = '';
+    lab.error = '';
     setCompareP(52);
     updateLabView();
   }
@@ -1209,6 +1201,7 @@
   function applyAiCatalogue(r) {
     if (!r) return;
     if (r.name) labNameEl.value = String(r.name).slice(0, 18);
+    if (r.en) labEnAutofill = String(r.en).slice(0, 48);
     if (r.brand) labBrandEl.value = String(r.brand).slice(0, 24);
     if (r.material) labMaterialEl.value = String(r.material).slice(0, 24);
     if (r.materialDetail) labDetailEl.value = String(r.materialDetail).slice(0, 160);
@@ -1321,7 +1314,7 @@
       no,
       name: name.slice(0, 18),
       short: name.length > 6 ? name.slice(0, 6) : name,
-      en: 'New acquisition · ' + THIS_YEAR,
+      en: sanitizeEn(labEnAutofill) || `Acquisition · N° ${pad(no)} · ${THIS_YEAR}`,
       cat: lab.cat,
       color: res.colorName || '待定',
       hex: res.colorHex || '#B5B0A6',
@@ -1330,7 +1323,7 @@
       materialDetail: labDetailEl.value.trim(),
       price: Number.isFinite(priceNum) && priceNum > 0 ? Math.round(priceNum * 100) / 100 : 0,
       acquired: labAcquiredEl.value.trim() || THIS_MONTH,
-      boughtAt: '',
+      boughtAt: labBoughtEl.value.trim(),
       seasons: lab.season,
       room: lab.room || ROOMS[0],
       tone: TONE_BY_BG[lab.bg] || 'blue',
@@ -1340,8 +1333,8 @@
       filter: lab.tone,
       wash: false,
       isNew: true,
-      note: '',
-      care: '',
+      note: labNoteEl.value.trim(),
+      care: labCareEl.value.trim(),
       img: res.cutName || 'lab/camel-layer.webp',
       orig: res.origName || '',
       addedAt: TODAY_ISO
@@ -2147,7 +2140,8 @@
     state,
     mediaMap,
     api,
-    isTauri: IS_TAURI
+    isTauri: IS_TAURI,
+    color: { colorNameOf, toLab: srgbToLab, toHex }
   };
 
   init();

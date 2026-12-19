@@ -346,8 +346,8 @@ pub fn remove_background(src: &RgbImage) -> Result<Cutout, String> {
 
     // ---------- 8. 紧致裁切 ----------
     let (mut x0, mut y0, mut x1, mut y1) = (wu, hu, 0usize, 0usize);
-    for i in 0..n {
-        if alpha[i] > 0.03 {
+    for (i, a) in alpha.iter().enumerate().take(n) {
+        if *a > 0.03 {
             let x = i % wu;
             let y = i / wu;
             if x < x0 {
@@ -612,7 +612,7 @@ fn srgb_to_lab(rgb: [u8; 3]) -> [f32; 3] {
     let (r, g, b) = (lin(rgb[0]), lin(rgb[1]), lin(rgb[2]));
     let x = (0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047;
     let y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b;
-    let z = (0.0193339 * r + 0.1191920 * g + 0.9503041 * b) / 1.08883;
+    let z = (0.0193339 * r + 0.119192 * g + 0.9503041 * b) / 1.08883;
     fn f(t: f32) -> f32 {
         if t > 0.008856 {
             t.powf(1.0 / 3.0)

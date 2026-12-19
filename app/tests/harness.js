@@ -1,0 +1,84 @@
+/**
+ * 回归测试共用启动器：起一个临时静态服务器 + 无头 Chrome。
+ * 优先使用环境变量 CHROME_PATH，其次 Windows 默认路径、macOS 与 Linux 常见路径。
+ */
+const fs = require('fs');
+const path = require('path');
+const { spawn } = require('child_process');
+const { chromium } = require('playwright-core');
+
+const ROOT = path.resolve(__dirname, '..');
+const PORT = Number(process.env.TEST_PORT || 8765);
+const URL = `http://127.0.0.1:${PORT}/`;
+
+function findChrome() {
+  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
+  const cands = [
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser'
+  ];
+  return cands.find(p => fs.existsSync(p));
+}
+
+function waitServer(port, timeoutMs = 8000) {
+  const { get } = require('http');
+  const started = Date.now();
+  return new Promise((resolve, reject) => {
+    const tick = () => {
+      get({ host: '127.0.0.1', port, path: '/' }, res => {
+        res.resume();
+        resolve();
+      }).on('error', () => {
+        if (Date.now() - started > timeoutMs) reject(new Error('静态服务器未就绪'));
+        else setTimeout(tick, 120);
+      });
+    };
+    tick();
+  });
+}
+
+/** 启动服务器 + 浏览器；返回 { page, errors, close } */
+async function open(opts = {}) {
+  const server = spawn(process.execPath, [path.join(__dirname, 'serve.js')], {
+    env: { ...process.env, PORT: String(PORT) },
+    stdio: 'ignore'
+  });
+  try {
+    await waitServer(PORT);
+  } catch (err) {
+    server.kill();
+    throw err;
+  }
+  const executablePath = findChrome();
+  if (!executablePath) {
+    server.kill();
+    throw new Error('未找到 Chrome/Edge，可设置 CHROME_PATH 环境变量后重试');
+  }
+  const browser = await chromium.launch({ executablePath, headless: true });
+  const context = await browser.newContext({
+    viewport: opts.viewport || { width: 1480, height: 930 }
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto(URL, { waitUntil: 'networkidle' });
+  await page.evaluate(() => localStorage.clear());
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForTimeout(700);
+  return {
+    page,
+    errors,
+    url: URL,
+    close: async () => {
+      await browser.close();
+      server.kill();
+    }
+  };
+}
+
+module.exports = { open, URL, ROOT, PORT };

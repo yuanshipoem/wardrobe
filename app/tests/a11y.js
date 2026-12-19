@@ -1,0 +1,167 @@
+/**
+ * 回归 2：可访问性门禁（P3）。
+ * - 正文字色对实际背景的 WCAG 对比度 ≥ 4.5:1（大字号 ≥ 3:1）；
+ * - 不出现声明字号 < 10px 的可见文字；
+ * - 逐一打开设置 / 存档室 / 档案馆 / 穿着志 / 自定着装 / 编目弹窗复检。
+ * 运行：npm run test:a11y
+ */
+const assert = require('assert');
+const { open } = require('./harness');
+
+const SCAN = function () {
+  function parse(c) {
+    const m = String(c).match(/rgba?\(([^)]+)\)/);
+    if (!m) return null;
+    const a = m[1].split(',').map(parseFloat);
+    return { r: a[0], g: a[1], b: a[2], a: a.length > 3 ? a[3] : 1 };
+  }
+  function lum(c) {
+    const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+  }
+  function ratio(f, b) {
+    const L1 = lum(f), L2 = lum(b);
+    return (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05);
+  }
+  // 把各级半透明背景按叠加顺序合成为实际看到的底色
+  function bgOf(el) {
+    let e = el;
+    const stack = [];
+    while (e && e !== document.documentElement) {
+      const c = parse(getComputedStyle(e).backgroundColor);
+      if (c && c.a > 0) {
+        stack.push(c);
+        if (c.a >= 0.999) break;
+      }
+      e = e.parentElement;
+    }
+    let base = { r: 243, g: 240, b: 233, a: 1 };
+    for (let i = stack.length - 1; i >= 0; i--) {
+      const c = stack[i];
+      base = {
+        r: c.r * c.a + base.r * (1 - c.a),
+        g: c.g * c.a + base.g * (1 - c.a),
+        b: c.b * c.a + base.b * (1 - c.a),
+        a: 1
+      };
+    }
+    return base;
+  }
+  const bad = [], small = [], clipped = [];
+  document.querySelectorAll('.lab-right, .edit-body, .set-body, .arch-body, .journal-body').forEach(sc => {
+    if (sc.closest('.modal:not(.is-open)')) return;
+    if (!sc.offsetParent || sc.scrollHeight <= sc.clientHeight + 1) return;
+    const sr = sc.getBoundingClientRect();
+    sc.querySelectorAll('button, input, select, textarea').forEach(el => {
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) return;
+      if (r.bottom > sr.bottom + 1 || r.top < sr.top - 1) {
+        const key = (el.id || el.type || el.tagName) + '|' + Math.round(r.top);
+        clipped.push({ key, top: Math.round(r.top - sr.top), bottom: Math.round(r.bottom - sr.bottom) });
+      }
+    });
+  });
+  const seen = new Set(), seenSmall = new Set();
+  document.querySelectorAll('body *').forEach(el => {
+    if (el.closest('svg')) return;
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return;
+    const hasText = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim().length > 0);
+    if (!hasText) return;
+    if (el.closest('[aria-hidden="true"]')) return;
+    const s = getComputedStyle(el);
+    if (s.visibility === 'hidden' || s.display === 'none') return;
+    if (el.closest('.modal:not(.is-open)')) return;
+    const fs = parseFloat(s.fontSize);
+    const cls = String(el.className || '').slice(0, 44);
+    if (fs < 9.99) {
+      const k = el.tagName + '.' + cls + '|' + s.fontSize;
+      if (!seenSmall.has(k)) { seenSmall.add(k); small.push({ cls, fs: s.fontSize, txt: el.textContent.trim().slice(0, 18) }); }
+    }
+    const fg = parse(s.color), bg = bgOf(el);
+    if (!fg) return;
+    const bold = parseInt(s.fontWeight, 10) >= 600;
+    const large = fs >= 24 || (fs >= 18.66 && bold);
+    const need = large ? 3 : 4.5;
+    const cr = ratio(fg, bg);
+    if (cr < need) {
+      const k = el.tagName + '.' + cls + '|' + s.color + '|' + Math.round(cr * 100);
+      if (!seen.has(k)) {
+        seen.add(k);
+        bad.push({ cls, fs: s.fontSize, color: s.color, cr: Number(cr.toFixed(2)), need, txt: el.textContent.trim().slice(0, 20) });
+      }
+    }
+  });
+  return { bad, small, clipped };
+};
+
+(async () => {
+  const { page, errors, close } = await open();
+  const allBad = [], allSmall = [], allClipped = [];
+  const scan = async tag => {
+    const r = await page.evaluate(SCAN);
+    r.bad.forEach(x => allBad.push({ tag, ...x }));
+    r.small.forEach(x => allSmall.push({ tag, ...x }));
+    r.clipped.forEach(x => allClipped.push({ tag, ...x }));
+  };
+  const visit = async (sel, tag) => {
+    const el = page.locator(sel).first();
+    if (!(await el.count())) return false;
+    await el.click({ force: true }).catch(() => {});
+    await page.waitForTimeout(520);
+    await scan(tag);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(650);
+    return true;
+  };
+  try {
+    await scan('home');
+    await visit('#openSettings', 'settings');
+    await visit('#openLabTop', 'lab');
+    await visit('.nav-btn[data-nav="archive"]', 'archive');
+    await visit('#openJournalHero', 'journal');
+    await visit('#btnCustom', 'style');
+    await page.waitForTimeout(200);
+    await page.locator('.wall .tile').first().click();
+    await page.waitForTimeout(300);
+    await visit('[data-act="edit"]', 'edit');
+    // 筛选提示条 + 送洗状态
+    await page.fill('#search', '羊绒');
+    await page.waitForTimeout(400);
+    await scan('filter-outside');
+    await page.fill('#search', '');
+    await page.waitForTimeout(250);
+
+    if (allSmall.length) {
+      console.error('字号小于 10px 的可见文字：');
+      allSmall.slice(0, 20).forEach(x => console.error(`  [${x.tag}] ${x.fs} ${x.cls} | ${x.txt}`));
+    }
+    if (allBad.length) {
+      console.error('对比度未达 AA 的文字：');
+      allBad.slice(0, 30).forEach(x => console.error(`  [${x.tag}] ${x.cr} < ${x.need} ${x.fs} ${x.cls} ${x.color} | ${x.txt}`));
+    }
+    // 存档室：首屏不滚动即可定位到提交按钮（新增备注字段不能把主按钮挤出视口）
+    await page.locator('#openLabTop').click();
+    await page.waitForTimeout(600);
+    const submitSpot = await page.evaluate(() => {
+      const btn = document.querySelector('#labSubmit');
+      const r = btn.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return !!hit && (hit === btn || btn.contains(hit));
+    });
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+    assert.ok(submitSpot, '存档室的「纳入馆藏」按钮应始终悬浮可见可点，不被新字段挤出视口');
+
+    assert.strictEqual(allSmall.length, 0, `存在 ${allSmall.length} 处 <10px 文字`);
+    assert.strictEqual(allBad.length, 0, `存在 ${allBad.length} 处对比度不足`);
+    assert.strictEqual(errors.length, 0, '页面异常：' + errors.slice(0, 3).join(' | '));
+    console.log('  ✓ 各视图无 <10px 字号、对比度全部达 AA、存档室提交键首屏可达、无页面异常');
+    console.log('\na11y: 全部通过');
+  } finally {
+    await close();
+  }
+})().catch(err => {
+  console.error('\na11y 失败：' + (err && err.message ? err.message : err));
+  process.exit(1);
+});

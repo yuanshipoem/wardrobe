@@ -43,9 +43,9 @@
 | 项 | 状态 |
 |---|---|
 | 核心功能 | 展厅 / 展签 / 今日着装 / 自定着装 / 存档室 / 编目 / 穿着志 / 档案馆 / 设置 全部可用 |
-| 数据落盘 | 已实现原子写入（临时文件 + 替换）与前后端防抖 |
+| 数据落盘 | 原子写入（临时文件 + 替换）+ 180ms 防抖；关闭窗口前 Rust 侧 `CloseRequested` 强制落盘 |
 | 发布版 | `src-tauri/target/release/wardrobe.exe`（约 13.2 MB，LTO + strip） |
-| 单元测试 | `cargo test --lib` 9/9 通过 |
+| 测试 | Rust `cargo test --lib` 11/11；前端 `cd app && npm test`（单元 + 冒烟 + 回归 + 可访问性 + 静态自检） |
 | 安装包 | 已配置 NSIS 目标，需自行执行 `cargo tauri build` 生成 |
 | 已知边界 | 见 [第 10 节](#10-说明与边界) |
 
@@ -108,7 +108,9 @@ python -m http.server 8765
 # 浏览器访问 http://127.0.0.1:8765
 ```
 
-浏览器模式下数据落在 `localStorage`；没有 Rust 抠图引擎，存档室走预置示例成片并在界面标注「浏览器预览模式」，**主色与十六进制值仍从上传的原片真实计算**（取约 64×64 下采样的平均色，并按与 Rust 端相同的 46 色 CIELAB 色板命名），只有透明底成片是示例。**天气与 AI 推荐在浏览器下受 CORS 限制，完整功能请使用桌面版。**
+浏览器模式下数据落在 `localStorage`；没有 Rust 抠图引擎，存档室走预置示例成片并在界面标注「浏览器预览模式」，**主色与十六进制值仍从上传的原片真实计算**（取约 64×64 下采样的平均色，并按与 Rust 端相同的 41 色 CIELAB 色板命名），只有透明底成片是示例。**天气与 AI 推荐在浏览器下受 CORS 限制，完整功能请使用桌面版。**
+
+> 也可用 npm 起服务：`cd app && npm run serve`。同一目录下 `npm test` 会串行跑完全部前端测试（见第 9 节）。
 
 ### 3.5 打包 NSIS 安装程序（可选）
 
@@ -129,7 +131,7 @@ cargo tauri build
 | **展签（右侧面板）** | 品牌、材质与成分（里料 / 克重 / 洗护）、颜色、位置、入藏时间与购入地、**价格与单次穿着成本**、近 9 周穿着柱状图、备注；操作：今日着此件 / 送洗养护 / 影调切换 / 编目 |
 | **今日着装** | 4 套推荐搭配轮换展示（拱形影棚 + 四件单品），含天气与穿衣建议；「今日着此套」写入今日穿着日志并落圆形印章「已着 · MM.DD」（同一天同一件不重复计数），「更替一套」轮换提案或调用 AI 推荐，**「自定搭配」打开造型板**；启用 AI 后提案标注 `AI ATELIER`，「今日着此套」会把 AI 搭配固化为正式 look；顶部「穿着志」入口直达可编辑的每日穿着日志 |
 | **自定着装** | 左侧 2×2 造型板 + 右侧馆藏选片（类别筛选、已选古铜序号、最多 4 件）：可从当前搭配出发增删单品、给这套起名（选填）；「今日着此套」把自定搭配存入 `looks[]`（`custom: true`，同组合自动去重），加入「更替一套」轮换并写入今日穿着志 |
-| **存档室** | 拖入或选择衣物照片（JPG/PNG/WebP ≤ 40MB）→ 自动抠图、统一底光、自动识别主色 → 选影调（原色/暖阳/冷雾/黑白，默认取设置里的影调）、衬底颜色 → 补齐名称、**品牌、材质、价格、详细成分** → 挂上展墙。原片与透明底成片都会落盘。**「AI 辅助识别编目」**：配置 AI 接口且载入原片后按钮亮起，点一下把原片交给视觉模型识别，自动回填名称 / 品牌 / 类别 / 材质 / 价格 / 季节等字段（结果仍可手动修改，未配置时按钮禁用并提示去设置） |
+| **存档室** | 拖入或选择衣物照片（JPG/PNG/WebP ≤ 40MB）→ 自动抠图、统一底光、自动识别主色 → 选影调（原色/暖阳/冷雾/黑白，默认取设置里的影调）、衬底颜色 → 补齐名称、**品牌、材质、价格、详细成分、购买渠道、洗护、备注** → 挂上展墙（入藏后与编目一致地落入全部字段；英文副题自动生成 `Acquisition · N° <编号> · <年份>`，AI 识别到英文名时优先采用）。原片与透明底成片都会落盘。**「AI 辅助识别编目」**：配置 AI 接口且载入原片后按钮亮起，点一下把原片交给视觉模型识别，自动回填名称 / 英文名 / 品牌 / 类别 / 材质 / 价格 / 季节等字段（结果仍可手动修改，未配置时按钮禁用并提示去设置） |
 | **编目（编辑档案）** | 修改任意藏品的全部字段；删除为两步确认，同时清理该藏品的媒体文件、穿着日志与搭配引用 |
 | **穿着志** | 从今日着装顶部或档案馆「穿着志 ↗」进入：**按日期倒序**列出每天穿过的单品（缩略图 + 名称 + 件数 + 距今），每条可「编辑」；支持**补记一天**、改日期、增删单品、删除整天；每次改动都从 `logs[]` 重建每件单品的 `wears / lastFull`，统计始终一致，今天无记录时自动撤下「已着」印章 |
 | **档案馆** | 藏品数、总穿着次数、待洗件数、30 天内上新占比；**衣橱价值条**（收藏总值、平均单价、中位数、最贵一件、单次成本最低）；最常穿 Top 5；类别分布；色彩分布；**价格带分布**；四条整理建议 |
@@ -140,7 +142,7 @@ cargo tauri build
 
 ### 4.1 视觉系统（静奢高定）
 
-- **色彩**：象牙纸 `#F3F0E9`（底）/ `#F8F6F1`（展签面板）/ `#EAE6DC`（凹槽），墨 `#191510`，灰褐 `#857B6C`，古铜 `#96764B`（强调），波尔多红 `#5E2027`（仅作提示）。展墙衬底为低饱和纸白 / 烟蓝 / 香槟 / 干玫瑰 / 薄荷灰五组色洗。
+- **色彩**：象牙纸 `#F3F0E9`（底）/ `#F8F6F1`（展签面板）/ `#EAE6DC`（凹槽），墨 `#191510`，灰褐 `#665D4F`，深灰褐 `#544B3D`，古铜 `#735830`（强调），波尔多红 `#5E2027`（仅作提示）。展墙衬底为低饱和纸白 / 烟蓝 / 香槟 / 干玫瑰 / 薄荷灰五组色洗。**全部文字色对实际底色的 WCAG 对比度 ≥ 4.5:1（大字号 ≥ 3:1），最小可见字号 10px**，由 `app/tests/a11y.js` 作为门禁自动校验。
 - **字体**：`Noto Serif SC` 300/400/600 承担中文标题与正文；`Cormorant Garamond` 300–500（含斜体）承担拉丁、数字、编号与价格；`Archivo` + `Noto Sans SC` 500 用于大写微标签（宽字距）。
 - **标记**：拱形壁龛线 + 衣架轮廓 + 底线的线性 SVG 标记，随字标「衣橱 / MAISON WARDROBE」出现并沿用为交互锚点；同一标记的纸底墨线版本（象牙纸圆角方、加粗墨线、古铜圆点）生成 `src-tauri/icons` 全套应用图标与 `app/favicon.png`。
 - **细节**：1px 发丝线、圆形古铜索引点、无硬投影（仅柔光 drop-shadow 与极淡纸纹）、细滚动条、`prefers-reduced-motion` 降级；响应式断点 1700 / 1400 / 1240 / 1120 / 820 / 520。
@@ -160,7 +162,7 @@ cargo tauri build
 5. 连通域清理：保留最大域 + 面积 ≥0.5% 的域，其余视作噪点。
 6. 用 BFS 距离变换做亚像素抗锯齿 alpha（0 / 0.56 / 1），再做 3×3 可分离高斯 + smoothstep 羽化。
 7. 对半透明边缘做颜色净化（去掉背景色渗色），按 3% 留白紧致裁切。
-8. 主色取前景 RGB 中位数 → 在 46 色中文色板中按 CIELAB 最近色命名（色值十六进制如 `#A07B58`，色名如「驼色」）。
+8. 主色取前景 RGB 中位数 → 在 41 色中文色板中按 CIELAB 最近色命名（色值十六进制如 `#A07B58`，色名如「驼色」）。
 
 **质量自检（不假装成功）**：`remove_background` 会返回可空的 `warning`：
 
@@ -240,7 +242,11 @@ wardrobe/
 │  ├─ index.html                 语义化页面：顶栏 / 索引栏 / 展厅 / 展签 / 存档室 / 编目 / 穿着志 / 自定着装 / 设置 / 档案馆
 │  ├─ favicon.png                应用标记 favicon
 │  ├─ styles.css                 设计系统（静奢令牌、高定排版、细体字阶、响应式、reduced-motion）
-│  ├─ app.js                     单 IIFE：状态、持久化适配、渲染、事件、存档室流程（含 AI 识图）、穿着志编辑、自定着装、设置
+│  ├─ js/color.js                颜色工具（41 色中文色板 + CIELAB 最近色命名；浏览器 / 桌面 / 测试共用）
+│  ├─ app.js                     主程序：状态、持久化适配、渲染、事件、存档室流程（含 AI 识图）、穿着志编辑、自定着装、设置
+│  ├─ package.json               前端脚本：serve / test / test:unit / test:a11y / test:regress
+│  ├─ tests/                     零框架测试：serve.js 静态服务、harness.js 启动器、color.test.js 单元、smoke.js 冒烟、
+│  │                             regress.js 回归、a11y.js 可访问性门禁、run-all.js 一键全跑
 │  ├─ fonts/                     离线字体（Noto Serif SC 300/400/600、Cormorant Garamond、Archivo、Noto Sans SC 500）
 │  ├─ media/                     18 件种子藏品透明底成片 + lab/ 示例原片
 │  └─ seed.json                  种子数据（浏览器模式直读）
@@ -253,8 +259,8 @@ wardrobe/
    ├─ examples/cutout_preview.rs 抠图命令行试验工具
    └─ src/
       ├─ main.rs
-      ├─ lib.rs                  bootstrap / save_db / process_photo / delete_media / reveal_data / backup_db + 测试
-      └─ cutout.rs               抠图、主色命名（46 色 CIELAB 色板）、质量自检 + 单元测试
+      ├─ lib.rs                  bootstrap / save_db / process_photo / delete_media / reveal_data / backup_db + 关闭前落盘 + 测试
+      └─ cutout.rs               抠图、主色命名（41 色 CIELAB 色板）、质量自检 + 单元测试
 ```
 
 ---
@@ -264,7 +270,7 @@ wardrobe/
 | 命令 | 作用 |
 |---|---|
 | `bootstrap()` | 首次写入种子库；读取 `wardrobe.json`；把用户成片转 data URL 供前端显示 |
-| `save_db(db)` | 原子写盘（180ms 防抖，关闭窗口前强制落盘） |
+| `save_db(db)` | 原子写盘（前端 180ms 防抖；Rust 侧保存最近快照，窗口关闭请求时再强制写一次，确保最后改动不丢） |
 | `process_photo(dataB64)` | 后台线程抠图 → 写原片与成片 → 返回主色、尺寸、耗时、warning 与预览 data URL |
 | `delete_media(names)` | 删除指定媒体文件（拒绝任何路径分隔符与 `..`） |
 | `reveal_data()` | 在资源管理器中打开数据目录 |
@@ -287,22 +293,35 @@ font-src 'self' data:; script-src 'self'; connect-src 'self' ipc: http://ipc.loc
 
 ## 9. 测试
 
+### 9.1 Rust 侧
+
 ```powershell
 cd src-tauri
-cargo test --lib          # 抠图、种子数据、媒体落盘等单元测试（9 项）
+cargo test --lib            # 11 项：抠图 3 项、种子数据、AI/JSON 解析、坏输入拒绝、原子写入往返、关闭快照、示例抠图落盘
 cargo clippy --all-targets  # 静态检查
 ```
 
-前端端到端脚本在开发期通过无头 Chrome（浏览器预览模式）与 WebView2 调试端口（真实 Tauri 窗口）运行，覆盖：
+### 9.2 前端（`app/`，零构建，无头 Chrome）
 
-- 启动、展签字段、筛选 / 搜索 / 排序
-- 今日着装记录、自定着装（造型板增删、最多 4 件、命名、去重、轮换、持久化）
-- 穿着志（补记 / 改日期 / 增删单品 / 删除整天、统计重建一致性）
-- 设置（校验、环境与排序生效、存档室默认影调、备份导出）
-- 存档室抠图与入库、AI 辅助编目（配置、视觉请求、字段回填、未配置禁用）
-- 编目编辑与两步删除、媒体落盘 / 清理、档案馆聚合、窗口最大化切换
+```powershell
+cd app
+npm install         # 仅需 playwright-core；不装也能跑纯 Node 的单元测试
+npm test            # 单元测试 + 冒烟 + 回归 + 可访问性 + 静态自检（串行）
+npm run test:unit   # 只跑 color.test.js（不需要浏览器与依赖）
+npm run serve       # 起静态服务器（与 python -m http.server 8765 等价）
+```
 
-> 注：这些 E2E 脚本为开发期一次性脚本，尚未纳入仓库。若需复现可在后续提交中补入 `tests/` 与 `app/package.json`。
+| 脚本 | 覆盖内容 |
+|---|---|
+| `tests/color.test.js` | 色板 41 色、名称唯一、与 Rust `cutout::PALETTE` 逐项一致、锚点自命名、典型色区分、越界 RGB 鲁棒性 |
+| `tests/smoke.js` | 首屏渲染 18 件、五个弹窗可开可关、导航切换与类别筛选、排序、今日着此件计数、全程无页面异常 |
+| `tests/regress.js` | 筛选不偷换展签（P1）、清除筛选提示条消失、主色取自原片非写死驼色（P2）、入藏回填购买渠道 / 洗护 / 备注 / 价格 / 英文副题并可被搜索命中（P3） |
+| `tests/a11y.js` | 逐一打开 6 个视图弹窗 + 筛选提示条，校验全部可见文字对比度 ≥ WCAG AA、无 <10px 字号（P3） |
+| `run-all.js` 静态自检 | `styles.css` 圆括号 / 花括号配平、`index.html` 引用的脚本与样式存在、`app.js` 用到的 135 个 id 全部存在于页面 DOM |
+
+环境变量：`CHROME_PATH` 指定 Chrome / Edge 可执行文件（默认自动探测 Windows / macOS / Linux 常见路径）；`TEST_PORT` 改测试端口（默认 8765）。
+
+> 这些是浏览器预览模式下的回归，覆盖渲染与交互逻辑；桌面专属能力（真实抠图引擎、无边框窗口、Tauri 命令）由 `cargo test` 与打包后的手动冒烟覆盖。
 
 ---
 
@@ -311,8 +330,8 @@ cargo clippy --all-targets  # 静态检查
 - **完全本地**：无账号、无网络请求（天气与 AI 需你主动开启 / 配置）、无遥测；删除 `%APPDATA%\cn.atelier.wardrobe` 即恢复出厂状态。
 - **抠图是经典算法而非 AI 分割**：对纯色 / 高反差背景效果好；低反差或复杂纹理背景会给出质量警告。后续若引入 ONNX 分割模型，只需替换 `cutout::remove_background` 的实现，命令与前端无需改动。
 - **浏览器预览模式与桌面端数据不互通**：前者 `localStorage`，后者 `wardrobe.json`。
-- **浏览器预览模式的主色口径**：没有 Rust 引擎，成片固定用 `media/lab/camel-layer.webp` 示例；但主色与十六进制取自上传原片的真实平均色，并按与 Rust 端相同的 46 色 CIELAB 色板命名——所以预览里主色会随照片变化。色名由色板决定，可能和肉眼叫法不同（例如纯蓝 `#2040A0` 最近色是「紫」），这是与桌面端一致的行为。
-- **应用关闭时落盘**：依赖 `saveDb` 的 180ms 防抖与 `beforeunload` 兜底；若需更强的关闭保证，可在 Rust 侧补 `on_window_event(CloseRequested)` 强制 flush。
+- **浏览器预览模式的主色口径**：没有 Rust 引擎，成片固定用 `media/lab/camel-layer.webp` 示例；但主色与十六进制取自上传原片的真实平均色，并按与 Rust 端相同的 41 色 CIELAB 色板命名——所以预览里主色会随照片变化。色名由色板决定，可能和肉眼叫法不同（例如纯蓝 `#2040A0` 最近色是「紫」），这是与桌面端一致的行为。
+- **应用关闭时落盘**：前端 `saveDb` 有 180ms 防抖，`beforeunload` 仅在浏览器模式下兜底；桌面端由 Rust 侧 `on_window_event(CloseRequested)` 把最近一次快照原子写入 `wardrobe.json` 后再放行关闭（快照由 `save_db` 每次成功后更新）。
 - **打包安装程序**：`tauri.conf.json` 已配置 NSIS 目标与图标；安装 [Tauri CLI](https://v2.tauri.app/start/) 后可在 `src-tauri` 下执行 `cargo tauri build` 生成安装包。
 - **首次运行**：会写入 18 件示例藏品与示例穿着日志；这些只是初始数据，可自由编辑或删除。
 
@@ -321,11 +340,13 @@ cargo clippy --all-targets  # 静态检查
 ## 11. 开发工作流
 
 ```bash
-# 1. 改前端（app/）后重跑浏览器预览即可看到效果
-cd app && python -m http.server 8765
+# 1. 改前端（app/）后重跑浏览器预览与前端测试
+cd app && npm run serve          # 或 python -m http.server 8765
+npm test                         # 单元测试 + 冒烟 + 回归 + 可访问性 + 静态自检
 
-# 2. 改 Rust 后重建
-cd src-tauri && cargo build --release --features custom-protocol
+# 2. 改 Rust 后重建与测试
+cd src-tauri && cargo test --lib && cargo clippy --all-targets
+cargo build --release --features custom-protocol
 
 # 3. 提交
 git add -A
@@ -335,11 +356,12 @@ git push origin main
 
 ### 提交前自检清单
 
-- [ ] `cargo test --lib` 通过
+- [ ] `cargo test --lib` 通过（11 项）
 - [ ] `cargo clippy --all-targets` 无新增警告
-- [ ] 浏览器预览无控制台报错，断网 / 坏 JSON 可启动
-- [ ] 关键流程手测：选品 → 展签 → 今日着此件 → 穿着志 → 档案馆
+- [ ] `cd app && npm test` 通过（至少 `npm run test:unit` + `npm run test:a11y`）
+- [ ] 新增可见文字 / 改配色后重跑 `npm run test:a11y`，对比度与字号门禁不倒退
 - [ ] 新增字段同步更新本 README 的数据模型与字段体现章节
+- [ ] 重建 `wardrobe.exe` 后确认界面与浏览器预览一致
 
 ---
 

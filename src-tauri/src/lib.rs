@@ -24,6 +24,10 @@ const ORIG_MAX_SIDE: u32 = 1400;
 /// 单张上传体积上限（字节）
 const MAX_UPLOAD_BYTES: usize = 40 * 1024 * 1024;
 
+/// 关闭窗口前强制落盘的最近一次数据库快照（由 bootstrap / save_db 更新）。
+#[derive(Default)]
+struct CloseSnapshot(std::sync::Mutex<Option<serde_json::Value>>);
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Bootstrap {
@@ -121,6 +125,12 @@ fn bootstrap(app: tauri::AppHandle) -> Result<Bootstrap, String> {
         }
     }
 
+    if let Some(state) = app.try_state::<CloseSnapshot>() {
+        if let Ok(mut slot) = state.0.lock() {
+            *slot = Some(db.clone());
+        }
+    }
+
     Ok(Bootstrap {
         db,
         media,
@@ -130,16 +140,27 @@ fn bootstrap(app: tauri::AppHandle) -> Result<Bootstrap, String> {
 }
 
 /// 原子写入衣橱数据库（先写临时文件再替换）。
+fn write_db_atomic(path: &std::path::Path, db: &serde_json::Value) -> Result<(), String> {
+    let tmp = path.with_extension("json.tmp");
+    let bytes = serde_json::to_vec(db).map_err(|e| format!("序列化失败：{e}"))?;
+    fs::write(&tmp, &bytes).map_err(|e| format!("写入失败：{e}"))?;
+    if fs::rename(&tmp, path).is_err() {
+        // Windows 上目标被短暂占用时退一步：移除后重命名
+        let _ = fs::remove_file(path);
+        fs::rename(&tmp, path).map_err(|e| format!("保存失败：{e}"))?;
+    }
+    Ok(())
+}
+
+/// 原子写入衣橱数据库（先写临时文件再替换）。
 #[tauri::command]
 fn save_db(app: tauri::AppHandle, db: serde_json::Value) -> Result<(), String> {
     let path = db_file(&app)?;
-    let tmp = path.with_extension("json.tmp");
-    let bytes = serde_json::to_vec(&db).map_err(|e| format!("序列化失败：{e}"))?;
-    fs::write(&tmp, &bytes).map_err(|e| format!("写入失败：{e}"))?;
-    if fs::rename(&tmp, &path).is_err() {
-        // Windows 上目标被短暂占用时退一步：移除后重命名
-        let _ = fs::remove_file(&path);
-        fs::rename(&tmp, &path).map_err(|e| format!("保存失败：{e}"))?;
+    write_db_atomic(&path, &db)?;
+    if let Some(state) = app.try_state::<CloseSnapshot>() {
+        if let Ok(mut slot) = state.0.lock() {
+            *slot = Some(db);
+        }
     }
     Ok(())
 }
@@ -601,6 +622,21 @@ cat 与 seasons 必须是给定选项之一；price 为纯数字不要带货币�
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(CloseSnapshot::default())
+        // 关闭窗口前强制落盘：前端最后 180ms 内的改动可能仍在防抖队列里，
+        // 这里把上次已知的数据库快照原子写入 wardrobe.json，再放行关闭。
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
+                if let Some(state) = window.try_state::<CloseSnapshot>() {
+                    if let Some(db) = state.0.lock().ok().and_then(|g| g.clone()) {
+                        let _ = window
+                            .path()
+                            .app_data_dir()
+                            .map(|dir| write_db_atomic(&dir.join("wardrobe.json"), &db));
+                    }
+                }
+            }
+        })
         .on_page_load(|_webview, payload| {
             if std::env::var("WARDROBE_DEBUG").is_ok() {
                 eprintln!("[page] {:?} {}", payload.event(), payload.url());
@@ -686,5 +722,36 @@ mod tests {
         assert!(process_photo_blocking(dir.clone(), "not-base64!!".into()).is_err());
         assert!(process_photo_blocking(dir.clone(), "aGVsbG8=".into()).is_err());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn atomic_write_round_trips_db() {
+        let dir = std::env::temp_dir().join(format!("wardrobe-test-atomic-{}", now_ms()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("wardrobe.json");
+        let db = serde_json::json!({ "version": 1, "items": [{"id": "x"}], "logs": [] });
+        write_db_atomic(&path, &db).expect("first write");
+        let back: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(back["items"][0]["id"], "x");
+        // 覆盖写：第二次写入后旧内容应被替换且不残留临时文件
+        let db2 = serde_json::json!({ "version": 1, "items": [{"id": "y"}, {"id": "z"}], "logs": [] });
+        write_db_atomic(&path, &db2).expect("overwrite");
+        let back2: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(back2["items"].as_array().unwrap().len(), 2);
+        assert!(!path.with_extension("json.tmp").exists(), "temp file should be renamed away");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn close_snapshot_holds_latest_db() {
+        #![allow(clippy::field_reassign_with_default)]
+        let state = CloseSnapshot::default();
+        assert!(state.0.lock().unwrap().is_none());
+        {
+            let mut slot = state.0.lock().unwrap();
+            *slot = Some(serde_json::json!({ "items": [], "marks": 1 }));
+        }
+        let got = state.0.lock().unwrap().clone().expect("snapshot present");
+        assert_eq!(got["marks"], 1);
     }
 }
