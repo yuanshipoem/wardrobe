@@ -1,0 +1,439 @@
+/* ============================================================================
+ * 衣橱 · MAISON WARDROBE — 筛选 / 展厅 / 馆藏墙 / 展签
+ * 从原 app.js 按职责拆分；各文件共享全局词法作用域，按 index.html 顺序加载。
+ * ========================================================================== */
+'use strict';
+
+/* ================= 8. 筛选 / 检索 / 排序 ================= */
+function matchQ(it) {
+  if (!state.q) return true;
+  const q = state.q.toLowerCase();
+  const hay = [it.name, it.short, it.en, it.cat, it.color, it.brand, it.material, it.materialDetail, it.room, it.note, it.care, it.boughtAt, it.acquired, it.price ? String(it.price) : ''].join(' ').toLowerCase();
+  return q.split(/\s+/).filter(Boolean).every(term => hay.includes(term));
+}
+function matchRoomQuick(it) {
+  if (state.room !== ROOM_FULL && it.room !== state.room) return false;
+  if (state.quick === 'wash' && !it.wash) return false;
+  if (state.quick === 'season' && it.room !== '换季箱') return false;
+  return true;
+}
+function countCats() {
+  const m = {};
+  [CAT_FULL, ...CATS].forEach(c => {
+    m[c] = db.items.filter(it => (c === CAT_FULL || it.cat === c) && matchRoomQuick(it) && matchQ(it)).length;
+  });
+  return m;
+}
+function countRooms() {
+  const m = {};
+  [ROOM_FULL, ...ROOMS].forEach(r => {
+    m[r] = db.items.filter(it => (r === ROOM_FULL || it.room === r) && (state.cat === CAT_FULL || it.cat === state.cat) && matchQ(it)).length;
+  });
+  return m;
+}
+function visibleItems() {
+  let arr = db.items.filter(it =>
+    (state.cat === CAT_FULL || it.cat === state.cat) &&
+    (state.room === ROOM_FULL || it.room === state.room) &&
+    (state.quick !== 'wash' || it.wash) &&
+    (state.quick !== 'season' || it.room === '换季箱') &&
+    matchQ(it)
+  );
+  if (state.sort === 'wears') arr = arr.slice().sort((a, b) => b.wears - a.wears || a.no - b.no);
+  else if (state.sort === 'price') arr = arr.slice().sort((a, b) => (Number(b.price) || 0) - (Number(a.price) || 0) || a.no - b.no);
+  else arr = arr.slice().sort((a, b) => a.no - b.no);
+  return arr;
+}
+function isFiltering() {
+  return state.cat !== CAT_FULL || state.room !== ROOM_FULL || !!state.quick || !!state.q;
+}
+
+/* ================= 9. 左栏索引 + 手机类别条 ================= */
+function renderRail() {
+  const cc = countCats(), rc = countRooms();
+  const washN = db.items.filter(i => i.wash).length;
+  const seasonN = db.items.filter(i => i.room === '换季箱').length;
+
+  const catRows = [CAT_FULL, ...CATS].map(c =>
+    `<button type="button" class="cat ${state.cat === c ? 'is-active' : ''}" data-cat="${c}" aria-pressed="${state.cat === c}"><span class="cat-name">${c}</span><span class="cat-n">${pad(cc[c] || 0)}</span></button>`
+  ).join('');
+  const roomRows = [ROOM_FULL, ...ROOMS].map(r =>
+    `<button type="button" class="room ${state.room === r ? 'is-active' : ''}" data-room="${esc(r)}" aria-pressed="${state.room === r}"><span>${esc(r)}</span><b>${pad(rc[r] || 0)}</b></button>`
+  ).join('');
+
+  railEl.innerHTML = `
+    <div class="rail-block">
+      <div class="rail-head"><span>索引</span><span>INDEX</span></div>
+      <div class="cats">${catRows}</div>
+    </div>
+    <div class="rail-block">
+      <div class="rail-head"><span>展区</span><span>ROOMS</span></div>
+      <div class="rooms">${roomRows}</div>
+    </div>
+    <div class="rail-block">
+      <div class="rail-head"><span>待办</span><span>TO-DO</span></div>
+      <button type="button" class="quick ${state.quick === 'wash' ? 'is-active' : ''}" data-quick="wash"><i></i>送洗中<b>${pad(washN)}</b></button>
+      <button type="button" class="quick ${state.quick === 'season' ? 'is-active' : ''}" data-quick="season"><i></i>换季箱<b>${pad(seasonN)}</b></button>
+    </div>
+    <p class="rail-quote">衣不在多，<br>在于日日相见。<small>— 衣橱手记</small></p>
+  `;
+
+  catbarEl.innerHTML = [CAT_FULL, ...CATS].map(c =>
+    `<button type="button" data-cat="${c}" class="${state.cat === c ? 'is-active' : ''}">${c} ${cc[c] || 0}</button>`
+  ).join('') + `<button type="button" data-quick="wash" class="${state.quick === 'wash' ? 'is-active' : ''}">待洗 ${washN}</button>`;
+}
+
+/* ================= 10. 今日策展（Hero） ================= */
+function currentLook() {
+  if (state.outfit === -1) return aiLook || null;
+  if (!db.looks.length) return null;
+  return db.looks[((state.outfit % db.looks.length) + db.looks.length) % db.looks.length];
+}
+function lookPieces(look) {
+  if (!look) return [];
+  return (look.pieces || []).map(getItem).filter(Boolean).slice(0, 4);
+}
+function scrollStageTop() {
+  if (stageEl.scrollHeight > stageEl.clientHeight + 4) stageEl.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+  else window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+}
+function renderHero(animate) {
+  const look = currentLook();
+  const pieces = lookPieces(look);
+  const hasLook = !!(look && pieces.length);
+  if (hasLook) {
+    heroTitleEl.innerHTML = look.title;
+    heroNoteEl.textContent = look.note || '';
+    heroPiecesEl.innerHTML = pieces.map((it, i) => `<span><b>${pad(i + 1)}</b>${esc(it.short)}</span>`).join('');
+  } else {
+    const hasItems = db.items.length > 0;
+    heroTitleEl.innerHTML = hasItems ? '今天，<br>穿点<br><span class="mark">喜欢的</span><span class="red">。</span>' : '馆藏还<br>空着<span class="red">。</span>';
+    heroNoteEl.textContent = hasItems
+      ? '预设的搭配还缺几件单品。点「自定搭配」从馆藏里挑几件，或「更替一套」看其他提案。'
+      : '把第一件衣物纳入馆藏，这里便会开始为你着装提案。每一件入藏，都会自动抠图并统一影调。';
+    const picks = hasItems ? db.items.slice().sort((a, b) => b.wears - a.wears).slice(0, 3) : [];
+    heroPiecesEl.innerHTML = picks.map((it, i) => `<span><b>${pad(i + 1)}</b>${esc(it.short)}</span>`).join('');
+  }
+  $('#heroVert').textContent = (look && look.ai)
+    ? `AI ATELIER — ${pad(pieces.length)} PIECES`
+    : (look && look.custom)
+      ? `OWN EDIT — ${pad(pieces.length)} PIECES`
+      : `LOOK ${pad(state.outfit + 1)} — WARDROBE ${THIS_YEAR}`;
+  $('#heroStamp').textContent = `已着 · ${TODAY_SHORT}`;
+  $$('.ha-card', heroArtEl).forEach((card, i) => {
+    const it = pieces[i];
+    if (it) card.removeAttribute('hidden'); else card.setAttribute('hidden', '');
+    const img = $('img', card);
+    if (it) {
+      img.src = mediaUrl(it.img);
+      img.alt = it.name;
+      img.className = fxCls(it);
+    } else {
+      img.removeAttribute('src');
+      img.alt = '';
+    }
+  });
+  const recorded = hasLook && recordedLook() === state.outfit;
+  heroArtEl.classList.toggle('recorded', recorded);
+  btnRecordEl.classList.toggle('is-done', recorded);
+  btnRecordEl.disabled = recorded || !hasLook;
+  btnRecordEl.innerHTML = recorded ? '今日已着 <span>✓</span>' : '今日着此套 <span>→</span>';
+  btnCustomEl.disabled = !db.items.length;
+  if (animate && !reduceMotion) {
+    [heroCopyEl, heroArtEl].forEach(el => {
+      el.classList.remove('swap'); void el.offsetWidth; el.classList.add('swap');
+    });
+    setTimeout(() => { heroCopyEl.classList.remove('swap'); heroArtEl.classList.remove('swap'); }, 760);
+  }
+}
+function shuffleLook() {
+  const s = db.settings;
+  if (s.ai && s.ai.enabled && s.ai.baseUrl) {
+    aiRecommendLook().then(ok => { if (!ok) localShuffle(); });
+    return;
+  }
+  localShuffle();
+}
+function localShuffle() {
+  if (!db.looks.length) return;
+  if (state.outfit === -1) { aiLook = null; state.outfit = 0; renderHero(true); scrollStageTop(); return; }
+  let next = state.outfit;
+  for (let i = 0; i < db.looks.length; i++) {
+    next = (next + 1) % db.looks.length;
+    if (lookPieces(db.looks[next]).length) break;
+  }
+  if (next === state.outfit && !lookPieces(db.looks[next]).length) return;
+  state.outfit = next;
+  renderHero(true);
+  scrollStageTop();
+}
+function markWorn(it) {
+  if (!it || isWornToday(it)) return false;
+  it.wears = (it.wears || 0) + 1;
+  it.lastFull = TODAY_ISO;
+  it.isNew = false;
+  db.logs.push({ d: TODAY_ISO, id: it.id });
+  return true;
+}
+function recordLook() {
+  const look = currentLook();
+  const pieces = lookPieces(look);
+  if (!look || !pieces.length) return;
+  let idx = state.outfit;
+  if (idx === -1) {
+    // 把 AI 临时提案固化为一套正式搭配，避免重载后丢失
+    db.looks.push({
+      id: 'look-ai-' + Date.now(),
+      ai: true,
+      label: 'AI 提案',
+      title: look.title,
+      note: look.note,
+      pieces: pieces.map(it => it.id)
+    });
+    idx = db.looks.length - 1;
+    state.outfit = idx;
+  }
+  if (recordedLook() === idx) return;
+  pieces.forEach(markWorn);
+  db.settings.recorded[TODAY_ISO] = idx;
+  saveDb();
+  renderHero(false); renderWall(); renderArchive();
+  renderLabel(getItem(state.selected));
+  toast(`今日已着装 · <b>${pieces.length}</b> 件单品已写入穿着志`);
+}
+
+/* ================= 11. 馆藏墙 ================= */
+function renderWall() {
+  const list = visibleItems();
+  const featuredOn = state.sort === 'curated' && !isFiltering();
+  wallEl.classList.toggle('is-busy', !featuredOn);
+
+  if (!list.length) {
+    wallEl.innerHTML = `
+      <div class="empty">
+        <div class="zero">0</div>
+        <h3>${db.items.length ? '这一格是空的。' : '馆藏还空着。'}</h3>
+        <p>${db.items.length ? '换个筛选条件，或把刚入藏的那一件放进来。每一件入藏，都会自动抠图并统一影调。' : '从一张衣物照片开始：存档室会自动抠图、补柔光、提主色，然后把它放入这面展墙。'}</p>
+        <button type="button" class="btn-add" data-empty-add><span>＋</span>入藏一件</button>
+      </div>`;
+  } else {
+    wallEl.innerHTML = list.map((it, idx) => {
+      const feat = featuredOn && it.featured;
+      const sel = state.selected === it.id;
+      const sub = [it.brand || it.cat, it.cat, it.color].filter(Boolean).map(esc).join(' · ');
+      return `<button type="button" class="tile tone-${esc(it.tone)} ${feat ? 'feature' : ''} ${sel ? 'is-sel' : ''}" data-id="${esc(it.id)}" style="--d:${Math.min(idx, 9) * 28}ms" aria-pressed="${sel}" aria-label="${esc(it.name)}，${esc(it.brand || '')}，${esc(it.cat)}，${esc(it.color)}，已穿 ${it.wears} 次${sel ? '，当前展签' : ''}">
+        <span class="tile-img">
+          <img class="${fxCls(it)}" src="${mediaUrl(it.img)}" alt="" draggable="false">
+          <span class="tile-no">N° ${pad(it.no)}</span>
+          ${it.wash ? '<span class="tile-flag">待洗</span>' : (it.isNew ? '<span class="tile-flag">新入藏</span>' : '')}
+          ${feat ? `<span class="tile-ghost" aria-hidden="true">${pad(it.no)}</span>` : ''}
+        </span>
+        <span class="tile-meta">
+          <span class="tile-name">${esc(it.name)}</span>
+          <span class="tile-sub">${sub}</span>
+          ${sel ? '<span class="tile-sel">当前展签</span>' : ''}
+          ${feat ? `<em class="tile-en">${esc(it.en || '')}</em>` : ''}
+        </span>
+        <span class="tile-arrow" aria-hidden="true">↗</span>
+      </button>`;
+    }).join('');
+  }
+
+  colCountEl.textContent = `${list.length} 件在藏`;
+  renderFilterNote(list.length);
+
+  // P1：筛选只改变展墙列表，不偷换右侧展签。当前选中项不在结果里时保留它，
+  // 由卡片上的「当前展签」标记与展签顶部的提示条说明它不在筛选结果中。
+  // 展签需要重渲染一次：原先靠「自动替换选中项」顺带刷新，现在保留选中后要主动刷新提示条。
+  if (!list.length) {
+    if (db.items.length === 0) {
+      state.selected = null;
+      renderLabel(null);
+      return;
+    }
+    // 筛选结果为空时保留已选展签不动，避免右侧突然清空；但仍刷新提示条
+  }
+  renderLabel(getItem(state.selected));
+}
+function markSelectedTile() {
+  $$('.tile', wallEl).forEach(t => {
+    const on = t.dataset.id === state.selected;
+    t.classList.toggle('is-sel', on);
+    t.setAttribute('aria-pressed', on ? 'true' : 'false');
+    // 同步「当前展签」标记：切换选中时不必整墙重绘（selectItem 只改类名）
+    const meta = t.querySelector('.tile-meta');
+    let tag = t.querySelector('.tile-sel');
+    if (on && meta && !tag) {
+      tag = document.createElement('span');
+      tag.className = 'tile-sel';
+      tag.textContent = '当前展签';
+      const sub = meta.querySelector('.tile-sub');
+      if (sub) sub.insertAdjacentElement('afterend', tag); else meta.appendChild(tag);
+    } else if (!on && tag) {
+      tag.remove();
+    }
+    const label = t.getAttribute('aria-label') || '';
+    const clean = label.replace('，当前展签', '');
+    t.setAttribute('aria-label', on ? clean + '，当前展签' : clean);
+  });
+}
+function renderFilterNote(count) {
+  const tags = [];
+  if (state.cat !== CAT_FULL) tags.push(`类别 <b>${esc(state.cat)}</b>`);
+  if (state.room !== ROOM_FULL) tags.push(`展区 <b>${esc(state.room)}</b>`);
+  if (state.quick === 'wash') tags.push('<b>待洗</b>');
+  if (state.quick === 'season') tags.push('<b>换季箱</b>');
+  if (state.q) tags.push(`搜索 <b>“${esc(state.q)}”</b>`);
+  if (tags.length) {
+    filterNoteEl.innerHTML = `<span class="note-actions">正在看：${tags.join(' · ')} ／ 共 <b>${count}</b> 件 <button type="button" class="clear" id="clearFilters">清除筛选 ×</button></span><span>点击左侧索引可叠加筛选</span>`;
+  } else {
+    filterNoteEl.innerHTML = `<span>点选任意一件，右侧翻开展签；点「更替一套」看另一组提案，或「自定搭配」自己配一套。</span><span>当前 · ${SORT_LABEL[state.sort].replace(' ↓', '')}</span>`;
+  }
+}
+function clearFilters() {
+  state.cat = CAT_FULL; state.room = ROOM_FULL; state.quick = null; state.q = '';
+  searchEl.value = ''; clearSearchEl.hidden = true;
+  renderRail(); renderWall();
+  renderLabel(getItem(state.selected));
+}
+function afterFilterChange(scroll) {
+  renderRail(); renderWall();
+  if (scroll) scrollToCollection();
+}
+function scrollToCollection() {
+  const target = $('#collection');
+  if (!target) return;
+  if (stageEl.scrollHeight > stageEl.clientHeight + 4) {
+    const y = target.getBoundingClientRect().top - stageEl.getBoundingClientRect().top + stageEl.scrollTop - 12;
+    stageEl.scrollTo({ top: Math.max(0, y), behavior: reduceMotion ? 'auto' : 'smooth' });
+  } else {
+    const y = target.getBoundingClientRect().top + window.pageYOffset - 10;
+    window.scrollTo({ top: Math.max(0, y), behavior: reduceMotion ? 'auto' : 'smooth' });
+  }
+}
+
+/* ================= 12. 展签 ================= */
+function wearBars(it) {
+  const n = 9;
+  const counts = Array(n).fill(0);
+  const day = (NOW.getDay() + 6) % 7;
+  const thisMon = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate() - day);
+  (db.logs || []).forEach(lg => {
+    if (lg.id !== it.id) return;
+    const d = new Date(lg.d + 'T00:00:00');
+    if (isNaN(d.getTime())) return;
+    const diff = Math.round((thisMon - d) / 86400000);
+    if (diff < 0) return;
+    const wk = Math.floor(diff / 7);
+    if (wk >= 0 && wk < n) counts[n - 1 - wk] += 1;
+  });
+  const max = Math.max(1, ...counts);
+  const heights = counts.map(c => (c === 0 ? 4 : Math.round(16 + (c / max) * 84)));
+  const hot = Math.max(...counts) > 0 ? counts.lastIndexOf(Math.max(...counts)) : -1;
+  return { counts, heights, hot, total: counts.reduce((a, b) => a + b, 0) };
+}
+
+function renderLabel(it) {
+  if (!it) {
+    labelPanelEl.innerHTML = `<div class="label-inner">
+      <div class="label-top"><span>展签 · Wall Label</span><span>N° —</span></div>
+      <div class="label-stage tone-paper"><i class="label-ring"></i><span class="label-ghost" aria-hidden="true">00</span><span class="label-badge">待入藏</span><div class="label-img"></div><span class="label-state">尚无藏品</span></div>
+      <h2 class="label-name">馆藏是空的。</h2>
+      <p class="label-en">Nothing on view yet</p>
+      <div class="label-comp"><span>开始 · Getting Started</span><p>点右上角「＋ 入藏一件」，从一张衣物照片开始。存档室会自动抠图、提取主色并生成展签。</p></div>
+    </div>`;
+    return;
+  }
+  const fx = FILTERS[it.filter || 'none'] || FILTERS.none;
+  const worn = isWornToday(it);
+  const bars = wearBars(it);
+  const badge = it.isNew ? '新入藏' : (it.wash ? '待洗护' : (worn ? '今日已着' : '在藏'));
+  const priceNum = Number(it.price) || 0;
+  const selOutside = !!(state.selected === it.id && isFiltering() && !visibleItems().some(v => v.id === it.id));
+  const outsideTxt = selOutside
+    ? `<p class="label-outside" role="status">当前展签不在本次筛选结果中，已为你保留。 <button type="button" class="label-outside-clear" data-act="clear-filters">清除筛选 ×</button></p>`
+    : '';
+
+  const compHtml = (it.materialDetail || it.care)
+    ? `<div class="label-comp"><span>材质详解 · Composition &amp; Care</span>${it.materialDetail ? `<p>${esc(it.materialDetail)}</p>` : ''}${it.care ? `<em>洗护 · ${esc(it.care)}</em>` : ''}</div>`
+    : '';
+
+  labelPanelEl.innerHTML = `<div class="label-inner">
+    <div class="label-top"><span>展签 · Wall Label</span><span>N° ${pad(it.no)} — ${pad(db.items.length)}</span></div>
+    ${outsideTxt}
+    <div class="label-stage tone-${esc(it.tone)}">
+      <i class="label-ring"></i>
+      <span class="label-ghost" aria-hidden="true">${pad(it.no)}</span>
+      <span class="label-badge">${badge}</span>
+      <div class="label-img"><img class="${fx.cls}" src="${mediaUrl(it.img)}" alt="${esc(it.name)}" draggable="false"></div>
+      <span class="label-state">${esc(it.seasons)} · ${esc(it.cat)}</span>
+    </div>
+    <p class="label-brand">${esc(it.brand || '品牌未录')}</p>
+    <h2 class="label-name">${esc(it.name)}</h2>
+    ${it.en && it.en !== it.name ? `<p class="label-en">${esc(it.en)}</p>` : ''}
+    <dl class="label-specs">
+      <div class="spec"><dt>材质</dt><dd>${esc(it.material || '未填写')}</dd></div>
+      <div class="spec"><dt>颜色</dt><dd><i class="swatch" style="background:${esc(it.hex || '#ccc')}"></i>${esc(it.color)}</dd></div>
+      <div class="spec"><dt>位置</dt><dd>${esc(it.room)}</dd></div>
+      <div class="spec"><dt>入藏</dt><dd>${esc(it.acquired || '—')}${it.boughtAt ? `<small>${esc(it.boughtAt)}</small>` : ''}</dd></div>
+      ${priceNum > 0 ? `<div class="spec"><dt>价格</dt><dd class="price">${fmtPrice(priceNum)}${it.wears > 0 ? `<small>单次着装约 ${fmtPrice(Math.round(priceNum / it.wears))}</small>` : ''}</dd></div>` : ''}
+      ${it.note ? `<div class="spec"><dt>备注</dt><dd>${esc(it.note)}</dd></div>` : ''}
+    </dl>
+    ${compHtml}
+    <div class="wear" aria-label="近 9 周着装 ${bars.total} 次，累计 ${it.wears} 次">
+      <div class="wear-bars" aria-hidden="true">${bars.heights.map((h, i) => `<i class="${i === bars.hot ? 'hot' : ''}" style="height:${h}%"></i>`).join('')}</div>
+      <div class="wear-txt"><b>${it.wears}</b><span>${it.wears ? `次着装 · 最近 ${shortDate(it.lastFull)}` : '尚未穿过 · 待首次出门'}</span></div>
+    </div>
+    <div class="label-actions">
+      <button type="button" class="btn-wear ${worn ? 'is-done' : ''}" data-act="wear" ${worn ? 'disabled' : ''}><span>${worn ? '今日已着 ✓' : '今日着此件'}</span><span>${worn ? '' : '→'}</span></button>
+      <div class="label-subacts">
+        <button type="button" class="btn-mini ${it.wash ? 'is-on' : ''}" data-act="wash">${it.wash ? '取消送洗' : '送洗养护'}</button>
+        <button type="button" class="btn-mini" data-act="filter">影调 · ${fx.label}</button>
+      </div>
+    </div>
+    <div class="label-foot">
+      <span><i class="dot"></i>${it.orig ? '原片已存档 · 自动抠图' : '自动抠图 · 统一影调'} · ${fx.label}</span>
+      <button type="button" class="linklike" data-act="edit">编目 ↗</button>
+    </div>
+  </div>`;
+
+  if (!reduceMotion) {
+    const inner = $('.label-inner', labelPanelEl);
+    if (inner) {
+      inner.classList.add('swap');
+      setTimeout(() => inner.classList.remove('swap'), 420);
+    }
+  }
+}
+
+function selectItem(id, opts = {}) {
+  const it = getItem(id);
+  if (!it) return;
+  state.selected = id;
+  markSelectedTile();
+  renderLabel(it);
+  if (opts.scroll) {
+    const tile = wallEl.querySelector(`.tile[data-id="${CSS.escape(id)}"]`);
+    if (tile) setTimeout(() => tile.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' }), 60);
+  }
+}
+function recordSingle(it) {
+  if (!it || isWornToday(it)) return;
+  markWorn(it);
+  saveDb();
+  renderWall(); renderLabel(it); renderArchive();
+  toast(`今日已着 · 「<b>${esc(it.name)}</b>」第 ${it.wears} 次着装`);
+}
+function toggleWash(it) {
+  it.wash = !it.wash;
+  saveDb();
+  renderRail(); renderWall(); renderLabel(it); renderArchive();
+  toast(it.wash ? `「<b>${esc(it.name)}</b>」已加入送洗清单` : `「<b>${esc(it.name)}</b>」已取消送洗`);
+}
+function cycleFilter(it) {
+  const i = FX_ORDER.indexOf(it.filter || 'none');
+  it.filter = FX_ORDER[(i + 1) % FX_ORDER.length];
+  saveDb();
+  renderHero(false); renderWall(); renderLabel(it);
+  toast(`「<b>${esc(it.name)}</b>」影调切换为 ${FILTERS[it.filter].label}`);
+}

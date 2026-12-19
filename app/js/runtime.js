@@ -1,0 +1,177 @@
+/* ============================================================================
+ * 衣橱 · MAISON WARDROBE — 运行时适配层（Tauri / 浏览器预览）
+ * 从原 app.js 按职责拆分；各文件共享全局词法作用域，按 index.html 顺序加载。
+ * ========================================================================== */
+'use strict';
+
+/* ================= 2. 运行时适配（Tauri / 浏览器预览） ================= */
+const LS_DB = 'wardrobe.db.v1';
+
+async function browserBootstrap() {
+  let raw = null;
+  try { raw = localStorage.getItem(LS_DB); } catch (_) { /* ignore */ }
+  let obj = null, firstRun = false;
+  if (raw) { try { obj = JSON.parse(raw); } catch (_) { obj = null; } }
+  if (!obj) {
+    const res = await fetch('seed.json');
+    if (!res.ok) throw new Error('无法读取示例数据 seed.json');
+    obj = await res.json();
+    firstRun = true;
+    try { localStorage.setItem(LS_DB, JSON.stringify(obj)); } catch (_) { /* ignore */ }
+  }
+  return { db: obj, media: {}, dataDir: '浏览器预览 · localStorage', firstRun };
+}
+
+const api = IS_TAURI ? {
+  bootstrap: () => TAURI.core.invoke('bootstrap'),
+  saveDb: db => TAURI.core.invoke('save_db', { db }),
+  processPhoto: dataUrl => TAURI.core.invoke('process_photo', { dataB64: dataUrl }),
+  deleteMedia: names => TAURI.core.invoke('delete_media', { names }),
+  revealData: () => TAURI.core.invoke('reveal_data'),
+  backupDb: stamp => TAURI.core.invoke('backup_db', { stamp }),
+  appVersion: () => TAURI.core.invoke('app_version'),
+  fetchWeather: city => TAURI.core.invoke('fetch_weather', { city }),
+  aiRecommend: cfg => TAURI.core.invoke('ai_recommend', {
+    baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, context: cfg.context
+  }),
+  aiCatalogue: cfg => TAURI.core.invoke('ai_catalogue', {
+    baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, image: cfg.image
+  })
+} : {
+  bootstrap: browserBootstrap,
+  async saveDb(db) { try { localStorage.setItem(LS_DB, JSON.stringify(db)); } catch (_) { /* ignore quota */ } },
+  // 浏览器预览模式没有 Rust 抠图引擎：用预置示例成片走通完整交互，并在界面标注“预览模式”。
+  // 主色不再写死：从上传的原片真实取平均色并命名，至少让“主色”与用户选的照片对应；
+  // 仍有提示说明成片是示例，完整抠图请用桌面版。
+  async processPhoto(dataUrl) {
+    const t0 = performance.now();
+    await new Promise(r => setTimeout(r, reduceMotion ? 150 : 860));
+    const { hex, name, width, height } = await previewAverageColor(dataUrl);
+    return {
+      origName: '', cutName: 'lab/camel-layer.webp', origUrl: dataUrl, cutUrl: 'media/lab/camel-layer.webp',
+      colorHex: hex, colorName: name, width, height, srcWidth: width, srcHeight: height,
+      ms: Math.max(1, Math.round(performance.now() - t0)), preview: true
+    };
+  },
+  async deleteMedia() { /* noop */ },
+  async revealData() { return '浏览器预览模式：数据保存在 localStorage'; },
+  async appVersion() { return '0.1.0'; },
+  async fetchWeather(city) {
+    const name = String(city || '').trim();
+    if (!name) throw new Error('城市名为空');
+    const geoUrl = 'https://geocoding-api.open-meteo.com/v1/search?name=' + encodeURIComponent(name) + '&count=1&language=zh&format=json';
+    const g = await (await fetch(geoUrl)).json();
+    const first = g.results && g.results[0];
+    if (!first) throw new Error('找不到城市「' + name + '」');
+    const wUrl = 'https://api.open-meteo.com/v1/forecast?latitude=' + first.latitude + '&longitude=' + first.longitude + '&current=temperature_2m,apparent_temperature,weather_code&timezone=auto';
+    const w = await (await fetch(wUrl)).json();
+    const cur = w.current || {};
+    const code = cur.weather_code;
+    let cond = '阴';
+    if (code === 0) cond = '晴';
+    else if (code === 1 || code === 2) cond = '多云';
+    else if ([3, 45, 48].includes(code)) cond = '阴';
+    else if ([71, 73, 75, 77, 85, 86].includes(code)) cond = '雪';
+    else if ([51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99].includes(code)) cond = '小雨';
+    return {
+      city: first.name || name,
+      temperature: Math.round(cur.temperature_2m),
+      feelsLike: Math.round(cur.apparent_temperature != null ? cur.apparent_temperature : cur.temperature_2m),
+      condition: cond,
+      source: 'Open-Meteo'
+    };
+  },
+  async aiRecommend(cfg) {
+    const base = String(cfg.baseUrl || '').trim().replace(/\/+$/, '');
+    if (!base) throw new Error('未填写 AI 接口地址');
+    const url = /\/chat\/completions$/.test(base) ? base : base + '/chat/completions';
+    const system = '你是资深私人衣橱造型师。只依据用户提供的衣橱单品与当天天气，从中挑出 3-4 件组成一套得体搭配。严格只输出一个 JSON 对象，不要任何解释文字或代码块标记，格式为：{"ids":["单品id1","单品id2"],"title":"一句诗意的中文标题","note":"60字以内的中文搭配说明"}。ids 必须全部来自用户给定的单品 id，不得编造；优先照顾体感温度与天气，避免重复品类。';
+    const headers = { 'Content-Type': 'application/json' };
+    if (cfg.apiKey && cfg.apiKey.trim()) headers.Authorization = 'Bearer ' + cfg.apiKey.trim();
+    let resp, text;
+    try {
+      resp = await fetch(url, {
+        method: 'POST', headers,
+        body: JSON.stringify({ model: cfg.model, messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(cfg.context) }], temperature: 0.8, stream: false })
+      });
+      text = await resp.text();
+    } catch (e) {
+      throw new Error('浏览器直接请求 AI 接口被拦截（跨域限制），请在桌面版中使用');
+    }
+    if (!resp.ok) throw new Error('AI 服务返回 ' + resp.status + '：' + text.slice(0, 180));
+    // 先解析标准 OpenAI 响应，取出 choices[0].message.content；也兼容直接返回 JSON 的网关
+    let content = text;
+    try {
+      const envelope = JSON.parse(text);
+      if (envelope && Array.isArray(envelope.choices) && envelope.choices[0] && envelope.choices[0].message) {
+        content = envelope.choices[0].message.content;
+      }
+    } catch (_) { /* 已是纯文本 JSON */ }
+    let inner = String(content).trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+    const s = inner.indexOf('{'), e = inner.lastIndexOf('}');
+    inner = inner.slice(s, e + 1);
+    const out = JSON.parse(inner);
+    if (!Array.isArray(out.ids)) throw new Error('AI 返回缺少 ids 字段');
+    return out;
+  },
+  async aiCatalogue(cfg) {
+    const base = String(cfg.baseUrl || '').trim().replace(/\/+$/, '');
+    if (!base) throw new Error('未填写 AI 接口地址');
+    const url = /\/chat\/completions$/.test(base) ? base : base + '/chat/completions';
+    const system = '你是资深服装编目师。请仔细观察图片里的这件衣物，只依据可见信息推断，不要编造看不出的品牌。严格只输出一个 JSON 对象，不要任何解释文字或代码块标记，格式为：{"name":"简洁中文名称","brand":"认不出则留空","cat":"外套/针织/上装/下装/连衣裙/鞋履/配饰 之一","material":"简短材质","materialDetail":"成分与工艺详细描述","color":"中文颜色名","hex":"#RRGGBB","price":数字估值,"seasons":"四季/春秋/秋冬/春夏 之一","en":"英文名可留空"}。cat 与 seasons 必须是给定选项之一；price 为纯数字。';
+    const headers = { 'Content-Type': 'application/json' };
+    if (cfg.apiKey && cfg.apiKey.trim()) headers.Authorization = 'Bearer ' + cfg.apiKey.trim();
+    let resp, text;
+    try {
+      resp = await fetch(url, {
+        method: 'POST', headers,
+        body: JSON.stringify({
+          model: cfg.model,
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: [
+              { type: 'text', text: '请识别图中衣物并输出编目 JSON。' },
+              { type: 'image_url', image_url: { url: cfg.image } }
+            ]}
+          ],
+          temperature: 0.2, stream: false
+        })
+      });
+      text = await resp.text();
+    } catch (e) {
+      throw new Error('浏览器直接请求 AI 接口被拦截（跨域限制），请在桌面版中使用');
+    }
+    if (!resp.ok) throw new Error('AI 服务返回 ' + resp.status + '：' + text.slice(0, 180));
+    let content = text;
+    try {
+      const env = JSON.parse(text);
+      const c = env && env.choices && env.choices[0] && env.choices[0].message && env.choices[0].message.content;
+      if (c) content = c;
+    } catch (_) { /* 纯文本 JSON */ }
+    let inner = String(content).trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+    const a = inner.indexOf('{'), b = inner.lastIndexOf('}');
+    inner = inner.slice(a, b + 1);
+    const out = JSON.parse(inner);
+    const str = k => (out[k] == null ? '' : String(out[k]).trim());
+    return {
+      name: str('name'), brand: str('brand'), cat: str('cat'),
+      material: str('material'), materialDetail: str('materialDetail'),
+      color: str('color'), hex: str('hex'),
+      price: Math.max(0, Number(out.price) || 0), seasons: str('seasons'), en: str('en')
+    };
+  },
+  async backupDb(stamp) {
+    const name = `wardrobe-backup-${stamp}.json`;
+    try {
+      const blob = new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    } catch (_) { /* ignore */ }
+    return name;
+  }
+};

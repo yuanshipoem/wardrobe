@@ -1,0 +1,142 @@
+/* ============================================================================
+ * 衣橱 · MAISON WARDROBE — 运行时状态 / DOM 引用 / 持久化
+ * 从原 app.js 按职责拆分；各文件共享全局词法作用域，按 index.html 顺序加载。
+ * ========================================================================== */
+'use strict';
+
+/* ================= 3. 运行时状态 ================= */
+let db = null;
+const mediaMap = Object.create(null); // 文件名 → dataURL（用户新增藏品成片）
+const state = { cat: CAT_FULL, room: ROOM_FULL, quick: null, q: '', sort: 'curated', selected: null, outfit: 0, appVersion: '0.1.0', aiBusy: false };
+
+const getItem = id => (db ? db.items.find(i => i.id === id) : null);
+const fxCls = it => (FILTERS[it && it.filter ? it.filter : 'none'] || FILTERS.none).cls;
+const mediaUrl = name => { if (!name) return ''; return mediaMap[name] || ('media/' + name); };
+const isWornToday = it => !!it && it.lastFull === TODAY_ISO;
+const recordedLook = () => {
+  const r = (db.settings && db.settings.recorded) || {};
+  const v = r[TODAY_ISO];
+  return typeof v === 'number' ? v : -1;
+};
+
+/* ================= 4. DOM 引用 ================= */
+const railEl = $('#rail'), catbarEl = $('#catbar'), stageEl = $('#stage'), wallEl = $('#wall');
+const labelPanelEl = $('#labelPanel'), filterNoteEl = $('#filterNote'), colCountEl = $('#colCount');
+const searchEl = $('#search'), clearSearchEl = $('#clearSearch'), sortBtnEl = $('#sortBtn');
+const heroCopyEl = $('#heroCopy'), heroArtEl = $('#heroArt'), heroTitleEl = $('#heroTitle'), heroNoteEl = $('#heroNote'), heroPiecesEl = $('#heroPieces');
+const btnRecordEl = $('#btnRecord'), btnShuffleEl = $('#btnShuffle'), btnCustomEl = $('#btnCustom');
+const toastEl = $('#toast');
+
+/* ================= 5. Toast / Modal 基础设施 ================= */
+let toastTimer = null;
+function toast(html) {
+  toastEl.innerHTML = html;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3000);
+}
+
+let lastFocus = null;
+function openModal(modal) {
+  lastFocus = document.activeElement;
+  modal.classList.add('is-open');
+  modal.setAttribute('aria-hidden', 'false');
+  document.body.classList.add('modal-open');
+  const target = modal.querySelector('[data-autofocus]') || modal.querySelector('.modal-x');
+  if (target) setTimeout(() => { try { target.focus({ preventScroll: true }); } catch (_) {} }, 40);
+}
+function closeModal(modal) {
+  if (!modal || !modal.classList.contains('is-open')) return;
+  modal.classList.remove('is-open');
+  modal.setAttribute('aria-hidden', 'true');
+  if (!$('.modal.is-open')) document.body.classList.remove('modal-open');
+  if (lastFocus && typeof lastFocus.focus === 'function') { try { lastFocus.focus({ preventScroll: true }); } catch (_) {} }
+}
+$$('.modal').forEach(modal => {
+  modal.addEventListener('click', e => {
+    if (e.target === modal) closeModal(modal);
+    if (e.target.closest('[data-close]')) closeModal(modal);
+  });
+});
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Tab') return;
+  const modal = $('.modal.is-open');
+  if (!modal) return;
+  const f = $$('button,input,select,textarea,[tabindex]:not([tabindex="-1"])', modal).filter(el => !el.disabled && el.offsetParent !== null);
+  if (!f.length) return;
+  const first = f[0], last = f[f.length - 1];
+  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+});
+
+/* ================= 6. 持久化 ================= */
+let saveTimer = null, saving = false, dirty = false;
+// 关闭/隐藏窗口时尽量把防抖队列里尚未落盘的改动推给后端（Tauri 侧另有 CloseRequested 兜底写入）
+function flushOnExit() {
+  if (!dirty || !db || saving) return;
+  try { api.saveDb(JSON.parse(JSON.stringify(db))); dirty = false; } catch (_) {}
+}
+if (IS_TAURI) {
+  window.addEventListener('pagehide', flushOnExit);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushOnExit(); });
+}
+function saveDb() {
+  dirty = true;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flushSave, 180);
+}
+async function flushSave() {
+  if (saving || !dirty || !db) return;
+  saving = true; dirty = false;
+  const snapshot = JSON.parse(JSON.stringify(db));
+  try {
+    await api.saveDb(snapshot);
+  } catch (err) {
+    dirty = true;
+    toast('保存失败：' + esc(String(err && err.message ? err.message : err)));
+    saveTimer = setTimeout(flushSave, 800);
+  } finally {
+    saving = false;
+    if (dirty && !saveTimer) saveTimer = setTimeout(flushSave, 200);
+  }
+}
+window.addEventListener('beforeunload', () => { if (dirty && db) { try { api.saveDb(JSON.parse(JSON.stringify(db))); } catch (_) {} } });
+
+function normalizeDb() {
+  if (!db || typeof db !== 'object') throw new Error('衣橱数据为空');
+  if (!Array.isArray(db.items)) db.items = [];
+  if (!Array.isArray(db.looks)) db.looks = [];
+  if (!Array.isArray(db.logs)) db.logs = [];
+  if (!db.settings || typeof db.settings !== 'object') db.settings = {};
+  if (!db.settings.recorded || typeof db.settings.recorded !== 'object') db.settings.recorded = {};
+  const s = db.settings;
+  if (s.city == null) s.city = '上海';
+  if (s.temperature == null) s.temperature = 8;
+  if (s.feelsLike == null) s.feelsLike = 5;
+  if (s.condition == null) s.condition = '阴';
+  if (!s.summary) s.summary = ambientSummary(s.temperature);
+  if (!s.prefs || typeof s.prefs !== 'object') s.prefs = {};
+  if (!FILTERS[s.prefs.tone]) s.prefs.tone = 'none';
+  if (!SORT_ORDER.includes(s.prefs.sort)) s.prefs.sort = 'curated';
+  if (s.weatherAuto == null) s.weatherAuto = true;
+  if (!s.ai || typeof s.ai !== 'object') s.ai = {};
+  if (s.ai.enabled == null) s.ai.enabled = false;
+  if (s.ai.baseUrl == null) s.ai.baseUrl = '';
+  if (s.ai.apiKey == null) s.ai.apiKey = '';
+  if (s.ai.model == null) s.ai.model = 'gpt-4o-mini';
+  db.items.forEach((it, idx) => {
+    if (it.no == null) it.no = idx + 1;
+    if (!it.name) it.name = '未命名藏品';
+    if (!it.short) it.short = it.name.length > 6 ? it.name.slice(0, 6) : it.name;
+    if (!it.filter) it.filter = 'none';
+    if (it.wears == null) it.wears = 0;
+    if (it.price == null) it.price = 0;
+    if (it.cat == null) it.cat = '上装';
+    if (it.seasons == null) it.seasons = '四季';
+    if (!it.tone) it.tone = 'blue';
+    if (it.wash == null) it.wash = false;
+    if (it.isNew == null) it.isNew = false;
+    if (it.featured == null) it.featured = false;
+  });
+  db.looks.forEach(l => { if (!Array.isArray(l.pieces)) l.pieces = []; });
+}

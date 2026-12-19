@@ -243,7 +243,18 @@ wardrobe/
 │  ├─ favicon.png                应用标记 favicon
 │  ├─ styles.css                 设计系统（静奢令牌、高定排版、细体字阶、响应式、reduced-motion）
 │  ├─ js/color.js                颜色工具（41 色中文色板 + CIELAB 最近色命名；浏览器 / 桌面 / 测试共用）
-│  ├─ app.js                     主程序：状态、持久化适配、渲染、事件、存档室流程（含 AI 识图）、穿着志编辑、自定着装、设置
+│  ├─ js/core.js                 核心令牌 / 常量 / 小工具 / 日期
+│  ├─ js/runtime.js              Tauri ↔ 浏览器运行时适配（含各命令封装与预览降级）
+│  ├─ js/store.js                全局状态 / DOM 引用 / Toast / Modal / 防抖持久化 / 数据校准
+│  ├─ js/ambient.js              环境信息与天气
+│  ├─ js/gallery.js              筛选检索排序 / 左栏索引 / 今日策展 / 馆藏墙 / 展签
+│  ├─ js/edit.js                 编目编辑
+│  ├─ js/lab.js                  存档室（自动抠图 + AI 编目入藏）
+│  ├─ js/archive.js              档案馆统计
+│  ├─ js/journal.js              穿着志（可编辑的每日着装日志）
+│  ├─ js/style.js                自定今日着装
+│  ├─ js/settings.js             设置
+│  ├─ app.js                     主入口：全局渲染 / 事件绑定 / 启动（各模块共享全局词法作用域，按 index.html 顺序 defer 加载）
 │  ├─ package.json               前端脚本：serve / test / test:unit / test:a11y / test:regress
 │  ├─ tests/                     零框架测试：serve.js 静态服务、harness.js 启动器、color.test.js 单元、smoke.js 冒烟、
 │  │                             regress.js 回归、a11y.js 可访问性门禁、run-all.js 一键全跑
@@ -317,9 +328,11 @@ npm run serve       # 起静态服务器（与 python -m http.server 8765 等价
 | `tests/smoke.js` | 首屏渲染 18 件、五个弹窗可开可关、导航切换与类别筛选、排序、今日着此件计数、全程无页面异常 |
 | `tests/regress.js` | 筛选不偷换展签（P1）、清除筛选提示条消失、主色取自原片非写死驼色（P2）、入藏回填购买渠道 / 洗护 / 备注 / 价格 / 英文副题并可被搜索命中（P3） |
 | `tests/a11y.js` | 逐一打开 6 个视图弹窗 + 筛选提示条，校验全部可见文字对比度 ≥ WCAG AA、无 <10px 字号（P3） |
-| `run-all.js` 静态自检 | `styles.css` 圆括号 / 花括号配平、`index.html` 引用的脚本与样式存在、`app.js` 用到的 135 个 id 全部存在于页面 DOM |
+| `run-all.js` 静态自检 | `styles.css` 圆括号 / 花括号配平、`index.html` 引用的脚本与样式存在、`app.js` 与各 `js/` 模块用到的全部 id 都存在于页面 DOM |
 
-环境变量：`CHROME_PATH` 指定 Chrome / Edge 可执行文件（默认自动探测 Windows / macOS / Linux 常见路径）；`TEST_PORT` 改测试端口（默认 8765）。
+环境变量：`CHROME_PATH` 指定 Chrome / Edge 可执行文件（默认自动探测 Windows / macOS / Linux 常见路径）；`TEST_PORT` 改测试端口（单独运行某测试时默认 8765，`npm test` 全跑时为各套件分配 8771/8772/8773 避免端口冲突）。
+
+> 桌面端可直接下载安装：GitHub Releases `v0.1.0` 提供 `wardrobe.exe`（Windows x64），下载后双击运行即可，数据全部保存在本机。
 
 > 这些是浏览器预览模式下的回归，覆盖渲染与交互逻辑；桌面专属能力（真实抠图引擎、无边框窗口、Tauri 命令）由 `cargo test` 与打包后的手动冒烟覆盖。
 
