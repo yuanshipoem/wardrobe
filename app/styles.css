@@ -352,6 +352,8 @@ body.is-tauri .wincontrols{display:flex}
 .tile.is-sel .tile-img::after{border-color:rgba(25,21,16,.55)}
 .tile.is-sel .tile-no{color:var(--bronze)}
 .tile.is-sel .tile-name{color:var(--ink)}
+.tile-sel{display:inline-flex;align-items:center;gap:5px;align-self:flex-start;margin-top:1px;font-family:var(--f-sans);font-weight:500;font-size:9px;letter-spacing:.2em;color:#6B4A1E;text-transform:uppercase}
+.tile-sel::before{content:"";width:5px;height:5px;border-radius:50%;background:#6B4A1E;flex:none}
 
 /* 重点藏品：2×2 大画幅陈列 */
 .tile.feature{grid-column:span 2;grid-row:span 2;align-self:stretch}
@@ -388,6 +390,9 @@ body.is-tauri .wincontrols{display:flex}
 .label-inner.swap{animation:fadeIn .42s var(--ease) both}
 .label-top{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-family:var(--f-sans);font-weight:500;font-size:9px;letter-spacing:.28em;color:var(--taupe);text-transform:uppercase}
 .label-top span:last-child{font-family:var(--f-display);font-style:italic;font-weight:400;font-size:13.5px;letter-spacing:.08em;color:var(--taupe-d);text-transform:none;white-space:nowrap}
+.label-outside{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:10px 0 0;padding:8px 11px;border-left:2px solid var(--bronze);background:rgba(150,118,75,.09);font-family:var(--f-serif);font-size:12px;line-height:1.7;letter-spacing:.04em;color:var(--ink)}
+.label-outside-clear{appearance:none;background:none;border:none;border-bottom:1px solid currentColor;padding:0 0 1px;font-family:var(--f-sans);font-weight:500;font-size:9px;letter-spacing:.16em;color:var(--bordeaux);cursor:pointer}
+.label-outside-clear:hover{color:var(--ink)}
 
 .label-stage{position:relative;display:grid;place-items:center;aspect-ratio:1/.98;margin:16px 0 22px;background:var(--tone,#EAE5DA);overflow:hidden}
 .label-ring{position:absolute;left:50%;top:47%;width:68%;aspect-ratio:1;border-radius:50%;border:1px solid rgba(25,21,16,.11);transform:translate(-50%,-50%);pointer-events:none}
@@ -570,6 +575,7 @@ body.is-tauri .wincontrols{display:flex}
 .color-read i{flex:none;width:15px;height:15px;border-radius:50%;background:var(--ivory-3);border:1px solid var(--line)}
 .color-read span{font-family:var(--f-serif);font-size:13.5px;letter-spacing:.06em;color:var(--ink)}
 .color-read em{margin-left:auto;font-family:var(--f-display);font-style:italic;font-size:13.5px;letter-spacing:.04em;color:var(--taupe-d)}
+.color-read small{font-family:var(--f-sans);font-style:normal;font-weight:500;font-size:8px;letter-spacing:.18em;color:var(--bronze);text-transform:uppercase;white-space:nowrap}
 
 .lab-meta{display:flex;align-items:flex-start;gap:10px;padding:10px 14px;background:rgba(25,21,16,.04);border-left:2px solid var(--bronze);font-family:var(--f-serif);font-size:11px;line-height:1.8;letter-spacing:.05em;color:var(--taupe-d)}
 .lab-meta i{flex:none;width:5px;height:5px;border-radius:50%;background:var(--bronze);margin-top:8px}

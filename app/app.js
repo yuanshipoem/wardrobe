@@ -10,6 +10,67 @@
   const TAURI = window.__TAURI__ || null;
   const IS_TAURI = !!(TAURI && TAURI.core && typeof TAURI.core.invoke === 'function');
 
+  // 中文色名调色板（与 Rust 端 cutout::PALETTE 保持一致）。浏览器预览模式的“主色”按它命名，
+  // 这样预览取到的颜色与桌面端口径一致，不会出现两套理解。
+  const COLOR_PALETTE = [
+    ['黑', [23, 24, 26]], ['炭黑', [42, 41, 40]], ['炭灰', [59, 59, 62]], ['烟灰', [75, 75, 78]],
+    ['深灰', [90, 90, 92]], ['浅灰', [185, 183, 178]], ['银灰', [200, 203, 207]], ['白', [244, 242, 238]],
+    ['象牙白', [239, 233, 218]], ['米白', [232, 221, 198]], ['米色', [200, 176, 139]], ['驼色', [181, 137, 95]],
+    ['卡其', [168, 139, 94]], ['杏色', [217, 176, 140]], ['深棕', [74, 44, 34]], ['棕', [107, 70, 50]],
+    ['咖啡', [92, 62, 46]], ['铁锈红', [158, 63, 39]], ['酒红', [94, 26, 37]], ['正红', [192, 57, 43]],
+    ['砖红', [176, 86, 66]], ['珊瑚粉', [232, 140, 124]], ['粉', [232, 160, 168]], ['裸粉', [224, 189, 177]],
+    ['橙', [217, 123, 41]], ['姜黄', [217, 164, 65]], ['奶油黄', [240, 223, 160]], ['柠檬黄', [236, 220, 90]],
+    ['森林绿', [47, 90, 58]], ['墨绿', [31, 58, 48]], ['军绿', [85, 107, 63]], ['橄榄绿', [122, 128, 78]],
+    ['薄荷绿', [168, 205, 181]], ['水洗蓝', [76, 110, 156]], ['牛仔蓝', [63, 94, 140]], ['藏青', [35, 47, 75]],
+    ['天蓝', [143, 179, 217]], ['雾霾蓝', [126, 147, 168]], ['湖蓝', [64, 150, 170]], ['淡紫', [184, 166, 201]],
+    ['紫', [91, 62, 107]]
+  ];
+  function srgbToLab(rgb) {
+    const lin = c => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    const r = lin(rgb[0]), g = lin(rgb[1]), b = lin(rgb[2]);
+    const x = (0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047;
+    const y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b;
+    const z = (0.0193339 * r + 0.1191920 * g + 0.9503041 * b) / 1.08883;
+    const f = t => (t > 0.008856 ? Math.pow(t, 1 / 3) : 7.787 * t + 16 / 116);
+    const fx = f(x), fy = f(y), fz = f(z);
+    return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+  }
+  function colorNameOf(rgb) {
+    const lab = srgbToLab(rgb);
+    let best = '灰', bestD = Infinity;
+    for (const [name, c] of COLOR_PALETTE) {
+      const l2 = srgbToLab(c);
+      const de = (lab[0] - l2[0]) ** 2 + (lab[1] - l2[1]) ** 2 + (lab[2] - l2[2]) ** 2;
+      if (de < bestD) { bestD = de; best = name; }
+    }
+    return best;
+  }
+  const toHex = ([r, g, b]) => '#' + [r, g, b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('').toUpperCase();
+  // 浏览器预览：从原片约 64×64 的下采样里取平均色，并返回原图实际尺寸。
+  async function previewAverageColor(dataUrl) {
+    const fallback = { hex: '#B5B0A6', name: '待定', width: 0, height: 0 };
+    try {
+      const img = new Image();
+      img.src = dataUrl;
+      await (img.decode ? img.decode() : new Promise((res, rej) => { img.onload = res; img.onerror = rej; }));
+      const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+      if (!w || !h) return fallback;
+      const n = 64;
+      const c = document.createElement('canvas'); c.width = n; c.height = n;
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0, n, n);
+      const d = ctx.getImageData(0, 0, n, n).data;
+      let sr = 0, sg = 0, sb = 0, cnt = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] < 8) continue;
+        sr += d[i]; sg += d[i + 1]; sb += d[i + 2]; cnt++;
+      }
+      if (!cnt) return { ...fallback, width: w, height: h };
+      const rgb = [Math.round(sr / cnt), Math.round(sg / cnt), Math.round(sb / cnt)];
+      return { hex: toHex(rgb), name: colorNameOf(rgb), width: w, height: h };
+    } catch (_) { return fallback; }
+  }
+
   const CATS = ['外套', '针织', '上装', '下装', '连衣裙', '鞋履', '配饰'];
   const ROOMS = ['主卧 · 挂杆 A', '主卧 · 叠放层', '玄关', '换季箱'];
   const SEASONS = ['秋冬', '春秋', '四季'];
@@ -97,13 +158,16 @@
   } : {
     bootstrap: browserBootstrap,
     async saveDb(db) { try { localStorage.setItem(LS_DB, JSON.stringify(db)); } catch (_) { /* ignore quota */ } },
-    // 浏览器预览模式没有 Rust 抠图引擎：用预置示例成片走通完整交互，并在界面标注“预览模式”
+    // 浏览器预览模式没有 Rust 抠图引擎：用预置示例成片走通完整交互，并在界面标注“预览模式”。
+    // 主色不再写死：从上传的原片真实取平均色并命名，至少让“主色”与用户选的照片对应；
+    // 仍有提示说明成片是示例，完整抠图请用桌面版。
     async processPhoto(dataUrl) {
       const t0 = performance.now();
       await new Promise(r => setTimeout(r, reduceMotion ? 150 : 860));
+      const { hex, name, width, height } = await previewAverageColor(dataUrl);
       return {
         origName: '', cutName: 'lab/camel-layer.webp', origUrl: dataUrl, cutUrl: 'media/lab/camel-layer.webp',
-        colorHex: '#B5895F', colorName: '驼色', width: 683, height: 683, srcWidth: 0, srcHeight: 0,
+        colorHex: hex, colorName: name, width, height, srcWidth: width, srcHeight: height,
         ms: Math.max(1, Math.round(performance.now() - t0)), preview: true
       };
     },
@@ -646,7 +710,7 @@
         const feat = featuredOn && it.featured;
         const sel = state.selected === it.id;
         const sub = [it.brand || it.cat, it.cat, it.color].filter(Boolean).map(esc).join(' · ');
-        return `<button type="button" class="tile tone-${esc(it.tone)} ${feat ? 'feature' : ''} ${sel ? 'is-sel' : ''}" data-id="${esc(it.id)}" style="--d:${Math.min(idx, 9) * 28}ms" aria-pressed="${sel}" aria-label="${esc(it.name)}，${esc(it.brand || '')}，${esc(it.cat)}，${esc(it.color)}，已穿 ${it.wears} 次">
+        return `<button type="button" class="tile tone-${esc(it.tone)} ${feat ? 'feature' : ''} ${sel ? 'is-sel' : ''}" data-id="${esc(it.id)}" style="--d:${Math.min(idx, 9) * 28}ms" aria-pressed="${sel}" aria-label="${esc(it.name)}，${esc(it.brand || '')}，${esc(it.cat)}，${esc(it.color)}，已穿 ${it.wears} 次${sel ? '，当前展签' : ''}">
           <span class="tile-img">
             <img class="${fxCls(it)}" src="${mediaUrl(it.img)}" alt="" draggable="false">
             <span class="tile-no">N° ${pad(it.no)}</span>
@@ -656,6 +720,7 @@
           <span class="tile-meta">
             <span class="tile-name">${esc(it.name)}</span>
             <span class="tile-sub">${sub}</span>
+            ${sel ? '<span class="tile-sel">当前展签</span>' : ''}
             ${feat ? `<em class="tile-en">${esc(it.en || '')}</em>` : ''}
           </span>
           <span class="tile-arrow" aria-hidden="true">↗</span>
@@ -666,21 +731,39 @@
     colCountEl.textContent = `${list.length} 件在藏`;
     renderFilterNote(list.length);
 
-    if (list.length && !list.some(i => i.id === state.selected)) {
-      state.selected = list[0].id;
-      renderLabel(getItem(state.selected));
-    } else if (!list.length && db.items.length === 0) {
-      state.selected = null;
-      renderLabel(null);
-    } else if (!list.length) {
-      // 筛选结果为空：保留已选展签不动，避免右侧突然清空
+    // P1：筛选只改变展墙列表，不偷换右侧展签。当前选中项不在结果里时保留它，
+    // 由卡片上的「当前展签」标记与展签顶部的提示条说明它不在筛选结果中。
+    // 展签需要重渲染一次：原先靠「自动替换选中项」顺带刷新，现在保留选中后要主动刷新提示条。
+    if (!list.length) {
+      if (db.items.length === 0) {
+        state.selected = null;
+        renderLabel(null);
+        return;
+      }
+      // 筛选结果为空时保留已选展签不动，避免右侧突然清空；但仍刷新提示条
     }
+    renderLabel(getItem(state.selected));
   }
   function markSelectedTile() {
     $$('.tile', wallEl).forEach(t => {
       const on = t.dataset.id === state.selected;
       t.classList.toggle('is-sel', on);
       t.setAttribute('aria-pressed', on ? 'true' : 'false');
+      // 同步「当前展签」标记：切换选中时不必整墙重绘（selectItem 只改类名）
+      const meta = t.querySelector('.tile-meta');
+      let tag = t.querySelector('.tile-sel');
+      if (on && meta && !tag) {
+        tag = document.createElement('span');
+        tag.className = 'tile-sel';
+        tag.textContent = '当前展签';
+        const sub = meta.querySelector('.tile-sub');
+        if (sub) sub.insertAdjacentElement('afterend', tag); else meta.appendChild(tag);
+      } else if (!on && tag) {
+        tag.remove();
+      }
+      const label = t.getAttribute('aria-label') || '';
+      const clean = label.replace('，当前展签', '');
+      t.setAttribute('aria-label', on ? clean + '，当前展签' : clean);
     });
   }
   function renderFilterNote(count) {
@@ -700,6 +783,7 @@
     state.cat = CAT_FULL; state.room = ROOM_FULL; state.quick = null; state.q = '';
     searchEl.value = ''; clearSearchEl.hidden = true;
     renderRail(); renderWall();
+    renderLabel(getItem(state.selected));
   }
   function afterFilterChange(scroll) {
     renderRail(); renderWall();
@@ -754,6 +838,10 @@
     const bars = wearBars(it);
     const badge = it.isNew ? '新入藏' : (it.wash ? '待洗护' : (worn ? '今日已着' : '在藏'));
     const priceNum = Number(it.price) || 0;
+    const selOutside = !!(state.selected === it.id && isFiltering() && !visibleItems().some(v => v.id === it.id));
+    const outsideTxt = selOutside
+      ? `<p class="label-outside" role="status">当前展签不在本次筛选结果中，已为你保留。 <button type="button" class="label-outside-clear" data-act="clear-filters">清除筛选 ×</button></p>`
+      : '';
 
     const compHtml = (it.materialDetail || it.care)
       ? `<div class="label-comp"><span>材质详解 · Composition &amp; Care</span>${it.materialDetail ? `<p>${esc(it.materialDetail)}</p>` : ''}${it.care ? `<em>洗护 · ${esc(it.care)}</em>` : ''}</div>`
@@ -761,6 +849,7 @@
 
     labelPanelEl.innerHTML = `<div class="label-inner">
       <div class="label-top"><span>展签 · Wall Label</span><span>N° ${pad(it.no)} — ${pad(db.items.length)}</span></div>
+      ${outsideTxt}
       <div class="label-stage tone-${esc(it.tone)}">
         <i class="label-ring"></i>
         <span class="label-ghost" aria-hidden="true">${pad(it.no)}</span>
@@ -1019,7 +1108,7 @@
       metaTxt = '未完成：' + lab.error;
     } else if (r) {
       statusTxt = `自动抠图完成 · 影调 ${FILTERS[lab.tone].label} · 边缘羽化 1px · 已重打柔光投影`;
-      const mode = r.preview ? ' · 浏览器预览模式（示例成片）' : '';
+      const mode = r.preview ? ' · 浏览器预览模式（主色取自原片，成片为示例）' : '';
       metaTxt = `用时 ${r.ms} ms · 主色 ${r.colorName} ${r.colorHex} · 原片 ${r.srcWidth || '—'}×${r.srcHeight || '—'} → 成片 ${r.width}×${r.height}${mode}`;
       if (r.warning) metaTxt += ' · 提示：' + r.warning;
     }
@@ -1130,9 +1219,16 @@
     if (!season && r.seasons === '春夏') season = '春秋';
     if (!season && r.seasons === '冬季') season = '秋冬';
     if (season) { lab.season = season; $$('[data-lseason]', labSeasonsEl).forEach(b => b.classList.toggle('is-active', b.dataset.lseason === season)); }
-    // AI 颜色名作为参考写进主色读数的提示，主色 hex 仍以端侧提取为准
+    // AI 颜色名与 hex 作为参考写进主色读数，并覆盖入藏时采用的颜色；
+    // 若模型没给 hex，仍保留端侧提取值。
+    const aiHex = /^#[0-9a-fA-F]{6}$/.test(String(r.hex || '').trim()) ? String(r.hex).trim() : '';
     if (r.color && lab.result) {
-      labColorReadEl.innerHTML = `<i style="background:${esc(lab.result.colorHex || r.hex || '#ccc')}"></i><span>${esc(r.color)}</span><em>${esc(lab.result.colorHex || r.hex || '—')}</em>`;
+      lab.result.colorName = String(r.color).slice(0, 12);
+      if (aiHex) lab.result.colorHex = aiHex;
+      labColorReadEl.innerHTML = `<i style="background:${esc(lab.result.colorHex || '#ccc')}"></i><span>${esc(r.color)}</span><em>${esc(lab.result.colorHex || '—')}</em><small>AI 识别</small>`;
+    } else if (aiHex && lab.result) {
+      lab.result.colorHex = aiHex;
+      labColorReadEl.innerHTML = `<i style="background:${esc(aiHex)}"></i><span>${esc(lab.result.colorName)}</span><em>${esc(aiHex)}</em><small>AI 色值</small>`;
     }
   }
 
@@ -1928,9 +2024,10 @@
   labelPanelEl.addEventListener('click', e => {
     const btn = e.target.closest('[data-act]');
     if (!btn) return;
+    const act = btn.dataset.act;
+    if (act === 'clear-filters') { clearFilters(); return; }
     const it = getItem(state.selected);
     if (!it) return;
-    const act = btn.dataset.act;
     if (act === 'wear') recordSingle(it);
     else if (act === 'wash') toggleWash(it);
     else if (act === 'filter') cycleFilter(it);
