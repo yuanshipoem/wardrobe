@@ -11,7 +11,7 @@ const stylePickCountEl = $('#stylePickCount'), styleSummaryEl = $('#styleSummary
 const style = { cat: CAT_FULL, picks: [] };
 const PICK_MAX = 4;
 
-function stylePicks() { return style.picks.map(getItem).filter(Boolean); }
+function stylePicks() { return style.picks.map(getItem).filter(it => it && !isOut(it)); }
 function customTitle(label) {
   return label ? esc(label) : '今天，<br>穿自己<span class="mark">搭的</span><span class="red">这一套。</span>';
 }
@@ -35,7 +35,8 @@ function renderStyleSlots() {
   styleSlotsEl.innerHTML = html;
 }
 function renderStylePicks() {
-  const list = db.items.filter(it => style.cat === CAT_FULL || it.cat === style.cat).slice().sort((a, b) => a.no - b.no);
+  const items = inItems();
+  const list = items.filter(it => style.cat === CAT_FULL || it.cat === style.cat).slice().sort((a, b) => a.no - b.no);
   pickGridEl.innerHTML = list.length ? list.map(it => {
     const idx = style.picks.indexOf(it.id);
     const on = idx >= 0;
@@ -50,7 +51,7 @@ function renderStylePicks() {
   }).join('') : '<p class="pick-empty">这个类别里还没有藏品。</p>';
   const cats = [CAT_FULL, ...CATS];
   styleCatsEl.innerHTML = cats.map(c => {
-    const n = db.items.filter(it => c === CAT_FULL || it.cat === c).length;
+    const n = items.filter(it => c === CAT_FULL || it.cat === c).length;
     return `<button type="button" class="chip ${style.cat === c ? 'is-active' : ''}" data-scat="${esc(c)}" aria-pressed="${style.cat === c}">${esc(c)}<i class="chip-n">${n}</i></button>`;
   }).join('');
   stylePickCountEl.textContent = `${list.length} 件可选`;
@@ -74,7 +75,7 @@ function renderStyleFoot() {
     : `尚未选择单品 · 从右侧馆藏里点选，最多 ${PICK_MAX} 件`;
 }
 function openStyle() {
-  if (!db || !db.items.length) { toast('馆藏还空着，先入藏一件再来搭配'); return; }
+  if (!db || !inItems().length) { toast('馆藏还空着，先入藏一件再来搭配'); return; }
   const look = currentLook();
   style.cat = CAT_FULL;
   style.picks = lookPieces(look).map(it => it.id);

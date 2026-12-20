@@ -106,7 +106,7 @@ $$('.nav-btn').forEach(btn => {
 });
 
 document.addEventListener('keydown', e => {
-  const anyModal = $('.modal.is-open');
+  const anyModal = topModal();
   if (e.key === 'Escape') {
     if (anyModal) { closeModal(anyModal); return; }
     if (document.activeElement === searchEl && state.q) {
@@ -141,7 +141,44 @@ function showFatal(err) {
   $('#fatalDetail').textContent = String(err && err.message ? err.message : err);
 }
 
-/* ================= 19. 启动 ================= */
+/* ================= 19. 启动与数据装载 ================= */
+// 把一份 bootstrap 数据装入运行时（首次启动、恢复备份后共用）
+function applyBoot(boot) {
+  db = boot.db;
+  Object.keys(mediaMap).forEach(k => { delete mediaMap[k]; });
+  Object.assign(mediaMap, boot.media || {});
+  normalizeDb();
+  dataDirText = (boot && boot.dataDir) || '';
+  const bootPrefs = db.settings.prefs || {};
+  state.sort = SORT_ORDER.includes(bootPrefs.sort) ? bootPrefs.sort : 'curated';
+  state.cat = CAT_FULL; state.room = ROOM_FULL; state.quick = null; state.q = '';
+  searchEl.value = ''; clearSearchEl.hidden = true;
+  sortBtnEl.textContent = SORT_LABEL[state.sort];
+  const recIdx = db.settings.recorded[TODAY_ISO];
+  state.outfit = 0;
+  if (typeof recIdx === 'number' && db.looks[recIdx] && lookPieces(db.looks[recIdx]).length) state.outfit = recIdx;
+  aiLook = null;
+  const first = inItems().slice().sort((a, b) => a.no - b.no)[0];
+  state.selected = first ? first.id : null;
+}
+function todayStamp() {
+  const d = new Date();
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
+}
+// 自动备份：每天首次启动（或当天尚无备份时）静默留一份；手动备份与恢复前备份同样计入最近 7 份
+async function maybeAutoBackup() {
+  if (!db || db.settings.autoBackup === false) return false;
+  const d = new Date();
+  const prefix = `wardrobe-backup-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
+  try {
+    const list = await api.listBackups();
+    if ((list || []).some(b => String(b.name || '').startsWith(prefix))) return false;
+    await api.saveDb(JSON.parse(JSON.stringify(db)));
+    dirty = false;
+    await api.backupDb(todayStamp(), { auto: true });
+    return true;
+  } catch (_) { return false; }
+}
 async function init() {
   initWindowChrome();
   fillSelect(labRoomEl, ROOMS[0]);
@@ -149,24 +186,16 @@ async function init() {
   bindStatic();
   try {
     const boot = await api.bootstrap();
-    db = boot.db;
-    Object.assign(mediaMap, boot.media || {});
-    normalizeDb();
-    dataDirText = boot.dataDir || '';
-    const bootPrefs = db.settings.prefs || {};
-    state.sort = SORT_ORDER.includes(bootPrefs.sort) ? bootPrefs.sort : 'curated';
-    sortBtnEl.textContent = SORT_LABEL[state.sort];
-    const recIdx = db.settings.recorded[TODAY_ISO];
-    if (typeof recIdx === 'number' && db.looks[recIdx] && lookPieces(db.looks[recIdx]).length) state.outfit = recIdx;
-    state.selected = db.items.length ? (db.items.slice().sort((a, b) => a.no - b.no)[0]).id : null;
+    applyBoot(boot);
     renderAll();
     // 版本号（Tauri 读 Cargo.toml，浏览器用常量）
-    try { state.appVersion = await api.appVersion(); } catch (_) { state.appVersion = '0.1.0'; }
+    try { state.appVersion = await api.appVersion(); } catch (_) { state.appVersion = '0.2.0'; }
     applyVersion();
     // 天气自动获取：静默拉取，失败则保留手填值，不打扰启动
     if (db.settings.weatherAuto !== false) {
       setTimeout(() => { refreshWeather(db.settings.city || '上海', { silent: true }); }, 350);
     }
+    await maybeAutoBackup();
     if (boot.firstRun) {
       toast(`已为你布置好一间示例衣橱 · <b>${db.items.length}</b> 件藏品，点任意一件翻开展签`);
     }

@@ -10,9 +10,13 @@ const setCityEl = $('#setCity'), setCondEl = $('#setCond'), setTempEl = $('#setT
 const setWeatherModeEl = $('#setWeatherMode'), setFetchWeatherEl = $('#setFetchWeather');
 const setTonesEl = $('#setTones'), setSortsEl = $('#setSorts'), setDirEl = $('#setDataDir'), setCountsEl = $('#setDataCounts');
 const setRevealEl = $('#setReveal'), setBackupEl = $('#setBackup'), setSaveEl = $('#setSave');
+const setBackupAutoEl = $('#setBackupAuto'), setBackupListEl = $('#setBackupList'), setBackupCountEl = $('#setBackupCount');
 const setAiEnabledEl = $('#setAiEnabled'), setAiBaseEl = $('#setAiBase'), setAiKeyEl = $('#setAiKey'), setAiModelEl = $('#setAiModel'), setAiTestEl = $('#setAiTest'), setAiHintEl = $('#setAiHint');
-const setDraft = { tone: 'none', sort: 'curated', weatherAuto: true, aiEnabled: false };
+const setDraft = { tone: 'none', sort: 'curated', weatherAuto: true, aiEnabled: false, autoBackup: true };
 let dataDirText = '';
+let backupListCache = [];
+const backupArm = { name: '', timer: null };
+let restoringBackup = false;
 
 function chipSet(container, attr, value) {
   $$('[' + attr + ']', container).forEach(x => {
@@ -49,9 +53,11 @@ function openSettings() {
   setDraft.sort = SORT_ORDER.includes(s.prefs.sort) ? s.prefs.sort : 'curated';
   setDraft.weatherAuto = s.weatherAuto !== false;
   setDraft.aiEnabled = !!(s.ai && s.ai.enabled);
+  setDraft.autoBackup = s.autoBackup !== false;
   syncWeatherFields();
   chipSet(setWeatherModeEl, 'data-wmode', setDraft.weatherAuto ? 'auto' : 'manual');
   setFetchWeatherEl.disabled = !setDraft.weatherAuto;
+  chipSet(setBackupAutoEl, 'data-bauto', setDraft.autoBackup ? 'on' : 'off');
   setTonesEl.innerHTML = FX_ORDER.map(t => `<button type="button" class="chip${t === setDraft.tone ? ' is-active' : ''}" data-settone="${t}" aria-pressed="${t === setDraft.tone}">${FILTERS[t].label}</button>`).join('');
   setSortsEl.innerHTML = SORT_ORDER.map(k => `<button type="button" class="chip${k === setDraft.sort ? ' is-active' : ''}" data-setsort="${k}" aria-pressed="${k === setDraft.sort}">${SORT_LABEL[k].replace(' ↓', '')}</button>`).join('');
   setAiBaseEl.value = (s.ai && s.ai.baseUrl) || '';
@@ -60,10 +66,12 @@ function openSettings() {
   chipSet(setAiEnabledEl, 'data-ai', setDraft.aiEnabled ? 'on' : 'off');
   setAiHintEl.textContent = (s.ai && s.ai.apiKey) ? '密钥已保存于本机（输入框留空可保留原密钥）。' : '密钥只保存在本机 wardrobe.json，不会上传到任何第三方服务器。';
   setDirEl.textContent = dataDirText || '—';
-  setCountsEl.innerHTML = `馆藏 <b>${db.items.length}</b> 件 · 着装记录 <b>${(db.logs || []).length}</b> 条 · 自定搭配 <b>${db.looks.filter(l => l.custom).length}</b> 套`;
+  const outCount = db.items.filter(isOut).length;
+  setCountsEl.innerHTML = `在藏 <b>${db.items.length - outCount}</b> 件${outCount ? ` · 已出藏 <b>${outCount}</b> 件` : ''} · 着装记录 <b>${(db.logs || []).length}</b> 条 · 自定搭配 <b>${db.looks.filter(l => l.custom).length}</b> 套`;
   setRevealEl.hidden = !IS_TAURI;
-  setBackupEl.textContent = IS_TAURI ? '备份一份 wardrobe.json' : '导出 wardrobe.json 备份';
+  setBackupEl.textContent = IS_TAURI ? '备份一份 wardrobe.json' : '备份并导出 wardrobe.json';
   updateSetPreview();
+  renderBackupList();
   openModal(setModal);
 }
 function saveSettings() {
@@ -79,6 +87,7 @@ function saveSettings() {
   s.feelsLike = Math.round(feels);
   s.summary = ambientSummary(s.temperature);
   s.weatherAuto = setDraft.weatherAuto;
+  s.autoBackup = setDraft.autoBackup;
   const ai = s.ai || (s.ai = {});
   ai.enabled = setDraft.aiEnabled;
   ai.baseUrl = setAiBaseEl.value.trim().slice(0, 240);
@@ -97,7 +106,7 @@ function saveSettings() {
 
 function aiContext() {
   const s = db.settings;
-  const items = db.items.map(it => ({
+  const items = inItems().map(it => ({
     id: it.id, name: it.name, cat: it.cat, color: it.color, brand: it.brand || '',
     material: it.material || '', seasons: it.seasons, price: it.price || 0,
     wears: it.wears || 0, lastFull: it.lastFull || null
@@ -156,16 +165,89 @@ async function aiRecommendLook(opts) {
     if (btnShuffleEl) { btnShuffleEl.disabled = false; btnShuffleEl.textContent = btnShuffleEl.dataset.original || '换一套'; }
   }
 }
+function fmtBackupTime(ms) {
+  if (!ms) return '—';
+  const d = new Date(ms);
+  if (isNaN(d.getTime())) return '—';
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function fmtBytes(n) {
+  const v = Number(n) || 0;
+  if (v >= 1024 * 1024) return (v / 1024 / 1024).toFixed(1) + ' MB';
+  return Math.max(1, Math.round(v / 1024)) + ' KB';
+}
+function renderBackupList() {
+  if (!setBackupListEl) return;
+  setBackupCountEl.textContent = '读取中…';
+  api.listBackups().then(list => {
+    backupListCache = Array.isArray(list) ? list : [];
+    setBackupCountEl.textContent = backupListCache.length ? `共 ${backupListCache.length} 份 · 自动保留最近 7 份` : '暂无备份';
+    if (!backupListCache.length) {
+      setBackupListEl.innerHTML = '<p class="backup-empty">还没有备份。点上方「备份一份」立即备份；开启自动备份后，每天首次启动会自动留一份，最多保留最近 7 份。</p>';
+      return;
+    }
+    setBackupListEl.innerHTML = backupListCache.map(b => {
+      const armed = backupArm.name === b.name;
+      const summary = b.valid
+        ? `${b.items} 件藏品 · ${b.logs} 条日志 · ${fmtBytes(b.size)}`
+        : `备份文件损坏或字段不完整 · 无法恢复 · ${fmtBytes(b.size)}`;
+      return `<div class="backup-item${b.valid ? '' : ' is-bad'}">
+        <div class="backup-meta"><b>${esc(fmtBackupTime(b.modifiedMs))}</b><span>${esc(summary)}</span><i>${esc(b.name)}</i></div>
+        <button type="button" class="btn-line${armed ? ' danger armed' : ''}" data-brestore="${esc(b.name)}"${b.valid ? '' : ' disabled'}>${b.valid ? (armed ? '再点一次，确认恢复' : '恢复') : '不可恢复'}</button>
+      </div>`;
+    }).join('');
+  }).catch(err => {
+    setBackupCountEl.textContent = '读取失败';
+    setBackupListEl.innerHTML = `<p class="backup-empty">读取备份列表失败：${esc(String(err && err.message ? err.message : err))}</p>`;
+  });
+}
+async function restoreFromBackup(name) {
+  if (restoringBackup) return;
+  const item = backupListCache.find(b => b.name === name);
+  if (!item) return;
+  if (!item.valid) { toast('这份备份已损坏或不完整，无法恢复'); return; }
+  if (backupArm.name !== name) {
+    backupArm.name = name;
+    clearTimeout(backupArm.timer);
+    backupArm.timer = setTimeout(() => { backupArm.name = ''; if (setModal.classList.contains('is-open')) renderBackupList(); }, 3600);
+    renderBackupList();
+    return;
+  }
+  clearTimeout(backupArm.timer);
+  backupArm.name = '';
+  restoringBackup = true;
+  try {
+    // 恢复前先落盘当前数据，并留一份安全备份（同样参与最近 7 份轮转）
+    await api.saveDb(JSON.parse(JSON.stringify(db)));
+    dirty = false;
+    const d = new Date();
+    const guard = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+    await api.backupDb(guard, { auto: true });
+    await api.restoreBackup(name);
+    const boot = await api.bootstrap();
+    applyBoot(boot);
+    renderAll();
+    openSettings();
+    toast(`已恢复备份 · <b>${esc(fmtBackupTime(item.modifiedMs))}</b>（${item.items} 件藏品 · ${item.logs} 条日志）`);
+  } catch (err) {
+    toast('恢复失败：' + esc(String(err && err.message ? err.message : err)));
+    renderBackupList();
+  } finally {
+    restoringBackup = false;
+  }
+}
+
 async function backupNow() {
   const d = new Date();
-  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
+  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
   setBackupEl.disabled = true;
   try {
     await api.saveDb(JSON.parse(JSON.stringify(db)));
     dirty = false;
     const out = await api.backupDb(stamp);
     const name = String(out || '').split(/[\\/]/).pop();
-    toast(`已备份 · <b>${esc(name)}</b>${IS_TAURI ? ' 已存入数据目录' : ' 已导出'}`);
+    toast(`已备份 · <b>${esc(name)}</b>${IS_TAURI ? ' 已存入数据目录（保留最近 7 份）' : ' 已保存并导出（保留最近 7 份）'}`);
+    renderBackupList();
   } catch (err) {
     toast('备份失败：' + esc(String(err && err.message ? err.message : err)));
   } finally {
@@ -213,4 +295,13 @@ setRevealEl.addEventListener('click', async () => {
   try { await api.revealData(); } catch (err) { toast('无法打开数据文件夹：' + esc(String(err && err.message ? err.message : err))); }
 });
 setBackupEl.addEventListener('click', backupNow);
+setBackupAutoEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-bauto]'); if (!b) return;
+  setDraft.autoBackup = b.dataset.bauto === 'on';
+  chipSet(setBackupAutoEl, 'data-bauto', setDraft.autoBackup ? 'on' : 'off');
+});
+setBackupListEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-brestore]'); if (!b || b.disabled) return;
+  restoreFromBackup(b.dataset.brestore);
+});
 setSaveEl.addEventListener('click', saveSettings);

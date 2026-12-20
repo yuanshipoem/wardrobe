@@ -122,7 +122,7 @@
       <div class="wall" id="wall"></div>
       <footer class="stage-foot">
         <span id="footLeft">衣橱 · 私人衣帽间 / MAISON WARDROBE — 2026 冬</span>
-        <span>照片仅在本机自动抠图与统一影调 · 数据只留在这台电脑 <i class="foot-ver" id="footVer">· v0.1.0</i></span>
+        <span>照片仅在本机自动抠图与统一影调 · 数据只留在这台电脑 <i class="foot-ver" id="footVer">· v0.2.0</i></span>
       </footer>
     </section>
   </section>
@@ -280,6 +280,26 @@
           <label class="fld"><span>位置 PLACEMENT</span><div class="selwrap"><select id="edRoom"></select></div></label>
           <label class="fld"><span>洗护 CARE</span><input id="edCare" maxlength="32" spellcheck="false"></label>
           <label class="fld"><span>备注 NOTE</span><input id="edNote" maxlength="32" spellcheck="false"></label>
+          <div class="edit-sec">流转与出藏 / Provenance</div>
+          <div class="edit-flow" id="edFlow">
+            <div class="flow-in" id="edFlowIn">
+              <p class="flow-hint">出藏不是删除：档案、原片与穿着日志都会保留，只是从展厅与推荐中隐藏，并归档到「档案馆 → 流转」。之后可随时重新入藏。</p>
+              <div class="fld-row">
+                <label class="fld"><span>出藏日期 LEFT ON</span><input id="edOutDate" type="date"></label>
+                <div class="fld"><span>原因 REASON</span><div class="chips" id="edOutReasons"></div></div>
+              </div>
+              <div class="fld-row">
+                <label class="fld"><span>去向 TO</span><input id="edOutTo" type="text" maxlength="24" placeholder="如：朋友 / 二手平台 / 慈善机构" spellcheck="false"></label>
+                <label class="fld"><span>回血金额 RECOVERED (¥)</span><input id="edOutPrice" type="number" min="0" step="1" inputmode="decimal" placeholder="0"></label>
+              </div>
+              <label class="fld"><span>出藏备注 NOTE</span><input id="edOutNote" type="text" maxlength="40" placeholder="如：折价转手 / 送给表妹" spellcheck="false"></label>
+              <div class="flow-actions"><button type="button" class="btn-line danger" id="edArchive">出藏这件藏品</button></div>
+            </div>
+            <div class="flow-out" id="edFlowOut" hidden>
+              <p class="flow-out-note" id="edOutSummary">—</p>
+              <div class="flow-actions"><button type="button" class="btn-line" id="edReinstate">重新入藏 · 回到展厅</button></div>
+            </div>
+          </div>
         </div>
         <div class="edit-foot">
           <div class="left"><button type="button" class="btn-line danger" id="edDelete">删除这件藏品</button></div>
@@ -404,6 +424,17 @@
             <button type="button" class="btn-line" id="setReveal">打开数据文件夹 ↗</button>
             <button type="button" class="btn-line" id="setBackup">备份一份 wardrobe.json</button>
           </div>
+          <div class="backup-box">
+            <div class="set-row backup-auto-row">
+              <span class="set-lbl">自动备份</span>
+              <div class="chips" id="setBackupAuto">
+                <button type="button" class="chip" data-bauto="on" aria-pressed="true">每日首次启动 <em>保留 7 份</em></button>
+                <button type="button" class="chip" data-bauto="off" aria-pressed="false">关闭 <em>OFF</em></button>
+              </div>
+            </div>
+            <div class="backup-head"><span>最近备份 · BACKUPS</span><span id="setBackupCount">—</span></div>
+            <div class="backup-list" id="setBackupList"></div>
+          </div>
         </div>
       </section>
       <section class="set-sec set-about">
@@ -420,7 +451,7 @@
               <path d="M22.86 21.4 11.7 31.05c-.82.7-.34 2 .74 2h23.12c1.08 0 1.56-1.3.74-2L25.14 21.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
             <div class="about-words"><b>衣橱 · 私人衣帽间</b><em>MAISON WARDROBE</em></div>
-            <span class="about-ver" id="aboutVer">v0.1.0 · Tauri 2</span>
+            <span class="about-ver" id="aboutVer">v0.2.0 · Tauri 2</span>
           </div>
           <p class="set-preview">离线字体：Noto Serif SC · Cormorant Garamond · Noto Sans SC · Archivo（SIL OFL）。自动抠图、影调与编目全部在本机完成，不上传云端。</p>
         </div>
@@ -446,7 +477,8 @@
       </div>
       <button class="modal-x" type="button" data-close aria-label="关闭档案馆">×</button>
     </div>
-    <div class="arch-body" id="archBody"></div>
+    <div class="arch-tabs" id="archTabs" role="tablist" aria-label="档案馆分区"></div>
+    <div class="arch-body" id="archBody" role="tabpanel"></div>
   </div>
 </div>
 

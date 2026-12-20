@@ -132,6 +132,47 @@ const SCAN = function () {
     await page.fill('#search', '');
     await page.waitForTimeout(250);
 
+    // v0.2：档案馆编年 / 流转分区
+    await page.locator('.nav-btn[data-nav="archive"]').click();
+    await page.waitForTimeout(520);
+    await page.locator('[data-arch-tab="calendar"]').click();
+    await page.waitForTimeout(420);
+    await scan('archive-calendar');
+    await page.locator('[data-arch-tab="flow"]').click();
+    await page.waitForTimeout(420);
+    await scan('archive-flow-empty');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(480);
+
+    // v0.2：出藏一件后扫描流转列表（同时检查设置页备份列表与恢复确认态）
+    await page.locator('.wall .tile').first().click();
+    await page.waitForTimeout(320);
+    await page.locator('[data-act="edit"]').click();
+    await page.waitForTimeout(460);
+    await page.locator('#edArchive').click();
+    await page.waitForTimeout(220);
+    await scan('edit-provenance-armed');
+    await page.locator('#edArchive').click();
+    await page.waitForTimeout(640);
+    await page.locator('.nav-btn[data-nav="archive"]').click();
+    await page.waitForTimeout(480);
+    await page.locator('[data-arch-tab="flow"]').click();
+    await page.waitForTimeout(420);
+    await scan('archive-flow');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(460);
+
+    await page.locator('#openSettings').click();
+    await page.waitForTimeout(660);
+    const restoreBtn = page.locator('.backup-item [data-brestore]').first();
+    if (await restoreBtn.count()) {
+      await restoreBtn.click();
+      await page.waitForTimeout(320);
+    }
+    await scan('settings-backups');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(450);
+
     if (allSmall.length) {
       console.error('字号小于 10px 的可见文字：');
       allSmall.slice(0, 20).forEach(x => console.error(`  [${x.tag}] ${x.fs} ${x.cls} | ${x.txt}`));

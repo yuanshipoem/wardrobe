@@ -7,9 +7,12 @@
 /* ================= 3. 运行时状态 ================= */
 let db = null;
 const mediaMap = Object.create(null); // 文件名 → dataURL（用户新增藏品成片）
-const state = { cat: CAT_FULL, room: ROOM_FULL, quick: null, q: '', sort: 'curated', selected: null, outfit: 0, appVersion: '0.1.0', aiBusy: false };
+const state = { cat: CAT_FULL, room: ROOM_FULL, quick: null, q: '', sort: 'curated', selected: null, outfit: 0, appVersion: '0.2.0', aiBusy: false };
 
 const getItem = id => (db ? db.items.find(i => i.id === id) : null);
+// 出藏（v0.2）：归档保留档案与日志，但不再出现在展厅、推荐、自定搭配与在藏统计中
+const isOut = it => !!it && it.status === 'out';
+const inItems = () => (db ? db.items.filter(it => !isOut(it)) : []);
 const fxCls = it => (FILTERS[it && it.filter ? it.filter : 'none'] || FILTERS.none).cls;
 const mediaUrl = name => { if (!name) return ''; return mediaMap[name] || ('media/' + name); };
 const isWornToday = it => !!it && it.lastFull === TODAY_ISO;
@@ -58,9 +61,19 @@ $$('.modal').forEach(modal => {
     if (e.target.closest('[data-close]')) closeModal(modal);
   });
 });
+// 当前最上层的已打开弹窗（子弹窗 z-index 更高；同层取 DOM 靠后的）
+function topModal() {
+  const list = $$('.modal.is-open');
+  if (!list.length) return null;
+  return list.reduce((top, m) => {
+    const z = Number(getComputedStyle(m).zIndex) || 0;
+    const tz = Number(getComputedStyle(top).zIndex) || 0;
+    return z >= tz ? m : top;
+  }, list[0]);
+}
 document.addEventListener('keydown', e => {
   if (e.key !== 'Tab') return;
-  const modal = $('.modal.is-open');
+  const modal = topModal();
   if (!modal) return;
   const f = $$('button,input,select,textarea,[tabindex]:not([tabindex="-1"])', modal).filter(el => !el.disabled && el.offsetParent !== null);
   if (!f.length) return;
@@ -119,6 +132,7 @@ function normalizeDb() {
   if (!FILTERS[s.prefs.tone]) s.prefs.tone = 'none';
   if (!SORT_ORDER.includes(s.prefs.sort)) s.prefs.sort = 'curated';
   if (s.weatherAuto == null) s.weatherAuto = true;
+  if (s.autoBackup == null) s.autoBackup = true;
   if (!s.ai || typeof s.ai !== 'object') s.ai = {};
   if (s.ai.enabled == null) s.ai.enabled = false;
   if (s.ai.baseUrl == null) s.ai.baseUrl = '';
@@ -137,6 +151,12 @@ function normalizeDb() {
     if (it.wash == null) it.wash = false;
     if (it.isNew == null) it.isNew = false;
     if (it.featured == null) it.featured = false;
+    if (it.status !== 'out') it.status = 'in';
+    if (it.outDate == null) it.outDate = '';
+    if (it.outReason == null) it.outReason = '';
+    if (it.outTo == null) it.outTo = '';
+    if (it.outPrice == null) it.outPrice = 0;
+    if (it.outNote == null) it.outNote = '';
   });
   db.looks.forEach(l => { if (!Array.isArray(l.pieces)) l.pieces = []; });
 }

@@ -23,6 +23,8 @@ const SEED_JSON: &str = include_str!("../seed/seed.json");
 const ORIG_MAX_SIDE: u32 = 1400;
 /// 单张上传体积上限（字节）
 const MAX_UPLOAD_BYTES: usize = 40 * 1024 * 1024;
+/// 备份轮转保留的最近份数（手动与自动备份共用）
+const BACKUP_KEEP: usize = 7;
 
 /// 关闭窗口前强制落盘的最近一次数据库快照（由 bootstrap / save_db 更新）。
 #[derive(Default)]
@@ -294,23 +296,193 @@ fn reveal_data(app: tauri::AppHandle) -> Result<String, String> {
     Ok(dir.to_string_lossy().to_string())
 }
 
-/// 将当前 wardrobe.json 另存一份带时间戳的备份副本，返回备份文件路径。
-#[tauri::command]
-fn backup_db(app: tauri::AppHandle, stamp: String) -> Result<String, String> {
-    let dir = data_dir(&app)?;
-    let src = db_file(&app)?;
-    if !src.is_file() {
-        return Err("还没有可备份的 wardrobe.json".into());
-    }
+/// 备份文件摘要（设置页「最近备份」列表使用）。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupInfo {
+    name: String,
+    size: u64,
+    modified_ms: u64,
+    items: usize,
+    logs: usize,
+    looks: usize,
+    valid: bool,
+}
+
+/// 只接受 `wardrobe-backup-<label>.json` 形式的纯文件名，拒绝路径分隔符与 `..`。
+fn is_backup_filename(name: &str) -> bool {
+    name.starts_with("wardrobe-backup-")
+        && name.ends_with(".json")
+        && name.len() > "wardrobe-backup-.json".len()
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains("..")
+}
+
+fn backup_name_from_stamp(stamp: &str) -> String {
     let clean: String = stamp
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
         .take(24)
         .collect();
-    let label = if clean.is_empty() { now_ms().to_string() } else { clean };
-    let path = dir.join(format!("wardrobe-backup-{label}.json"));
+    let label = if clean.is_empty() {
+        now_ms().to_string()
+    } else {
+        clean
+    };
+    format!("wardrobe-backup-{label}.json")
+}
+
+/// 按文件名（时间戳）升序列出数据目录中的备份文件名。
+fn sorted_backup_names(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = match fs::read_dir(dir) {
+        Ok(rd) => rd
+            .flatten()
+            .filter_map(|e| {
+                let n = e.file_name().to_string_lossy().to_string();
+                if e.path().is_file() && is_backup_filename(&n) {
+                    Some(n)
+                } else {
+                    None
+                }
+            })
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    names.sort();
+    names
+}
+
+/// 备份轮转：只保留最近 `keep` 份，返回被清理的文件名。
+fn rotate_backups_in(dir: &std::path::Path, keep: usize) -> Vec<String> {
+    let names = sorted_backup_names(dir);
+    let keep = keep.max(1);
+    if names.len() <= keep {
+        return Vec::new();
+    }
+    let mut removed = Vec::new();
+    for name in &names[..names.len() - keep] {
+        if fs::remove_file(dir.join(name)).is_ok() {
+            removed.push(name.clone());
+        }
+    }
+    removed
+}
+
+/// 复制当前 wardrobe.json 为带时间戳的备份，并轮转保留最近 `keep` 份。
+fn backup_db_in(dir: &std::path::Path, stamp: &str, keep: usize) -> Result<String, String> {
+    let src = dir.join("wardrobe.json");
+    if !src.is_file() {
+        return Err("还没有可备份的 wardrobe.json".into());
+    }
+    let path = dir.join(backup_name_from_stamp(stamp));
     fs::copy(&src, &path).map_err(|e| format!("备份失败：{e}"))?;
+    rotate_backups_in(dir, keep);
     Ok(path.to_string_lossy().to_string())
+}
+
+/// 校验恢复目标的基本结构：items / logs / looks 必须是数组，settings 必须是对象。
+fn is_valid_db(v: &serde_json::Value) -> bool {
+    let obj = match v.as_object() {
+        Some(o) => o,
+        None => return false,
+    };
+    obj.get("items").is_some_and(|x| x.is_array())
+        && obj.get("logs").is_some_and(|x| x.is_array())
+        && obj.get("looks").is_some_and(|x| x.is_array())
+        && obj.get("settings").is_some_and(|x| x.is_object())
+}
+
+fn backup_info_of(path: &std::path::Path) -> Option<BackupInfo> {
+    let name = path.file_name()?.to_string_lossy().to_string();
+    if !is_backup_filename(&name) {
+        return None;
+    }
+    let meta = fs::metadata(path).ok()?;
+    let size = meta.len();
+    let modified_ms = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let parsed = fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+    let valid = parsed.as_ref().map(is_valid_db).unwrap_or(false);
+    let (items, logs, looks) = match parsed.as_ref() {
+        Some(v) if valid => (
+            v["items"].as_array().map(|a| a.len()).unwrap_or(0),
+            v["logs"].as_array().map(|a| a.len()).unwrap_or(0),
+            v["looks"].as_array().map(|a| a.len()).unwrap_or(0),
+        ),
+        _ => (0, 0, 0),
+    };
+    Some(BackupInfo {
+        name,
+        size,
+        modified_ms,
+        items,
+        logs,
+        looks,
+        valid,
+    })
+}
+
+/// 列出全部备份（最新在前）；损坏的备份也会列出但标记 valid=false。
+fn list_backups_in(dir: &std::path::Path) -> Vec<BackupInfo> {
+    let mut infos: Vec<BackupInfo> = sorted_backup_names(dir)
+        .iter()
+        .filter_map(|n| backup_info_of(&dir.join(n)))
+        .collect();
+    infos.sort_by(|a, b| b.name.cmp(&a.name).then(b.modified_ms.cmp(&a.modified_ms)));
+    infos
+}
+
+/// 恢复指定备份：校验文件名与结构后原子写回 wardrobe.json，返回恢复后的数据库。
+fn restore_backup_in(dir: &std::path::Path, name: &str) -> Result<serde_json::Value, String> {
+    if !is_backup_filename(name) {
+        return Err("只允许恢复 wardrobe-backup-*.json 备份文件".into());
+    }
+    let path = dir.join(name);
+    if !path.is_file() {
+        return Err("找不到这份备份文件".into());
+    }
+    let raw = fs::read_to_string(&path).map_err(|e| format!("无法读取备份：{e}"))?;
+    let db: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| format!("备份文件损坏，无法解析：{e}"))?;
+    if !is_valid_db(&db) {
+        return Err("备份文件缺少必要字段（items/logs/looks/settings），已拒绝恢复".into());
+    }
+    write_db_atomic(&dir.join("wardrobe.json"), &db)?;
+    Ok(db)
+}
+
+/// 将当前 wardrobe.json 另存一份带时间戳的备份副本（保留最近 7 份），返回备份文件路径。
+#[tauri::command]
+fn backup_db(app: tauri::AppHandle, stamp: String) -> Result<String, String> {
+    let dir = data_dir(&app)?;
+    backup_db_in(&dir, &stamp, BACKUP_KEEP)
+}
+
+/// 列出最近备份（名称、大小、时间、内容摘要与有效性），供设置页展示与恢复。
+#[tauri::command]
+fn list_backups(app: tauri::AppHandle) -> Result<Vec<BackupInfo>, String> {
+    let dir = data_dir(&app)?;
+    Ok(list_backups_in(&dir))
+}
+
+/// 一键恢复指定备份：校验文件名与 JSON 结构后原子写回，并同步关闭快照。
+#[tauri::command]
+fn restore_backup(app: tauri::AppHandle, name: String) -> Result<serde_json::Value, String> {
+    let dir = data_dir(&app)?;
+    let db = restore_backup_in(&dir, &name)?;
+    if let Some(state) = app.try_state::<CloseSnapshot>() {
+        if let Ok(mut slot) = state.0.lock() {
+            *slot = Some(db.clone());
+        }
+    }
+    Ok(db)
 }
 
 /// 返回应用版本号（取自 Cargo.toml 的 package.version），供前端「关于」区显示。
@@ -649,6 +821,8 @@ pub fn run() {
             delete_media,
             reveal_data,
             backup_db,
+            list_backups,
+            restore_backup,
             app_version,
             fetch_weather,
             ai_recommend,
@@ -739,6 +913,85 @@ mod tests {
         let back2: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(back2["items"].as_array().unwrap().len(), 2);
         assert!(!path.with_extension("json.tmp").exists(), "temp file should be renamed away");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backup_rotates_and_keeps_latest_seven() {
+        let dir = std::env::temp_dir().join(format!("wardrobe-test-backup-{}", now_ms()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("wardrobe.json"),
+            r#"{"items":[{"id":"a"}],"logs":[],"looks":[],"settings":{}}"#,
+        )
+        .unwrap();
+        for i in 1..=9 {
+            let stamp = format!("202612{:02}-1000", 10 + i);
+            let p = backup_db_in(&dir, &stamp, BACKUP_KEEP).expect("backup");
+            assert!(p.ends_with(&format!("wardrobe-backup-{stamp}.json")));
+        }
+        let names = sorted_backup_names(&dir);
+        assert_eq!(names.len(), BACKUP_KEEP);
+        assert_eq!(names.first().unwrap(), "wardrobe-backup-20261213-1000.json");
+        assert_eq!(names.last().unwrap(), "wardrobe-backup-20261219-1000.json");
+        assert!(!dir.join("wardrobe-backup-20261211-1000.json").exists());
+        assert!(!dir.join("wardrobe-backup-20261212-1000.json").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backups_list_and_restore_round_trip() {
+        let dir = std::env::temp_dir().join(format!("wardrobe-test-restore-{}", now_ms()));
+        fs::create_dir_all(&dir).unwrap();
+        let db_a = r#"{"items":[{"id":"a"}],"logs":[{"d":"2026-12-19","id":"a"}],"looks":[],"settings":{}}"#;
+        fs::write(dir.join("wardrobe.json"), db_a).unwrap();
+        backup_db_in(&dir, "20261220-1000", BACKUP_KEEP).expect("backup");
+        // 主库被改成两件藏品，随后从备份恢复回一件
+        fs::write(
+            dir.join("wardrobe.json"),
+            r#"{"items":[{"id":"b"},{"id":"c"}],"logs":[],"looks":[],"settings":{}}"#,
+        )
+        .unwrap();
+        let infos = list_backups_in(&dir);
+        assert_eq!(infos.len(), 1);
+        assert_eq!(infos[0].name, "wardrobe-backup-20261220-1000.json");
+        assert!(infos[0].valid);
+        assert_eq!(infos[0].items, 1);
+        assert_eq!(infos[0].logs, 1);
+        assert_eq!(infos[0].looks, 0);
+        assert!(infos[0].size > 0);
+        let restored = restore_backup_in(&dir, &infos[0].name).expect("restore");
+        assert_eq!(restored["items"].as_array().unwrap().len(), 1);
+        assert_eq!(restored["items"][0]["id"], "a");
+        let current: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(dir.join("wardrobe.json")).unwrap()).unwrap();
+        assert_eq!(current["items"].as_array().unwrap().len(), 1);
+        assert!(!dir.join("wardrobe.json.tmp").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_rejects_bad_names_and_corrupt_backups() {
+        let dir = std::env::temp_dir().join(format!("wardrobe-test-badbackup-{}", now_ms()));
+        fs::create_dir_all(&dir).unwrap();
+        let good = r#"{"items":[],"logs":[],"looks":[],"settings":{}}"#;
+        fs::write(dir.join("wardrobe.json"), good).unwrap();
+        assert!(restore_backup_in(&dir, "../wardrobe.json").is_err());
+        assert!(restore_backup_in(&dir, "wardrobe.json").is_err());
+        assert!(restore_backup_in(&dir, "wardrobe-backup-x.txt").is_err());
+        assert!(restore_backup_in(&dir, "wardrobe-backup-missing.json").is_err());
+        // 损坏 JSON：列表标记为不可用，恢复必须拒绝，且不动主库
+        fs::write(dir.join("wardrobe-backup-corrupt.json"), "{bad").unwrap();
+        let infos = list_backups_in(&dir);
+        assert_eq!(infos.len(), 1);
+        assert_eq!(infos[0].name, "wardrobe-backup-corrupt.json");
+        assert!(!infos[0].valid);
+        assert!(restore_backup_in(&dir, "wardrobe-backup-corrupt.json").is_err());
+        // 合法 JSON 但缺字段，也必须拒绝
+        fs::write(dir.join("wardrobe-backup-incomplete.json"), r#"{"items":[]}"#).unwrap();
+        assert!(restore_backup_in(&dir, "wardrobe-backup-incomplete.json").is_err());
+        assert_eq!(fs::read_to_string(dir.join("wardrobe.json")).unwrap(), good);
+        assert!(!dir.join("wardrobe.json.tmp").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 

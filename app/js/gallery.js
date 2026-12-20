@@ -18,21 +18,23 @@ function matchRoomQuick(it) {
   return true;
 }
 function countCats() {
+  const items = inItems();
   const m = {};
   [CAT_FULL, ...CATS].forEach(c => {
-    m[c] = db.items.filter(it => (c === CAT_FULL || it.cat === c) && matchRoomQuick(it) && matchQ(it)).length;
+    m[c] = items.filter(it => (c === CAT_FULL || it.cat === c) && matchRoomQuick(it) && matchQ(it)).length;
   });
   return m;
 }
 function countRooms() {
+  const items = inItems();
   const m = {};
   [ROOM_FULL, ...ROOMS].forEach(r => {
-    m[r] = db.items.filter(it => (r === ROOM_FULL || it.room === r) && (state.cat === CAT_FULL || it.cat === state.cat) && matchQ(it)).length;
+    m[r] = items.filter(it => (r === ROOM_FULL || it.room === r) && (state.cat === CAT_FULL || it.cat === state.cat) && matchQ(it)).length;
   });
   return m;
 }
 function visibleItems() {
-  let arr = db.items.filter(it =>
+  let arr = inItems().filter(it =>
     (state.cat === CAT_FULL || it.cat === state.cat) &&
     (state.room === ROOM_FULL || it.room === state.room) &&
     (state.quick !== 'wash' || it.wash) &&
@@ -51,8 +53,8 @@ function isFiltering() {
 /* ================= 9. 左栏索引 + 手机类别条 ================= */
 function renderRail() {
   const cc = countCats(), rc = countRooms();
-  const washN = db.items.filter(i => i.wash).length;
-  const seasonN = db.items.filter(i => i.room === '换季箱').length;
+  const washN = inItems().filter(i => i.wash).length;
+  const seasonN = inItems().filter(i => i.room === '换季箱').length;
 
   const catRows = [CAT_FULL, ...CATS].map(c =>
     `<button type="button" class="cat ${state.cat === c ? 'is-active' : ''}" data-cat="${c}" aria-pressed="${state.cat === c}"><span class="cat-name">${c}</span><span class="cat-n">${pad(cc[c] || 0)}</span></button>`
@@ -91,7 +93,7 @@ function currentLook() {
 }
 function lookPieces(look) {
   if (!look) return [];
-  return (look.pieces || []).map(getItem).filter(Boolean).slice(0, 4);
+  return (look.pieces || []).map(getItem).filter(it => it && !isOut(it)).slice(0, 4);
 }
 function scrollStageTop() {
   if (stageEl.scrollHeight > stageEl.clientHeight + 4) stageEl.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
@@ -106,12 +108,13 @@ function renderHero(animate) {
     heroNoteEl.textContent = look.note || '';
     heroPiecesEl.innerHTML = pieces.map((it, i) => `<span><b>${pad(i + 1)}</b>${esc(it.short)}</span>`).join('');
   } else {
-    const hasItems = db.items.length > 0;
+    const inList = inItems();
+    const hasItems = inList.length > 0;
     heroTitleEl.innerHTML = hasItems ? '今天，<br>穿点<br><span class="mark">喜欢的</span><span class="red">。</span>' : '馆藏还<br>空着<span class="red">。</span>';
     heroNoteEl.textContent = hasItems
       ? '预设的搭配还缺几件单品。点「自定搭配」从馆藏里挑几件，或「更替一套」看其他提案。'
       : '把第一件衣物纳入馆藏，这里便会开始为你着装提案。每一件入藏，都会自动抠图并统一影调。';
-    const picks = hasItems ? db.items.slice().sort((a, b) => b.wears - a.wears).slice(0, 3) : [];
+    const picks = hasItems ? inList.slice().sort((a, b) => b.wears - a.wears).slice(0, 3) : [];
     heroPiecesEl.innerHTML = picks.map((it, i) => `<span><b>${pad(i + 1)}</b>${esc(it.short)}</span>`).join('');
   }
   $('#heroVert').textContent = (look && look.ai)
@@ -138,7 +141,7 @@ function renderHero(animate) {
   btnRecordEl.classList.toggle('is-done', recorded);
   btnRecordEl.disabled = recorded || !hasLook;
   btnRecordEl.innerHTML = recorded ? '今日已着 <span>✓</span>' : '今日着此套 <span>→</span>';
-  btnCustomEl.disabled = !db.items.length;
+  btnCustomEl.disabled = !inItems().length;
   if (animate && !reduceMotion) {
     [heroCopyEl, heroArtEl].forEach(el => {
       el.classList.remove('swap'); void el.offsetWidth; el.classList.add('swap');
@@ -208,12 +211,13 @@ function renderWall() {
   const featuredOn = state.sort === 'curated' && !isFiltering();
   wallEl.classList.toggle('is-busy', !featuredOn);
 
+  const inTotal = inItems().length;
   if (!list.length) {
     wallEl.innerHTML = `
       <div class="empty">
         <div class="zero">0</div>
-        <h3>${db.items.length ? '这一格是空的。' : '馆藏还空着。'}</h3>
-        <p>${db.items.length ? '换个筛选条件，或把刚入藏的那一件放进来。每一件入藏，都会自动抠图并统一影调。' : '从一张衣物照片开始：存档室会自动抠图、补柔光、提主色，然后把它放入这面展墙。'}</p>
+        <h3>${inTotal ? '这一格是空的。' : '馆藏还空着。'}</h3>
+        <p>${inTotal ? '换个筛选条件，或把刚入藏的那一件放进来。每一件入藏，都会自动抠图并统一影调。' : '从一张衣物照片开始：存档室会自动抠图、补柔光、提主色，然后把它放入这面展墙。'}</p>
         <button type="button" class="btn-add" data-empty-add><span>＋</span>入藏一件</button>
       </div>`;
   } else {
@@ -246,7 +250,7 @@ function renderWall() {
   // 由卡片上的「当前展签」标记与展签顶部的提示条说明它不在筛选结果中。
   // 展签需要重渲染一次：原先靠「自动替换选中项」顺带刷新，现在保留选中后要主动刷新提示条。
   if (!list.length) {
-    if (db.items.length === 0) {
+    if (!inItems().length) {
       state.selected = null;
       renderLabel(null);
       return;
@@ -347,7 +351,7 @@ function renderLabel(it) {
   const fx = FILTERS[it.filter || 'none'] || FILTERS.none;
   const worn = isWornToday(it);
   const bars = wearBars(it);
-  const badge = it.isNew ? '新入藏' : (it.wash ? '待洗护' : (worn ? '今日已着' : '在藏'));
+  const badge = isOut(it) ? '已出藏' : (it.isNew ? '新入藏' : (it.wash ? '待洗护' : (worn ? '今日已着' : '在藏')));
   const priceNum = Number(it.price) || 0;
   const selOutside = !!(state.selected === it.id && isFiltering() && !visibleItems().some(v => v.id === it.id));
   const outsideTxt = selOutside

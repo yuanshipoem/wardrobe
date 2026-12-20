@@ -646,8 +646,8 @@ mod tests {
         let c = remove_background(&img).expect("cutout");
         let (w, h) = c.image.dimensions();
         // 高 120 + 两侧留白；宽高比约 120:120
-        assert!(w >= 120 && w <= 190, "width {w}");
-        assert!(h >= 120 && h <= 190, "height {h}");
+        assert!((120..=190).contains(&w), "width {w}");
+        assert!((120..=190).contains(&h), "height {h}");
         // 中心不透明
         let mid = c.image.get_pixel(w / 2, h / 2);
         assert_eq!(mid[3], 255);

@@ -92,7 +92,7 @@ function renderJedit() {
       <img class="${fxCls(it)}" src="${mediaUrl(it.img)}" alt="" draggable="false">
       <span>${esc(it.name)}</span><i>×</i>
     </button>`).join('') : '<span class="j-none">还没有添加单品，从下方挑几件</span>';
-  const avail = db.items.filter(it => !jeditDraft.ids.includes(it.id));
+  const avail = inItems().filter(it => !jeditDraft.ids.includes(it.id));
   jeditAddEl.innerHTML = avail.map(it => `
     <button type="button" class="j-add tone-${esc(it.tone)}" data-jadd="${esc(it.id)}" title="${esc(it.name)}">
       <img class="${fxCls(it)}" src="${mediaUrl(it.img)}" alt="" draggable="false">

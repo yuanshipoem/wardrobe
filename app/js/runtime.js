@@ -6,6 +6,23 @@
 
 /* ================= 2. 运行时适配（Tauri / 浏览器预览） ================= */
 const LS_DB = 'wardrobe.db.v1';
+const LS_BACKUPS = 'wardrobe.backups.v1';
+const BACKUP_KEEP_BROWSER = 7;
+
+// 浏览器预览模式的备份队列（存于 localStorage，与桌面端同样保留最近 7 份）
+function readLsBackups() {
+  try {
+    const raw = localStorage.getItem(LS_BACKUPS);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.filter(b => b && typeof b.name === 'string' && b.db && typeof b.db === 'object') : [];
+  } catch (_) { return []; }
+}
+function writeLsBackups(list) {
+  try { localStorage.setItem(LS_BACKUPS, JSON.stringify(list)); } catch (_) { /* ignore quota */ }
+}
+function isDbShape(v) {
+  return !!(v && typeof v === 'object' && Array.isArray(v.items) && Array.isArray(v.logs) && Array.isArray(v.looks) && v.settings && typeof v.settings === 'object');
+}
 
 async function browserBootstrap() {
   let raw = null;
@@ -28,7 +45,9 @@ const api = IS_TAURI ? {
   processPhoto: dataUrl => TAURI.core.invoke('process_photo', { dataB64: dataUrl }),
   deleteMedia: names => TAURI.core.invoke('delete_media', { names }),
   revealData: () => TAURI.core.invoke('reveal_data'),
-  backupDb: stamp => TAURI.core.invoke('backup_db', { stamp }),
+  backupDb: (stamp, opts) => TAURI.core.invoke('backup_db', { stamp }),
+  listBackups: () => TAURI.core.invoke('list_backups'),
+  restoreBackup: name => TAURI.core.invoke('restore_backup', { name }),
   appVersion: () => TAURI.core.invoke('app_version'),
   fetchWeather: city => TAURI.core.invoke('fetch_weather', { city }),
   aiRecommend: cfg => TAURI.core.invoke('ai_recommend', {
@@ -55,7 +74,7 @@ const api = IS_TAURI ? {
   },
   async deleteMedia() { /* noop */ },
   async revealData() { return '浏览器预览模式：数据保存在 localStorage'; },
-  async appVersion() { return '0.1.0'; },
+  async appVersion() { return '0.2.0'; },
   async fetchWeather(city) {
     const name = String(city || '').trim();
     if (!name) throw new Error('城市名为空');
@@ -160,18 +179,50 @@ const api = IS_TAURI ? {
       price: Math.max(0, Number(out.price) || 0), seasons: str('seasons'), en: str('en')
     };
   },
-  async backupDb(stamp) {
-    const name = `wardrobe-backup-${stamp}.json`;
-    try {
-      const blob = new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    } catch (_) { /* ignore */ }
+  async backupDb(stamp, opts) {
+    if (!db) throw new Error('衣橱数据尚未加载');
+    const clean = String(stamp || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24) || String(Date.now());
+    const name = `wardrobe-backup-${clean}.json`;
+    const dbCopy = JSON.parse(JSON.stringify(db));
+    const list = readLsBackups().filter(b => b.name !== name);
+    list.push({ name, at: Date.now(), db: dbCopy });
+    list.sort((a, b) => (a.at || 0) - (b.at || 0));
+    writeLsBackups(list.slice(-BACKUP_KEEP_BROWSER));
+    // 自动备份只留在浏览器预览队列里，不触发下载；手动备份另外导出一份 JSON 文件
+    if (!(opts && opts.auto)) {
+      try {
+        const blob = new Blob([JSON.stringify(dbCopy, null, 2)], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      } catch (_) { /* ignore */ }
+    }
     return name;
+  },
+  async listBackups() {
+    return readLsBackups().slice().sort((a, b) => (b.at || 0) - (a.at || 0)).map(b => {
+      const valid = isDbShape(b.db);
+      let size = 0;
+      try { size = JSON.stringify(b.db).length; } catch (_) { /* ignore */ }
+      return {
+        name: b.name, size, modifiedMs: b.at || 0,
+        items: valid ? b.db.items.length : 0,
+        logs: valid ? b.db.logs.length : 0,
+        looks: valid ? b.db.looks.length : 0,
+        valid
+      };
+    });
+  },
+  async restoreBackup(name) {
+    const b = readLsBackups().find(x => x.name === name);
+    if (!b) throw new Error('找不到这份备份');
+    if (!isDbShape(b.db)) throw new Error('备份文件缺少必要字段（items/logs/looks/settings），已拒绝恢复');
+    const copy = JSON.parse(JSON.stringify(b.db));
+    try { localStorage.setItem(LS_DB, JSON.stringify(copy)); } catch (_) { /* ignore */ }
+    return copy;
   }
 };

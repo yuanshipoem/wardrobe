@@ -6,7 +6,8 @@
 
 /* ================= 13. 编目（编辑档案） ================= */
 const editModal = $('#editModal');
-const edit = { id: null, cat: null, season: null, armTimer: null };
+const edit = { id: null, cat: null, season: null, armTimer: null, reason: '出售', archTimer: null };
+const OUT_REASONS = ['出售', '转赠', '捐赠', '淘汰', '其他'];
 
 function fillSelect(sel, current) {
   sel.innerHTML = ROOMS.map(r => `<option value="${esc(r)}"${r === current ? ' selected' : ''}>${esc(r)}</option>`).join('');
@@ -21,6 +22,40 @@ function disarmDelete() {
   b.classList.remove('armed');
   b.textContent = '删除这件藏品';
   delete b.dataset.armed;
+}
+function disarmArchive() {
+  clearTimeout(edit.archTimer);
+  const b = $('#edArchive');
+  if (!b) return;
+  b.classList.remove('armed');
+  b.textContent = '出藏这件藏品';
+  delete b.dataset.armed;
+}
+function renderOutReasons() {
+  const box = $('#edOutReasons');
+  if (!box) return;
+  box.innerHTML = OUT_REASONS.map(r => `<button type="button" class="chip${r === edit.reason ? ' is-active' : ''}" data-oreason="${r}" aria-pressed="${r === edit.reason}">${r}</button>`).join('');
+}
+function renderEditFlow(it) {
+  const flowIn = $('#edFlowIn'), flowOut = $('#edFlowOut');
+  const out = isOut(it);
+  flowIn.hidden = out;
+  flowOut.hidden = !out;
+  if (out) {
+    const recovery = Number(it.outPrice) > 0 ? ` · 回血 ${fmtPrice(it.outPrice)}` : '';
+    const to = it.outTo ? ` → ${esc(it.outTo)}` : '';
+    $('#edOutSummary').innerHTML = `已于 <b>${esc(it.outDate || '—')}</b> 出藏 · ${esc(it.outReason || '未记原因')}${to}${recovery}<span>曾着 ${it.wears || 0} 次。档案、原片与穿着日志仍保留在馆，可随时重新入藏。</span>`;
+    return;
+  }
+  edit.reason = '出售';
+  const dateEl = $('#edOutDate');
+  dateEl.max = TODAY_ISO;
+  dateEl.value = TODAY_ISO;
+  $('#edOutTo').value = '';
+  $('#edOutPrice').value = '';
+  $('#edOutNote').value = '';
+  renderOutReasons();
+  disarmArchive();
 }
 function openEdit(item) {
   if (!item) return;
@@ -42,8 +77,51 @@ function openEdit(item) {
   $('#edBought').value = item.boughtAt || '';
   $('#edCare').value = item.care || '';
   $('#edNote').value = item.note || '';
+  renderEditFlow(item);
   disarmDelete();
   openModal(editModal);
+}
+
+// 出藏：不删档案、原片、日志与搭配引用，仅标记为 out 并从展厅/推荐隐藏
+function archiveItem(id) {
+  const it = getItem(id);
+  if (!it || isOut(it)) return;
+  const dateEl = $('#edOutDate');
+  const date = (dateEl && dateEl.value) || TODAY_ISO;
+  if (date > TODAY_ISO) { if (dateEl) dateEl.focus(); toast('出藏日期不能晚于今天'); return; }
+  const priceRaw = parseFloat($('#edOutPrice').value);
+  it.status = 'out';
+  it.outDate = date;
+  it.outReason = edit.reason || '出售';
+  it.outTo = $('#edOutTo').value.trim().slice(0, 24);
+  it.outPrice = Number.isFinite(priceRaw) && priceRaw > 0 ? Math.round(priceRaw * 100) / 100 : 0;
+  it.outNote = $('#edOutNote').value.trim().slice(0, 40);
+  it.wash = false;
+  if (state.selected === id) {
+    const next = inItems().slice().sort((a, b) => a.no - b.no)[0];
+    state.selected = next ? next.id : null;
+  }
+  saveDb();
+  disarmArchive();
+  closeModal(editModal);
+  renderAll();
+  toast(`「<b>${esc(it.name)}</b>」已出藏归档 · 可在「档案馆 → 流转」查看或重新入藏`);
+}
+// 重新入藏：撤销出藏，清空流转字段后回到展厅
+function reinstateItem(id, opts) {
+  const it = getItem(id);
+  if (!it || !isOut(it)) return;
+  it.status = 'in';
+  it.outDate = '';
+  it.outReason = '';
+  it.outTo = '';
+  it.outPrice = 0;
+  it.outNote = '';
+  if (!state.selected) state.selected = it.id;
+  saveDb();
+  if (opts && opts.closeEdit) closeModal(editModal);
+  renderAll();
+  toast(`「<b>${esc(it.name)}</b>」已重新入藏 · 回到展厅`);
 }
 function deleteItem(id) {
   const idx = db.items.findIndex(i => i.id === id);
@@ -87,6 +165,29 @@ $('#edDelete').addEventListener('click', () => {
   }
   deleteItem(edit.id);
 });
+$('#edOutReasons').addEventListener('click', e => {
+  const b = e.target.closest('[data-oreason]');
+  if (!b) return;
+  edit.reason = b.dataset.oreason;
+  $$('[data-oreason]', $('#edOutReasons')).forEach(x => {
+    const on = x.dataset.oreason === edit.reason;
+    x.classList.toggle('is-active', on);
+    x.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+});
+$('#edArchive').addEventListener('click', () => {
+  const b = $('#edArchive');
+  if (b.dataset.armed !== '1') {
+    b.dataset.armed = '1';
+    b.classList.add('armed');
+    b.textContent = '再点一次，确认出藏';
+    clearTimeout(edit.archTimer);
+    edit.archTimer = setTimeout(disarmArchive, 3600);
+    return;
+  }
+  archiveItem(edit.id);
+});
+$('#edReinstate').addEventListener('click', () => reinstateItem(edit.id, { closeEdit: true }));
 $('#editForm').addEventListener('submit', e => {
   e.preventDefault();
   const it = getItem(edit.id);
