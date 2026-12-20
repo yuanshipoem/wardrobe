@@ -45,7 +45,7 @@
 | 核心功能 | 展厅 / 展签（细节缩略条 + 灯箱）/ 今日着装 / 自定着装 / 存档室 / 编目（多图档案 + 洗护流程）/ 出藏流转 / 穿着志 / 编年日历 / 档案馆五分区（含洗护 / 入藏）/ 愿望清单与预算 / 备份恢复 / 设置 全部可用 |
 | 数据落盘 | 原子写入（临时文件 + 替换）+ 180ms 防抖；关闭窗口前 Rust 侧 `CloseRequested` 强制落盘 |
 | 备份 | 手动 / 每日首次启动自动备份，保留最近 7 份；备份列表一键恢复（结构校验 + 二次确认 + 恢复前自动留一份） |
-| 发布版 | `src-tauri/target/release/wardrobe.exe`（LTO + strip，随源码构建） |
+| 发布版 | [v0.3.0 `wardrobe.exe`](https://github.com/yuanshipoem/wardrobe/releases/download/v0.3.0/wardrobe.exe)（Windows x64 单文件 16,712,704 字节，LTO + strip；也可按 3.3 节本地构建） |
 | 测试 | Rust `cargo test --lib` 15/15；前端 `cd app && npm test`（单元 + 冒烟 + 回归 + v0.2 + v0.3 藏品深度 + 可访问性 + 静态自检） |
 | 安装包 | 已配置 NSIS 目标，需自行执行 `cargo tauri build` 生成 |
 | 已知边界 | 见 [第 10 节](#10-说明与边界) |
@@ -83,7 +83,7 @@ git clone https://github.com/yuanshipoem/wardrobe.git
 cd wardrobe
 ```
 
-仓库已用 `.gitignore` 排除 `src-tauri/target/`（约 12 GB 构建缓存）与 `.workbuddy/`（本地工作记录）。发布版 exe 需在本地构建，或从 Release 下载（若已发布）。
+仓库已用 `.gitignore` 排除 `src-tauri/target/`（约 12 GB 构建缓存）与 `.workbuddy/`（本地工作记录）。发布版 exe 可直接从 [v0.3.0 Release](https://github.com/yuanshipoem/wardrobe/releases/tag/v0.3.0) 下载，或按 3.3 节从源码构建。
 
 ### 3.3 从源码构建
 
@@ -363,7 +363,7 @@ npm run serve       # 起静态服务器（与 python -m http.server 8765 等价
 
 环境变量：`CHROME_PATH` 指定 Chrome / Edge 可执行文件（默认自动探测 Windows / macOS / Linux 常见路径）；`TEST_PORT` 改测试端口（单独运行某测试时默认 8765，`npm test` 全跑时为各套件分配 8771 / 8772 / 8774 / 8775 / 8773 避免端口冲突）。
 
-> 桌面端可从 GitHub Releases 下载 `wardrobe.exe`（Windows x64），双击运行，数据全部保存在本机。当前仓库源码版本为 `v0.3.0`；若 Release 尚未同步到最新版，请按 3.3 节从源码构建。
+> 桌面端可直接下载 [v0.3.0 `wardrobe.exe`](https://github.com/yuanshipoem/wardrobe/releases/download/v0.3.0/wardrobe.exe)（Windows x64，16,712,704 字节，SHA-256 `2e217e969315aeb2c61f23f54a09721fe082ea5d1f8db218086adee5a7c88101`），双击运行，数据全部保存在本机。全部历史版本见 [Releases](https://github.com/yuanshipoem/wardrobe/releases)。
 
 > 这些是浏览器预览模式下的回归，覆盖渲染与交互逻辑；桌面专属能力（真实抠图引擎、无边框窗口、Tauri 命令）由 `cargo test` 与打包后的手动冒烟覆盖。
 
