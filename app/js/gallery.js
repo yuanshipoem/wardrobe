@@ -13,7 +13,7 @@ function matchQ(it) {
 }
 function matchRoomQuick(it) {
   if (state.room !== ROOM_FULL && it.room !== state.room) return false;
-  if (state.quick === 'wash' && !it.wash) return false;
+  if (state.quick === 'wash' && !needsCare(it)) return false;
   if (state.quick === 'season' && it.room !== '换季箱') return false;
   return true;
 }
@@ -37,7 +37,7 @@ function visibleItems() {
   let arr = inItems().filter(it =>
     (state.cat === CAT_FULL || it.cat === state.cat) &&
     (state.room === ROOM_FULL || it.room === state.room) &&
-    (state.quick !== 'wash' || it.wash) &&
+    (state.quick !== 'wash' || needsCare(it)) &&
     (state.quick !== 'season' || it.room === '换季箱') &&
     matchQ(it)
   );
@@ -53,7 +53,7 @@ function isFiltering() {
 /* ================= 9. 左栏索引 + 手机类别条 ================= */
 function renderRail() {
   const cc = countCats(), rc = countRooms();
-  const washN = inItems().filter(i => i.wash).length;
+  const washN = inItems().filter(needsCare).length;
   const seasonN = inItems().filter(i => i.room === '换季箱').length;
 
   const catRows = [CAT_FULL, ...CATS].map(c =>
@@ -74,7 +74,7 @@ function renderRail() {
     </div>
     <div class="rail-block">
       <div class="rail-head"><span>待办</span><span>TO-DO</span></div>
-      <button type="button" class="quick ${state.quick === 'wash' ? 'is-active' : ''}" data-quick="wash"><i></i>送洗中<b>${pad(washN)}</b></button>
+      <button type="button" class="quick ${state.quick === 'wash' ? 'is-active' : ''}" data-quick="wash"><i></i>洗护中<b>${pad(washN)}</b></button>
       <button type="button" class="quick ${state.quick === 'season' ? 'is-active' : ''}" data-quick="season"><i></i>换季箱<b>${pad(seasonN)}</b></button>
     </div>
     <p class="rail-quote">衣不在多，<br>在于日日相见。<small>— 衣橱手记</small></p>
@@ -82,7 +82,7 @@ function renderRail() {
 
   catbarEl.innerHTML = [CAT_FULL, ...CATS].map(c =>
     `<button type="button" data-cat="${c}" class="${state.cat === c ? 'is-active' : ''}">${c} ${cc[c] || 0}</button>`
-  ).join('') + `<button type="button" data-quick="wash" class="${state.quick === 'wash' ? 'is-active' : ''}">待洗 ${washN}</button>`;
+  ).join('') + `<button type="button" data-quick="wash" class="${state.quick === 'wash' ? 'is-active' : ''}">洗护 ${washN}</button>`;
 }
 
 /* ================= 10. 今日策展（Hero） ================= */
@@ -225,11 +225,13 @@ function renderWall() {
       const feat = featuredOn && it.featured;
       const sel = state.selected === it.id;
       const sub = [it.brand || it.cat, it.cat, it.color].filter(Boolean).map(esc).join(' · ');
+      const wsT = washStateOf(it);
+      const flagHtml = wsT === 'atCleaner' ? '<span class="tile-flag">送洗中</span>' : (wsT === 'toWash' ? '<span class="tile-flag">待洗</span>' : (it.isNew ? '<span class="tile-flag">新入藏</span>' : ''));
       return `<button type="button" class="tile tone-${esc(it.tone)} ${feat ? 'feature' : ''} ${sel ? 'is-sel' : ''}" data-id="${esc(it.id)}" style="--d:${Math.min(idx, 9) * 28}ms" aria-pressed="${sel}" aria-label="${esc(it.name)}，${esc(it.brand || '')}，${esc(it.cat)}，${esc(it.color)}，已穿 ${it.wears} 次${sel ? '，当前展签' : ''}">
         <span class="tile-img">
           <img class="${fxCls(it)}" src="${mediaUrl(it.img)}" alt="" draggable="false">
           <span class="tile-no">N° ${pad(it.no)}</span>
-          ${it.wash ? '<span class="tile-flag">待洗</span>' : (it.isNew ? '<span class="tile-flag">新入藏</span>' : '')}
+          ${flagHtml}
           ${feat ? `<span class="tile-ghost" aria-hidden="true">${pad(it.no)}</span>` : ''}
         </span>
         <span class="tile-meta">
@@ -351,7 +353,8 @@ function renderLabel(it) {
   const fx = FILTERS[it.filter || 'none'] || FILTERS.none;
   const worn = isWornToday(it);
   const bars = wearBars(it);
-  const badge = isOut(it) ? '已出藏' : (it.isNew ? '新入藏' : (it.wash ? '待洗护' : (worn ? '今日已着' : '在藏')));
+  const ws = washStateOf(it);
+  const badge = isOut(it) ? '已出藏' : (it.isNew ? '新入藏' : (ws === 'atCleaner' ? '送洗中' : (ws === 'toWash' ? '待洗' : (worn ? '今日已着' : '在藏'))));
   const priceNum = Number(it.price) || 0;
   const selOutside = !!(state.selected === it.id && isFiltering() && !visibleItems().some(v => v.id === it.id));
   const outsideTxt = selOutside
@@ -361,6 +364,17 @@ function renderLabel(it) {
   const compHtml = (it.materialDetail || it.care)
     ? `<div class="label-comp"><span>材质详解 · Composition &amp; Care</span>${it.materialDetail ? `<p>${esc(it.materialDetail)}</p>` : ''}${it.care ? `<em>洗护 · ${esc(it.care)}</em>` : ''}</div>`
     : '';
+
+  const extras = Array.isArray(it.extras) ? it.extras : [];
+  const detailsHtml = extras.length
+    ? `<div class="label-extras">
+        <div class="lx-head"><span>细节档案 · Details</span><span>${extras.length} 张</span></div>
+        <div class="lx-strip">${extras.slice(0, 4).map((x, i) => `<button type="button" class="lx-thumb" data-act="extra" data-extra-idx="${i}" aria-label="查看${esc(EXTRA_LABEL[x.kind] || '细节')}图 ${i + 1}"><img src="${mediaUrl(x.img)}" alt="" draggable="false"><span>${esc(EXTRA_LABEL[x.kind] || '细节')}</span></button>`).join('')}${extras.length > 4 ? `<button type="button" class="lx-more" data-act="extra" data-extra-idx="4" aria-label="查看全部 ${extras.length} 张细节图">+${extras.length - 4}<i>更多</i></button>` : ''}</div>
+      </div>`
+    : '';
+  const careStrip = ws === 'atCleaner'
+    ? `<p class="label-care is-cleaner"><b>送洗中</b>${it.washSince ? ` · ${esc(it.washSince)} 送出` : ''}${it.washDue ? ` · 预计 ${esc(it.washDue)} 取回` : ' · 尚未填写取回日'}</p>`
+    : ws === 'toWash' ? `<p class="label-care"><b>待洗养护</b> · 已标记待送洗，送出与取回可在编目里记录。</p>` : '';
 
   labelPanelEl.innerHTML = `<div class="label-inner">
     <div class="label-top"><span>展签 · Wall Label</span><span>N° ${pad(it.no)} — ${pad(db.items.length)}</span></div>
@@ -384,6 +398,8 @@ function renderLabel(it) {
       ${it.note ? `<div class="spec"><dt>备注</dt><dd>${esc(it.note)}</dd></div>` : ''}
     </dl>
     ${compHtml}
+    ${detailsHtml}
+    ${careStrip}
     <div class="wear" aria-label="近 9 周着装 ${bars.total} 次，累计 ${it.wears} 次">
       <div class="wear-bars" aria-hidden="true">${bars.heights.map((h, i) => `<i class="${i === bars.hot ? 'hot' : ''}" style="height:${h}%"></i>`).join('')}</div>
       <div class="wear-txt"><b>${it.wears}</b><span>${it.wears ? `次着装 · 最近 ${shortDate(it.lastFull)}` : '尚未穿过 · 待首次出门'}</span></div>
@@ -391,7 +407,11 @@ function renderLabel(it) {
     <div class="label-actions">
       <button type="button" class="btn-wear ${worn ? 'is-done' : ''}" data-act="wear" ${worn ? 'disabled' : ''}><span>${worn ? '今日已着 ✓' : '今日着此件'}</span><span>${worn ? '' : '→'}</span></button>
       <div class="label-subacts">
-        <button type="button" class="btn-mini ${it.wash ? 'is-on' : ''}" data-act="wash">${it.wash ? '取消送洗' : '送洗养护'}</button>
+        ${ws === 'clean'
+          ? '<button type="button" class="btn-mini" data-act="wash">送洗养护</button>'
+          : ws === 'toWash'
+            ? '<button type="button" class="btn-mini is-on" data-act="wash">送洗中 · 标记送出</button>'
+            : '<button type="button" class="btn-mini is-on" data-act="wash">已归位 · 完成取回</button>'}
         <button type="button" class="btn-mini" data-act="filter">影调 · ${fx.label}</button>
       </div>
     </div>
@@ -428,11 +448,38 @@ function recordSingle(it) {
   renderWall(); renderLabel(it); renderArchive();
   toast(`今日已着 · 「<b>${esc(it.name)}</b>」第 ${it.wears} 次着装`);
 }
-function toggleWash(it) {
-  it.wash = !it.wash;
+function pushCareLog(it, kind, note) {
+  if (!Array.isArray(it.careLog)) it.careLog = [];
+  it.careLog.push({ d: TODAY_ISO, kind: String(kind || '护理').slice(0, 8), note: String(note || '').slice(0, 60) });
+  if (it.careLog.length > 40) it.careLog = it.careLog.slice(-40);
+}
+// 设置洗护状态并同步旧 wash 字段（写护理日志可选）
+function applyWashState(it, next, opts) {
+  opts = opts || {};
+  if (!WASH_ORDER.includes(next)) next = 'clean';
+  const cur = washStateOf(it);
+  if (cur === next) return false;
+  it.washState = next;
+  if (next === 'toWash') { it.washSince = ''; it.washDue = ''; }
+  else if (next === 'atCleaner') {
+    it.washSince = opts.since || TODAY_ISO;
+    it.washDue = opts.due != null ? opts.due : isoPlusDays(TODAY_ISO, 4);
+  } else { it.washSince = ''; it.washDue = ''; }
+  it.wash = next !== 'clean';
+  if (opts.log !== false) pushCareLog(it, WASH_LABELS[next], opts.note || '');
+  return true;
+}
+// 展签上的送洗按钮：在藏 → 待洗 → 送洗中 → 已归位（clean）
+function advanceCare(it) {
+  if (!it || isOut(it)) return;
+  const cur = washStateOf(it);
+  const next = cur === 'clean' ? 'toWash' : cur === 'toWash' ? 'atCleaner' : 'clean';
+  if (!applyWashState(it, next)) return;
   saveDb();
   renderRail(); renderWall(); renderLabel(it); renderArchive();
-  toast(it.wash ? `「<b>${esc(it.name)}</b>」已加入送洗清单` : `「<b>${esc(it.name)}</b>」已取消送洗`);
+  if (next === 'toWash') toast(`「<b>${esc(it.name)}</b>」已加入待洗清单`);
+  else if (next === 'atCleaner') toast(`「<b>${esc(it.name)}</b>」已标记送洗中 · 预计 <b>${esc(it.washDue)}</b> 取回`);
+  else toast(`「<b>${esc(it.name)}</b>」已归位 · 洗护完成`);
 }
 function cycleFilter(it) {
   const i = FX_ORDER.indexOf(it.filter || 'none');

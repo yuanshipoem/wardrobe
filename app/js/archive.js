@@ -6,13 +6,15 @@
 
 /* ================= 15. 档案馆 ================= */
 const archModal = $('#archModal'), archBodyEl = $('#archBody'), archTabsEl = $('#archTabs');
-// 分区：overview 典藏概览 / calendar 编年日历 / flow 流转档案
+// 分区：overview 典藏概览 / calendar 编年日历 / flow 流转档案 / care 洗护 / intake 入藏（预算·愿望·缺口）
 const ARCH_TABS = [
   ['overview', '典藏概览', 'Overview'],
   ['calendar', '编年', 'Calendar'],
-  ['flow', '流转', 'Provenance']
+  ['flow', '流转', 'Provenance'],
+  ['care', '洗护', 'Care'],
+  ['intake', '入藏', 'Intake']
 ];
-const archState = { tab: 'overview', calYM: TODAY_ISO.slice(0, 7) };
+const archState = { tab: 'overview', calYM: TODAY_ISO.slice(0, 7), wishCat: '外套' };
 
 function archTabBtn(tab, label, en) {
   const on = archState.tab === tab;
@@ -31,6 +33,8 @@ function renderArchive() {
   renderArchTabs();
   if (archState.tab === 'calendar') renderArchCalendar();
   else if (archState.tab === 'flow') renderArchFlow();
+  else if (archState.tab === 'care') renderArchCare();
+  else if (archState.tab === 'intake') renderArchIntake();
   else renderArchOverview();
 }
 function openArchive() {
@@ -50,7 +54,7 @@ function renderArchOverview() {
   const totalWears = list.reduce((s, i) => s + (i.wears || 0), 0);
   const recentCount = list.filter(i => i.lastFull && daysSince(i.lastFull) <= 30).length;
   const recentPct = Math.round(recentCount / total * 100);
-  const washItems = list.filter(i => i.wash);
+  const washItems = list.filter(needsCare);
   const top = list.slice().sort((a, b) => (b.wears - a.wears) || (a.no - b.no)).slice(0, 5);
   const maxWears = Math.max(1, top[0] ? top[0].wears : 1);
 
@@ -88,13 +92,13 @@ function renderArchOverview() {
   const pal = list.map(it => `<i style="background:${esc(it.hex || '#ccc')}" title="${esc(it.color)} ${esc(it.hex || '')}"></i>`).join('');
   const seasonCount = list.filter(i => i.room === '换季箱').length;
   const idle = list.filter(i => !i.wears || !i.lastFull || daysSince(i.lastFull) > 45);
-  const washNames = washItems.length ? washItems.slice(0, 3).map(i => `「${esc(i.name)}」`).join('、') + (washItems.length > 3 ? ` 等 ${washItems.length} 件` : '') : '';
+  const washNames = washItems.length ? washItems.slice(0, 3).map(i => `「${esc(i.name)}」${washStateOf(i) === 'atCleaner' ? '（送洗中）' : '（待洗）'}`).join('、') + (washItems.length > 3 ? ` 等 ${washItems.length} 件` : '') : '';
   const topItem = top[0];
   const idleNames = idle.slice(0, 3).map(i => `「${esc(i.name)}」`).join('、') + (idle.length > 3 ? ` 等 ${idle.length} 件` : '');
   const topCpw = topItem && topItem.wears > 0 && Number(topItem.price) > 0 ? Math.round(Number(topItem.price) / topItem.wears) : 0;
 
   const notes = [
-    `<div class="note"><b>01</b><p>${washItems.length ? `送洗养护 — ${washNames}。取回后，记得在展签里取消送洗。` : '没有待养护的衣物，一切井然。'}</p></div>`,
+    `<div class="note"><b>01</b><p>${washItems.length ? `洗护中 — ${washNames}。可在「洗护」分区记录送洗日、预计取回与护理日志。` : '没有待养护的衣物，一切井然。'}</p></div>`,
     `<div class="note"><b>02</b><p>换季箱里收着 <strong>${seasonCount} 件</strong>，当季在藏 <strong>${total - seasonCount} 件</strong>。换季时整箱搬动即可，不必一件件重新斟酌。</p></div>`,
     `<div class="note"><b>03</b><p>着装最多的是 <strong>「${esc(topItem ? topItem.name : '—')}」</strong>，已相伴出门 <strong>${topItem ? topItem.wears : 0} 次</strong>${topCpw ? `，折合单次着装成本约 <strong>${fmtPrice(topCpw)}</strong>` : ''}。它值得一个最顺手的位置。</p></div>`,
     `<div class="note"><b>04</b><p>${idle.length ? `${idleNames} 已逾 45 天未出门（或尚未穿过）。下次换季前，先穿一次，再决定去留。` : '所有藏品近 45 天内都出过门，衣橱流转得很好。'}</p></div>`
@@ -105,7 +109,7 @@ function renderArchOverview() {
       <div class="astat"><b>${pad(total)}<small>件</small></b><span>藏品总数 / IN THE COLLECTION</span></div>
       <div class="astat blue"><b>${totalWears}<small>次</small></b><span>累计穿着 / TOTAL WEARS</span></div>
       <div class="astat red"><b>${recentPct}<small>%</small></b><span>近 30 天穿过 / IN ROTATION</span></div>
-      <div class="astat"><b>${pad(washItems.length)}<small>件</small></b><span>送洗中 / AT THE CLEANER</span></div>
+      <div class="astat"><b>${pad(washItems.length)}<small>件</small></b><span>洗护中 / IN CARE</span></div>
     </div>
     <div class="arch-grid">
       <section>
@@ -303,7 +307,205 @@ function renderArchFlow() {
     ${outList.length ? `<div class="flow-list">${rows}</div>` : `<div class="empty flow-empty"><div class="zero">0</div><h3>还没有出藏的藏品。</h3><p>在展厅选中一件不再常穿的藏品，打开「编目 → 流转与出藏」，记下出藏日期、去向与回血金额，它就会体面地归档到这里。</p></div>`}`;
 }
 
-/* ================= 15.4 事件 ================= */
+/* ================= 15.4 洗护与护理（待洗 / 送洗中 / 已归位 + 护理日志） ================= */
+function careDueInfo(it) {
+  const due = it && it.washDue ? String(it.washDue) : '';
+  if (!due) return { key: '', label: '未填取回日' };
+  if (due < TODAY_ISO) return { key: 'overdue', label: `已逾期 ${Math.max(1, daysSince(due))} 天` };
+  if (due === TODAY_ISO) return { key: 'due', label: '今日可取回' };
+  const left = Math.max(1, -daysSince(due));
+  return { key: 'wait', label: `还有 ${left} 天` };
+}
+function careRow(it) {
+  const st = washStateOf(it);
+  const due = careDueInfo(it);
+  const lastLog = Array.isArray(it.careLog) && it.careLog.length ? it.careLog[it.careLog.length - 1] : null;
+  const facts = [
+    st === 'atCleaner' && it.washSince ? `<span>${esc(it.washSince)} 送出</span>` : '',
+    st === 'atCleaner'
+      ? (it.washDue
+        ? `<span class="care-due${due.key === 'overdue' || due.key === 'due' ? ' is-due' : ''}">预计 ${esc(it.washDue)} 取回 · ${esc(due.label)}</span>`
+        : '<span class="care-due">尚未填写预计取回日</span>')
+      : '',
+    `<span>${esc(it.cat)} · ${esc(it.brand || '品牌未录')}</span>`,
+    lastLog ? `<span>最近：${esc(lastLog.d || '—')} ${esc(lastLog.kind)}${lastLog.note ? ` · ${esc(lastLog.note)}` : ''}</span>` : ''
+  ].filter(Boolean).join('');
+  const btn = st === 'toWash'
+    ? `<button type="button" class="btn-line care-advance" data-care-advance="${esc(it.id)}">标记送洗中</button>`
+    : `<button type="button" class="btn-line care-advance" data-care-advance="${esc(it.id)}">已归位 · 完成取回</button>`;
+  return `<div class="care-row">
+    <span class="care-thumb tone-${esc(it.tone)}"><img src="${mediaUrl(it.img)}" alt="" draggable="false"></span>
+    <div class="care-info">
+      <div class="care-title"><b>${esc(it.name)}</b><span class="care-state ${st === 'atCleaner' ? 'is-cleaner' : 'is-towash'}">${WASH_LABELS[st]}</span></div>
+      <div class="care-facts">${facts}</div>
+    </div>
+    ${btn}
+  </div>`;
+}
+function renderArchCare() {
+  const list = inItems();
+  const toWash = list.filter(i => washStateOf(i) === 'toWash');
+  const cleaner = list.filter(i => washStateOf(i) === 'atCleaner');
+  const dueSoon = cleaner.filter(i => { const k = careDueInfo(i).key; return k === 'overdue' || k === 'due'; });
+  const logTotal = list.reduce((s, it) => s + (Array.isArray(it.careLog) ? it.careLog.length : 0), 0);
+  const rows = cleaner.concat(toWash).map(careRow).join('');
+  const timeline = [];
+  list.forEach(it => (Array.isArray(it.careLog) ? it.careLog : []).forEach(e => timeline.push({ it, e })));
+  timeline.sort((a, b) => String(b.e.d || '').localeCompare(String(a.e.d || '')));
+  const recent = timeline.slice(0, 8).map(({ it, e }) => `<div class="care-log-row">
+    <span class="care-log-d">${esc(e.d || '—')}</span>
+    <b>${esc(it.name)}</b>
+    <span class="care-log-k">${esc(e.kind || '护理')}</span>
+    ${e.note ? `<span class="care-log-n">${esc(e.note)}</span>` : ''}
+  </div>`).join('');
+  const emptyHtml = !rows
+    ? `<div class="empty flow-empty care-empty"><div class="zero">0</div><h3>${list.length ? '所有藏品都在最佳状态。' : '馆藏里暂时没有可护理的藏品。'}</h3><p>在展厅选中一件藏品，点展签上的「送洗养护」把它加入待洗；送出与取回都可在编目 → 洗护流程里记下日期。</p></div>`
+    : '';
+  archBodyEl.innerHTML = `
+    <div class="arch-stats care-stats">
+      <div class="astat"><b>${pad(toWash.length)}<small>件</small></b><span>待洗 / TO WASH</span></div>
+      <div class="astat blue"><b>${pad(cleaner.length)}<small>件</small></b><span>送洗中 / AT THE CLEANER</span></div>
+      <div class="astat red"><b>${pad(dueSoon.length)}<small>件</small></b><span>已到取回日 / DUE</span></div>
+      <div class="astat"><b>${pad(logTotal)}<small>条</small></b><span>护理记录 / CARE LOGS</span></div>
+    </div>
+    <p class="flow-hint care-hint">送洗流程：在展签或编目里标记「待洗」→「送洗中」（记送洗日与预计取回）→「已归位」。每次状态变化都会写进护理记录，可在编目 → 洗护流程补充护理备注。</p>
+    ${rows ? `<div class="care-list">${rows}</div>` : emptyHtml}
+    ${recent ? `<section class="care-timeline"><div class="arch-h">最近护理记录 <em>Care Log</em></div>${recent}</section>` : ''}`;
+}
+
+/* ================= 15.5 入藏（预算进度 / 愿望清单 / 缺口分析） ================= */
+function budgetSummary() {
+  const b = (db && db.settings && db.settings.budget) || { month: 0, year: 0 };
+  const list = inItems();
+  const month = list.reduce((s, it) => s + (itemMonthKey(it) === THIS_MONTH ? (Number(it.price) || 0) : 0), 0);
+  const year = list.reduce((s, it) => s + (itemYearKey(it) === String(THIS_YEAR) ? (Number(it.price) || 0) : 0), 0);
+  return { month, year, monthBudget: Math.max(0, Number(b.month) || 0), yearBudget: Math.max(0, Number(b.year) || 0) };
+}
+function budgetCardHtml(label, en, spent, budget, ratio, over) {
+  const remain = budget - spent;
+  const nums = budget > 0 ? `${fmtPrice(spent)} / ${fmtPrice(budget)}` : `${fmtPrice(spent)} · 未设预算`;
+  const note = budget > 0
+    ? (over ? `已超出 <b>${fmtPrice(spent - budget)}</b>` : `还可支配 <b>${fmtPrice(remain)}</b>`)
+    : '在「设置 → 入藏预算」填写后，这里会显示进度。';
+  return `<div class="budget-card${over ? ' is-over' : ''}">
+    <div class="budget-head"><span>${label} <em>${en}</em></span><b>${budget > 0 ? ratio + '%' : '—'}</b></div>
+    <div class="budget-nums">${nums}</div>
+    <div class="budget-track" role="progressbar" aria-label="${label}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${budget > 0 ? ratio : 0}"><i style="width:${budget > 0 ? Math.max(2, ratio) : 0}%"></i></div>
+    <p class="budget-note">${note}</p>
+  </div>`;
+}
+function renderArchIntake() {
+  const list = inItems();
+  const b = budgetSummary();
+  const wishlist = Array.isArray(db.wishlist) ? db.wishlist : [];
+  const wishTotal = wishlist.reduce((s, w) => s + (Number(w.price) || 0), 0);
+  const monthRatio = b.monthBudget > 0 ? Math.min(100, Math.round(b.month / b.monthBudget * 100)) : 0;
+  const yearRatio = b.yearBudget > 0 ? Math.min(100, Math.round(b.year / b.yearBudget * 100)) : 0;
+  const monthOver = b.monthBudget > 0 && b.month > b.monthBudget;
+  const yearOver = b.yearBudget > 0 && b.year > b.yearBudget;
+
+  const missingCats = CATS.filter(c => !list.some(it => it.cat === c));
+  const missingColors = COLOR_FAMILIES.filter(f => !list.some(it => f.re.test(it.color || '')));
+  const wishCats = new Set(wishlist.map(w => w.cat));
+  const gapCats = missingCats.length
+    ? missingCats.map(c => `<span class="gap-chip">缺 ${esc(c)}${wishCats.has(c) ? ' · <i>愿望已记</i>' : ''}</span>`).join('')
+    : '<span class="gap-chip is-ok">各类别均有藏品</span>';
+  const gapColors = missingColors.length
+    ? missingColors.map(f => `<span class="gap-chip">缺 ${esc(f.key)}</span>`).join('')
+    : '<span class="gap-chip is-ok">色系覆盖完整</span>';
+
+  const rows = wishlist.slice().sort((a, b2) => (Number(b2.price) || 0) - (Number(a.price) || 0) || String(a.createdAt).localeCompare(String(b2.createdAt))).map(w => {
+    const facts = [
+      `<span>${esc(w.cat)}</span>`,
+      `<span>预算 ${w.price > 0 ? fmtPrice(w.price) : '待定'}</span>`,
+      w.brand ? `<span>${esc(w.brand)}</span>` : '',
+      w.scene ? `<span>场合 · ${esc(w.scene)}</span>` : ''
+    ].filter(Boolean).join('');
+    return `<div class="wish-item">
+      <span class="wish-mark tone-paper" aria-hidden="true">${esc(w.cat.slice(0, 1))}</span>
+      <div class="wish-info">
+        <div class="wish-title"><b>${esc(w.name)}</b><span>记于 ${esc(w.createdAt || '—')}</span></div>
+        <div class="wish-facts">${facts}</div>
+        ${w.reason ? `<p class="wish-reason">${esc(w.reason)}</p>` : ''}
+      </div>
+      <div class="wish-actions">
+        <button type="button" class="btn-line wish-buy" data-wish-buy="${esc(w.id)}">买下 · 转入藏</button>
+        <button type="button" class="btn-line wish-del" data-wish-del="${esc(w.id)}">移除</button>
+      </div>
+    </div>`;
+  }).join('');
+
+  const wishCat = CATS.includes(archState.wishCat) ? archState.wishCat : '外套';
+  archBodyEl.innerHTML = `
+    <div class="intake-top">
+      <div class="budget-grid">
+        ${budgetCardHtml('本月入藏预算', 'Monthly', b.month, b.monthBudget, monthRatio, monthOver)}
+        ${budgetCardHtml('年度入藏预算', 'Yearly', b.year, b.yearBudget, yearRatio, yearOver)}
+      </div>
+      <div class="intake-aside">
+        <div class="intake-aside-b"><b>${fmtPrice(wishTotal)}</b><span>愿望清单预算合计 · ${wishlist.length} 件</span></div>
+        <button type="button" class="btn-line" data-arch-open-settings>设置预算 ↗</button>
+      </div>
+    </div>
+    <section class="gaps">
+      <div class="arch-h">缺口分析 <em>Gap Analysis</em></div>
+      <div class="gap-grid">
+        <div class="gap-box"><span class="gap-lbl">类别缺口 · Categories</span><div class="gap-chips">${gapCats}</div></div>
+        <div class="gap-box"><span class="gap-lbl">色彩缺口 · Colours</span><div class="gap-chips">${gapColors}</div></div>
+      </div>
+    </section>
+    <section class="wish-sec">
+      <div class="arch-h">愿望清单 <em>Wishlist</em></div>
+      <p class="flow-hint">记下想买而尚未入藏的单品与预算；买下后点「买下 · 转入藏」会把名称、品牌、类别与价格带入存档室，入藏成功后自动从清单移出。缺口分析只按现有类别与颜色名做本地规则，不调用 AI。</p>
+      <form class="wish-form" id="wishForm" autocomplete="off">
+        <div class="fld-row">
+          <label class="fld"><span>想买的单品 NAME *</span><input id="wishName" type="text" maxlength="18" placeholder="如：黑色羊毛围巾" spellcheck="false"></label>
+          <label class="fld"><span>品牌 BRAND</span><input id="wishBrand" type="text" maxlength="24" placeholder="选填" spellcheck="false"></label>
+        </div>
+        <div class="fld-row">
+          <div class="fld"><span>类别 CATEGORY</span><div class="chips" id="wishCats">${CATS.map(c => `<button type="button" class="chip${c === wishCat ? ' is-active' : ''}" data-wish-cat="${c}" aria-pressed="${c === wishCat}">${c}</button>`).join('')}</div></div>
+          <label class="fld"><span>预算 BUDGET (¥)</span><input id="wishPrice" type="number" min="0" step="1" inputmode="decimal" placeholder="0"></label>
+        </div>
+        <div class="fld-row">
+          <label class="fld"><span>场合 SCENE</span><input id="wishScene" type="text" maxlength="24" placeholder="如：通勤 / 晚宴 / 旅行" spellcheck="false"></label>
+          <label class="fld"><span>理由 REASON</span><input id="wishReason" type="text" maxlength="40" placeholder="如：缺一条能配大衣的深色围巾" spellcheck="false"></label>
+        </div>
+        <div class="wish-form-foot"><button type="submit" class="btn-line">加入愿望清单 ＋</button><span class="flow-hint">只记录想买的，不计入馆藏与价值统计。</span></div>
+      </form>
+      ${wishlist.length ? `<div class="wish-list">${rows}</div>` : '<div class="empty wish-empty"><div class="zero">0</div><h3>愿望清单还是空的。</h3><p>把想买但还没入藏的单品记在这里，填上预算与理由；等到真正买下那天，一键转入藏。</p></div>'}
+    </section>`;
+}
+function addWishFromForm() {
+  const root = $('#wishForm', archBodyEl);
+  if (!root) return;
+  const nameEl = $('#wishName', root);
+  if (!nameEl) return;
+  const name = nameEl.value.trim().slice(0, 18);
+  if (!name) { nameEl.focus(); toast('先写下想买的单品'); return; }
+  const priceRaw = parseFloat($('#wishPrice', root).value);
+  const w = {
+    id: 'w-' + Date.now() + '-' + Math.floor(Math.random() * 900 + 100),
+    name,
+    brand: $('#wishBrand', root).value.trim().slice(0, 24),
+    cat: CATS.includes(archState.wishCat) ? archState.wishCat : '外套',
+    price: Number.isFinite(priceRaw) && priceRaw > 0 ? Math.round(priceRaw) : 0,
+    scene: $('#wishScene', root).value.trim().slice(0, 24),
+    reason: $('#wishReason', root).value.trim().slice(0, 40),
+    createdAt: TODAY_ISO
+  };
+  db.wishlist.push(w);
+  saveDb();
+  renderArchive();
+  toast(`已加入愿望清单 · <b>${esc(w.name)}</b>`);
+}
+function convertWishToLab(id) {
+  const w = (db.wishlist || []).find(x => x.id === id);
+  if (!w) return;
+  closeModal(archModal);
+  openLab({ wish: w });
+}
+
+/* ================= 15.6 事件 ================= */
 archTabsEl.addEventListener('click', e => {
   const b = e.target.closest('[data-arch-tab]');
   if (b) setArchTab(b.dataset.archTab);
@@ -329,4 +531,42 @@ archBodyEl.addEventListener('click', e => {
   if (re) { reinstateItem(re.dataset.reinstate); return; }
   const gt = e.target.closest('[data-arch-goto]');
   if (gt) { setArchTab(gt.dataset.archGoto); return; }
+  const adv = e.target.closest('[data-care-advance]');
+  if (adv) {
+    const it = getItem(adv.dataset.careAdvance);
+    if (it) advanceCare(it);
+    return;
+  }
+  const wc = e.target.closest('[data-wish-cat]');
+  if (wc) {
+    archState.wishCat = wc.dataset.wishCat;
+    $$('[data-wish-cat]', archBodyEl).forEach(x => {
+      const on = x.dataset.wishCat === archState.wishCat;
+      x.classList.toggle('is-active', on);
+      x.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    return;
+  }
+  const wd = e.target.closest('[data-wish-del]');
+  if (wd) {
+    const w = (db.wishlist || []).find(x => x.id === wd.dataset.wishDel);
+    if (!w) return;
+    db.wishlist = db.wishlist.filter(x => x.id !== w.id);
+    saveDb();
+    renderArchive();
+    toast(`已从愿望清单移除 · <b>${esc(w.name)}</b>`);
+    return;
+  }
+  const wb = e.target.closest('[data-wish-buy]');
+  if (wb) { convertWishToLab(wb.dataset.wishBuy); return; }
+  if (e.target.closest('[data-arch-open-settings]')) {
+    closeModal(archModal);
+    openSettings();
+    return;
+  }
+});
+archBodyEl.addEventListener('submit', e => {
+  if (!e.target || e.target.id !== 'wishForm') return;
+  e.preventDefault();
+  addWishFromForm();
 });

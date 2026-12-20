@@ -19,6 +19,7 @@
 <script src="js/journal.js" defer></script>
 <script src="js/style.js" defer></script>
 <script src="js/settings.js" defer></script>
+<script src="js/lightbox.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -122,7 +123,7 @@
       <div class="wall" id="wall"></div>
       <footer class="stage-foot">
         <span id="footLeft">衣橱 · 私人衣帽间 / MAISON WARDROBE — 2026 冬</span>
-        <span>照片仅在本机自动抠图与统一影调 · 数据只留在这台电脑 <i class="foot-ver" id="footVer">· v0.2.0</i></span>
+        <span>照片仅在本机自动抠图与统一影调 · 数据只留在这台电脑 <i class="foot-ver" id="footVer">· v0.3.0</i></span>
       </footer>
     </section>
   </section>
@@ -241,6 +242,16 @@
             <label class="fld"><span>洗护 CARE</span><input id="labCare" type="text" maxlength="32" placeholder="如：仅限干洗 · 悬挂存放" spellcheck="false"></label>
           </div>
           <label class="fld"><span>备注 NOTE</span><input id="labNote" type="text" maxlength="32" placeholder="版型、尺码或搭配记忆……" spellcheck="false"></label>
+          <div class="fld lab-extras-fld">
+            <span>细节图 DETAILS · 选填，可多张</span>
+            <div class="chips lab-extra-kinds" id="labExtraKind"></div>
+            <div class="extra-strip lab-extras" id="labExtras"></div>
+            <div class="extra-actions">
+              <button type="button" class="btn-line" id="labExtraAdd">＋ 添加细节图</button>
+              <input type="file" id="labExtraFile" accept="image/*" multiple hidden>
+              <span class="extra-hint">面料细节、洗标或小票；可一次多选，入藏后仍可补充</span>
+            </div>
+          </div>
           <div class="lab-meta" id="labMetaWrap"><i></i><span id="labMeta">等待照片…</span></div>
           <button class="btn-hang" type="submit" id="labSubmit" disabled>纳入馆藏 <span>→</span></button>
         </form>
@@ -280,6 +291,29 @@
           <label class="fld"><span>位置 PLACEMENT</span><div class="selwrap"><select id="edRoom"></select></div></label>
           <label class="fld"><span>洗护 CARE</span><input id="edCare" maxlength="32" spellcheck="false"></label>
           <label class="fld"><span>备注 NOTE</span><input id="edNote" maxlength="32" spellcheck="false"></label>
+          <div class="edit-sec">洗护流程 / Care</div>
+          <div class="edit-care" id="edCareBox">
+            <div class="fld"><span>洗护状态 STATE</span><div class="chips" id="edWashStates"></div></div>
+            <div class="fld-row" id="edWashDates" hidden>
+              <label class="fld"><span>送洗日期 SENT</span><input id="edWashSince" type="date"></label>
+              <label class="fld"><span>预计取回 DUE</span><input id="edWashDue" type="date"></label>
+            </div>
+            <div class="care-note-row">
+              <label class="fld"><span>护理记录 CARE NOTE</span><input id="edCareNote" type="text" maxlength="40" placeholder="如：干洗取回 · 蒸汽熨烫 · 去球护理" spellcheck="false"></label>
+              <button type="button" class="btn-line" id="edCareAdd">记一笔</button>
+            </div>
+            <div class="care-log" id="edCareLog"></div>
+          </div>
+          <div class="edit-sec">细节档案 / Details</div>
+          <div class="edit-extras">
+            <div class="fld"><span>细节图类型 KIND · 可补面料细节 / 洗标 / 小票</span><div class="chips" id="edExtraKind"></div></div>
+            <div class="extra-strip" id="edExtras"></div>
+            <div class="extra-actions">
+              <button type="button" class="btn-line" id="edExtraAdd">＋ 添加细节图</button>
+              <input type="file" id="edExtraFile" accept="image/*" multiple hidden>
+              <span class="extra-hint">照片只存在本机 media/ 目录，随档案一起保存</span>
+            </div>
+          </div>
           <div class="edit-sec">流转与出藏 / Provenance</div>
           <div class="edit-flow" id="edFlow">
             <div class="flow-in" id="edFlowIn">
@@ -391,6 +425,19 @@
       </section>
       <section class="set-sec">
         <div class="set-sec-head">
+          <h3>入藏预算 <em>Budget</em></h3>
+          <p>按入藏时间（如 2026.12 这类年月）统计本月与本年已入藏的藏品价格；愿望清单、预算进度与缺口分析在「档案馆 → 入藏」。留空表示暂不设预算。</p>
+        </div>
+        <div class="set-controls">
+          <div class="set-fields">
+            <label class="fld"><span>月度预算 MONTHLY (¥)</span><input id="setBudgetMonth" type="number" min="0" step="100" inputmode="decimal" placeholder="如：3000"></label>
+            <label class="fld"><span>年度预算 YEARLY (¥)</span><input id="setBudgetYear" type="number" min="0" step="1000" inputmode="decimal" placeholder="如：30000"></label>
+          </div>
+          <p class="set-preview" id="setBudgetHint">—</p>
+        </div>
+      </section>
+      <section class="set-sec">
+        <div class="set-sec-head">
           <h3>智能造型 <em>Intelligence</em></h3>
           <p>填入任意 OpenAI 兼容接口（OpenAI / DeepSeek / 通义 / 本地 Ollama 等）。启用后「今日着装」会读取你的衣橱与天气，由 AI 给出搭配提案；留空则使用内置离线推荐。</p>
         </div>
@@ -451,7 +498,7 @@
               <path d="M22.86 21.4 11.7 31.05c-.82.7-.34 2 .74 2h23.12c1.08 0 1.56-1.3.74-2L25.14 21.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
             <div class="about-words"><b>衣橱 · 私人衣帽间</b><em>MAISON WARDROBE</em></div>
-            <span class="about-ver" id="aboutVer">v0.2.0 · Tauri 2</span>
+            <span class="about-ver" id="aboutVer">v0.3.0 · Tauri 2</span>
           </div>
           <p class="set-preview">离线字体：Noto Serif SC · Cormorant Garamond · Noto Sans SC · Archivo（SIL OFL）。自动抠图、影调与编目全部在本机完成，不上传云端。</p>
         </div>
@@ -529,6 +576,23 @@
         <button type="button" class="btn-ink" id="jeditSave">保存 <span>→</span></button>
       </div>
     </div>
+  </div>
+</div>
+
+<!-- ============ LIGHTBOX MODAL · 细节图灯箱 ============ -->
+<div class="modal modal-sub lightbox-modal" id="lightboxModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="lbCaption">
+  <div class="modal-panel lightbox-panel">
+    <div class="lightbox-bar">
+      <span class="lightbox-cap" id="lbCaption">藏品细节图</span>
+      <span class="lightbox-count" id="lbCount">1 / 1</span>
+      <button type="button" class="modal-x" data-close aria-label="关闭大图">×</button>
+    </div>
+    <div class="lightbox-stage">
+      <button type="button" class="lb-nav lb-prev" id="lbPrev" aria-label="上一张">‹</button>
+      <img id="lbImg" alt="" draggable="false">
+      <button type="button" class="lb-nav lb-next" id="lbNext" aria-label="下一张">›</button>
+    </div>
+    <div class="lightbox-foot"><span id="lbSub">—</span><span class="lb-key">← → 切换 · Esc 关闭</span></div>
   </div>
 </div>
 

@@ -162,6 +162,63 @@ const SCAN = function () {
     await page.keyboard.press('Escape');
     await page.waitForTimeout(460);
 
+    // v0.3：档案馆洗护 / 入藏分区（预算卡、缺口分析、愿望清单表单与条目）
+    await page.locator('.nav-btn[data-nav="archive"]').click();
+    await page.waitForTimeout(500);
+    await page.locator('[data-arch-tab="care"]').click();
+    await page.waitForTimeout(420);
+    await scan('archive-care');
+    await page.locator('[data-arch-tab="intake"]').click();
+    await page.waitForTimeout(420);
+    await scan('archive-intake');
+    await page.fill('#wishName', '黑色羊毛围巾');
+    await page.fill('#wishPrice', '1800');
+    await page.locator('#wishForm button[type="submit"]').click();
+    await page.waitForTimeout(520);
+    await scan('archive-intake-wish');
+    // 愿望清单「买下 · 转入藏」带入存档室（含细节图字段）
+    await page.locator('.wish-item [data-wish-buy]').first().click();
+    await page.waitForTimeout(620);
+    await scan('lab-from-wish');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(520);
+
+    // v0.3：编目弹窗的洗护日期 / 细节图缩略图，以及全文灯箱
+    const pngDataUrl = await page.evaluate(() => {
+      const cv = document.createElement('canvas');
+      cv.width = 160; cv.height = 120;
+      const x = cv.getContext('2d');
+      x.fillStyle = '#7A1F2B'; x.fillRect(0, 0, 160, 120);
+      return cv.toDataURL('image/png');
+    });
+    const pngBuf = Buffer.from(pngDataUrl.split(',')[1], 'base64');
+    await page.locator('.wall .tile').first().click();
+    await page.waitForTimeout(320);
+    await page.locator('[data-act="edit"]').click();
+    await page.waitForTimeout(480);
+    await page.locator('#edWashStates [data-ewash="atCleaner"]').click();
+    await page.waitForTimeout(300);
+    await scan('edit-care-dates');
+    await page.locator('#edExtraFile').setInputFiles([{ name: 'a11y-label.png', mimeType: 'image/png', buffer: pngBuf }]);
+    await page.waitForTimeout(900);
+    await scan('edit-extras');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(520);
+    await page.locator('.label-extras .lx-thumb').first().click();
+    await page.waitForTimeout(460);
+    await scan('lightbox');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(460);
+
+    // v0.3：存档室细节图候选区（已选一张）
+    await page.locator('#openLabTop').click();
+    await page.waitForTimeout(560);
+    await page.locator('#labExtraFile').setInputFiles([{ name: 'a11y-receipt.png', mimeType: 'image/png', buffer: pngBuf }]);
+    await page.waitForTimeout(900);
+    await scan('lab-extras');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(460);
+
     await page.locator('#openSettings').click();
     await page.waitForTimeout(660);
     const restoreBtn = page.locator('.backup-item [data-brestore]').first();

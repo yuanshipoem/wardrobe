@@ -15,8 +15,9 @@ const labBoughtEl = $('#labBought'), labCareEl = $('#labCare'), labNoteEl = $('#
 const labTonesEl = $('#labTones'), labBgsEl = $('#labBgs'), labCatsEl = $('#labCats'), labSeasonsEl = $('#labSeasons');
 const labFileEl = $('#labFile');
 const labAiBtnEl = $('#labAiFill'), labAiLabelEl = $('#labAiLabel');
+const labExtraKindEl = $('#labExtraKind'), labExtraAddEl = $('#labExtraAdd'), labExtraFileEl = $('#labExtraFile'), labExtrasEl = $('#labExtras');
 
-const lab = { tone: 'none', bg: '#D9DEE2', bgName: '烟蓝', cat: '外套', season: '秋冬', room: ROOMS[0], processing: false, result: null, error: '', aiBusy: false, aiDone: false };
+const lab = { tone: 'none', bg: '#D9DEE2', bgName: '烟蓝', cat: '外套', season: '秋冬', room: ROOMS[0], processing: false, result: null, error: '', aiBusy: false, aiDone: false, extraKind: 'detail', extras: [], extraBusy: false, wishId: '' };
 let compareP = 52, draggingCompare = false, labEnAutofill = '';
 
 function setCompareP(p) {
@@ -97,6 +98,22 @@ function updateLabView() {
   labAiBtnEl.title = (ai && ai.baseUrl && ai.baseUrl.trim())
     ? '调用设置里的 AI 接口识别这件衣物，结果可继续手动修改'
     : '请先在「设置 → 智能造型」里填写 AI 接口地址';
+  renderLabExtras();
+}
+
+function renderLabExtraKinds() {
+  if (!labExtraKindEl) return;
+  labExtraKindEl.innerHTML = EXTRA_KINDS.map(([k, cn, en]) => `<button type="button" class="chip${k === lab.extraKind ? ' is-active' : ''}" data-lextra-kind="${k}" aria-pressed="${k === lab.extraKind}">${cn} ${en}</button>`).join('');
+}
+function renderLabExtras() {
+  if (!labExtrasEl) return;
+  labExtrasEl.innerHTML = lab.extras.length
+    ? lab.extras.map((x, i) => `<span class="lx-pill"><img src="${mediaUrl(x.img)}" alt="" draggable="false"><b>${esc(EXTRA_LABEL[x.kind] || '细节')}</b><button type="button" data-lextra-del="${i}" aria-label="移除这张${esc(EXTRA_LABEL[x.kind] || '细节')}图">×</button></span>`).join('')
+    : '<span class="lx-none">选填：面料细节、洗标、购物小票，可一次多选</span>';
+  if (labExtraAddEl) {
+    labExtraAddEl.disabled = !!(lab.extraBusy || lab.processing);
+    labExtraAddEl.textContent = lab.extraBusy ? '正在保存…' : '＋ 添加细节图';
+  }
 }
 
 function resetLab() {
@@ -105,6 +122,8 @@ function resetLab() {
   lab.bg = '#D9DEE2'; lab.bgName = '烟蓝'; lab.cat = '外套'; lab.season = '秋冬'; lab.room = ROOMS[0];
   lab.processing = false; lab.result = null; lab.error = '';
   lab.aiBusy = false; lab.aiDone = false; labEnAutofill = '';
+  lab.extraKind = 'detail'; lab.extras = []; lab.extraBusy = false; lab.wishId = '';
+  try { labExtraFileEl.value = ''; } catch (_) {}
   compareEl.classList.add('is-empty');
   compareEl.classList.remove('scanning', 'is-drag');
   labRawEl.removeAttribute('src');
@@ -115,9 +134,24 @@ function resetLab() {
   labEnAutofill = '';
   lab.error = '';
   setCompareP(52);
+  renderLabExtraKinds();
   updateLabView();
 }
-function openLab() { resetLab(); openModal(labModal); }
+function openLab(opts) {
+  resetLab();
+  const wish = opts && opts.wish;
+  if (wish) {
+    lab.wishId = wish.id || '';
+    labNameEl.value = String(wish.name || '').slice(0, 18);
+    labBrandEl.value = String(wish.brand || '').slice(0, 24);
+    if (CATS.includes(wish.cat)) lab.cat = wish.cat;
+    if (Number(wish.price) > 0) labPriceEl.value = String(Math.round(Number(wish.price)));
+    if (wish.scene || wish.reason) labNoteEl.value = String(wish.reason || wish.scene || '').slice(0, 32);
+    updateLabView();
+    toast(`已从愿望清单带入「<b>${esc(wish.name)}</b>」· 入藏后自动从清单移出`);
+  }
+  openModal(labModal);
+}
 
 function pickPhoto() { try { labFileEl.value = ''; } catch (_) {} labFileEl.click(); }
 function readAsDataURL(file) {
@@ -277,6 +311,53 @@ labSeasonsEl.addEventListener('click', e => {
 });
 labRoomEl.addEventListener('change', () => { lab.room = labRoomEl.value; });
 
+/* —— v0.3 存档室：入藏时一并追加细节图 —— */
+if (labExtraKindEl) {
+  labExtraKindEl.addEventListener('click', e => {
+    const b = e.target.closest('[data-lextra-kind]');
+    if (!b) return;
+    lab.extraKind = b.dataset.lextraKind;
+    renderLabExtraKinds();
+  });
+}
+if (labExtraAddEl) {
+  labExtraAddEl.addEventListener('click', () => {
+    if (lab.extraBusy || lab.processing) return;
+    try { labExtraFileEl.value = ''; } catch (_) {}
+    labExtraFileEl.click();
+  });
+}
+if (labExtraFileEl) {
+  labExtraFileEl.addEventListener('change', async () => {
+    const files = Array.from(labExtraFileEl.files || []);
+    if (!files.length || lab.extraBusy) return;
+    lab.extraBusy = true;
+    renderLabExtras();
+    try {
+      const { out, errs } = await persistExtras(files, lab.extraKind);
+      if (out.length) {
+        lab.extras = lab.extras.concat(out);
+        toast(`已添加 <b>${out.length}</b> 张${esc(EXTRA_LABEL[lab.extraKind] || '细节')}图 · 入藏后可在展签查看`);
+      }
+      if (errs.length) toast('部分图片未添加：' + esc(errs.slice(0, 2).join('；')));
+    } finally {
+      lab.extraBusy = false;
+      try { labExtraFileEl.value = ''; } catch (_) {}
+      renderLabExtras();
+    }
+  });
+}
+if (labExtrasEl) {
+  labExtrasEl.addEventListener('click', e => {
+    const b = e.target.closest('[data-lextra-del]');
+    if (!b) return;
+    const i = Number(b.dataset.lextraDel);
+    if (!(i >= 0 && i < lab.extras.length)) return;
+    lab.extras.splice(i, 1);
+    renderLabExtras();
+  });
+}
+
 labFormEl.addEventListener('submit', e => {
   e.preventDefault();
   if (lab.processing) return;
@@ -313,6 +394,11 @@ labFormEl.addEventListener('submit', e => {
     featured: false,
     filter: lab.tone,
     wash: false,
+    washState: 'clean',
+    washSince: '',
+    washDue: '',
+    careLog: [],
+    extras: lab.extras.map(x => ({ id: x.id, kind: x.kind, img: x.img, name: x.name || '' })),
     isNew: true,
     note: labNoteEl.value.trim(),
     care: labCareEl.value.trim(),
@@ -322,6 +408,14 @@ labFormEl.addEventListener('submit', e => {
   };
   if (res.cutName && res.cutUrl) mediaMap[res.cutName] = res.cutUrl;
   db.items.push(it);
+  // 从愿望清单「买下 · 转入藏」过来的，入藏成功后自动从愿望清单移出
+  let wishDone = '';
+  if (lab.wishId) {
+    const beforeW = (db.wishlist || []).length;
+    db.wishlist = (db.wishlist || []).filter(w => w.id !== lab.wishId);
+    if (db.wishlist.length < beforeW) wishDone = ' · 已从愿望清单移出';
+    lab.wishId = '';
+  }
 
   state.cat = CAT_FULL; state.room = ROOM_FULL; state.quick = null; state.q = ''; state.sort = 'curated';
   searchEl.value = ''; clearSearchEl.hidden = true; sortBtnEl.textContent = SORT_LABEL.curated;
@@ -331,5 +425,5 @@ labFormEl.addEventListener('submit', e => {
   renderRail(); renderHero(false); renderWall(); renderArchive();
   if (state.selected === it.id) renderLabel(it);
   selectItem(it.id, { scroll: true });
-  toast(`N° ${pad(it.no)} 已纳入馆藏 · <b>${esc(it.name)}</b>`);
+  toast(`N° ${pad(it.no)} 已纳入馆藏 · <b>${esc(it.name)}</b>${wishDone}`);
 });

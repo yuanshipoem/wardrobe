@@ -20,7 +20,7 @@ const { open } = require('./harness');
       foot: document.querySelector('#footVer').textContent,
       state: window.__wardrobe.state.appVersion
     }));
-    check('版本号显示 v0.2.0', /0\.2\.0/.test(ver.foot) && ver.state === '0.2.0', ver);
+    check('版本号不低于 v0.2.0', /0\.[2-9]\.0/.test(ver.foot) && /^0\.[2-9]\.0$/.test(ver.state), ver);
 
     // —— 1. 编年日历 ——
     await page.locator('.nav-btn[data-nav="archive"]').click();
@@ -29,7 +29,8 @@ const { open } = require('./harness');
       tabs: [...document.querySelectorAll('.arch-tab')].map(b => b.dataset.archTab),
       overview: !!document.querySelector('.arch-stats')
     }));
-    check('档案馆含典藏概览 / 编年 / 流转三个分区', tabs.tabs.join(',') === 'overview,calendar,flow' && tabs.overview, tabs);
+    // v0.3 起在流转之后追加了洗护 / 入藏分区，这里只校验前三个基础分区仍按序存在
+    check('档案馆含典藏概览 / 编年 / 流转三个基础分区', tabs.tabs.slice(0, 3).join(',') === 'overview,calendar,flow' && tabs.overview, tabs);
 
     await page.locator('[data-arch-tab="calendar"]').click();
     await page.waitForTimeout(380);

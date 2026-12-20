@@ -12,6 +12,7 @@ const suites = [
   { file: 'smoke.js', needsBrowser: true, port: 8771 },
   { file: 'regress.js', needsBrowser: true, port: 8772 },
   { file: 'v02.js', needsBrowser: true, port: 8774 },
+  { file: 'v03.js', needsBrowser: true, port: 8775 },
   { file: 'a11y.js', needsBrowser: true, port: 8773 }
 ];
 let failed = 0;

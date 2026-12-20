@@ -14,6 +14,7 @@ use base64::Engine;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write as IoWrite;
 use std::path::PathBuf;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::Manager;
@@ -21,6 +22,8 @@ use tauri::Manager;
 const SEED_JSON: &str = include_str!("../seed/seed.json");
 /// 原片存档最长边（像素）
 const ORIG_MAX_SIDE: u32 = 1400;
+/// 细节图（细节 / 洗标 / 小票）最长边（像素）
+const EXTRA_MAX_SIDE: u32 = 1400;
 /// 单张上传体积上限（字节）
 const MAX_UPLOAD_BYTES: usize = 40 * 1024 * 1024;
 /// 备份轮转保留的最近份数（手动与自动备份共用）
@@ -249,6 +252,97 @@ fn process_photo_blocking(dir: PathBuf, data_b64: String) -> Result<Processed, S
         src_height: src_h,
         ms: started.elapsed().as_millis() as u64,
         warning: cut.warning.clone(),
+    })
+}
+
+/// 细节图（v0.3）保存结果：文件名（media/ 下）、data URL 与压缩后尺寸。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExtraSaved {
+    name: String,
+    url: String,
+    width: u32,
+    height: u32,
+}
+
+/// 保存一张细节图（细节 / 洗标 / 小票）：不抠图，等比缩到最长边 1400 后存为 JPEG。
+#[tauri::command]
+async fn save_extra(app: tauri::AppHandle, data_b64: String) -> Result<ExtraSaved, String> {
+    let dir = data_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || save_extra_blocking(dir, data_b64))
+        .await
+        .map_err(|e| format!("细节图任务异常：{e}"))?
+}
+
+fn save_extra_blocking(dir: PathBuf, data_b64: String) -> Result<ExtraSaved, String> {
+    let payload = match data_b64.find(";base64,") {
+        Some(i) => &data_b64[i + 8..],
+        None => data_b64.as_str(),
+    };
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(payload.trim())
+        .map_err(|e| format!("图片数据无法解码：{e}"))?;
+    if bytes.is_empty() {
+        return Err("没有收到图片数据".into());
+    }
+    if bytes.len() > MAX_UPLOAD_BYTES {
+        return Err("照片超过 40MB，请先压缩后再试".into());
+    }
+    let dynimg = image::load_from_memory(&bytes).map_err(|_| {
+        "无法识别这张图片，请使用 JPG / PNG / WebP 格式的照片".to_string()
+    })?;
+    let rgb = match &dynimg {
+        image::DynamicImage::ImageRgba8(rgba) => cutout::flatten_on_white(rgba),
+        other => other.to_rgb8(),
+    };
+    let longest = rgb.width().max(rgb.height());
+    let out = if longest > EXTRA_MAX_SIDE {
+        let r = EXTRA_MAX_SIDE as f32 / longest as f32;
+        let nw = ((rgb.width() as f32 * r).round() as u32).max(16);
+        let nh = ((rgb.height() as f32 * r).round() as u32).max(16);
+        image::imageops::resize(&rgb, nw, nh, image::imageops::FilterType::CatmullRom)
+    } else {
+        rgb
+    };
+    let media_dir = dir.join("media");
+    fs::create_dir_all(&media_dir).map_err(|e| format!("无法创建媒体目录：{e}"))?;
+    // 文件名：u-<毫秒>-x<n>.jpg；同一毫秒内多次保存时递增 n，避免互相覆盖
+    let stamp = now_ms();
+    let mut chosen: Option<String> = None;
+    let mut created: Option<fs::File> = None;
+    for n in 1..=99 {
+        let cand = format!("u-{stamp}-x{n}.jpg");
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(media_dir.join(&cand))
+        {
+            Ok(f) => {
+                chosen = Some(cand);
+                created = Some(f);
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("无法保存细节图：{e}")),
+        }
+    }
+    let name = chosen.ok_or_else(|| "无法生成细节图文件名".to_string())?;
+    let file = created.ok_or_else(|| "无法生成细节图文件".to_string())?;
+    {
+        let mut w = std::io::BufWriter::new(file);
+        {
+            let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut w, 84);
+            enc.encode_image(&out)
+                .map_err(|e| format!("细节图编码失败：{e}"))?;
+        }
+        w.flush().map_err(|e| format!("细节图写入失败：{e}"))?;
+    }
+    let saved = fs::read(media_dir.join(&name)).map_err(|e| format!("细节图读取失败：{e}"))?;
+    Ok(ExtraSaved {
+        url: data_url(&name, &saved),
+        name,
+        width: out.width(),
+        height: out.height(),
     })
 }
 
@@ -818,6 +912,7 @@ pub fn run() {
             bootstrap,
             save_db,
             process_photo,
+            save_extra,
             delete_media,
             reveal_data,
             backup_db,
@@ -1006,5 +1101,46 @@ mod tests {
         }
         let got = state.0.lock().unwrap().clone().expect("snapshot present");
         assert_eq!(got["marks"], 1);
+    }
+
+    #[test]
+    fn extras_save_resize_and_reject_bad_input() {
+        let dir = std::env::temp_dir().join(format!("wardrobe-test-extra-{}", now_ms()));
+        fs::create_dir_all(dir.join("media")).unwrap();
+        // 2000×1000 的透明底 PNG：最长边应等比缩到 1400（1400×700），并铺白底存 JPEG
+        let big = image::RgbaImage::from_pixel(2000, 1000, image::Rgba([180, 140, 110, 255]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(big)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+        let res = save_extra_blocking(dir.clone(), format!("data:image/png;base64,{b64}"))
+            .expect("extra");
+        assert!(res.name.starts_with("u-") && res.name.ends_with(".jpg"), "{}", res.name);
+        assert!(res.name.contains("-x"), "{}", res.name);
+        assert_eq!((res.width, res.height), (1400, 700));
+        assert!(res.url.starts_with("data:image/jpeg;base64,"));
+        let saved = image::open(dir.join("media").join(&res.name)).expect("saved file");
+        assert_eq!((saved.width(), saved.height()), (1400, 700));
+
+        // 小图不放大，且连续保存不会互相覆盖
+        let small = image::RgbaImage::from_pixel(320, 240, image::Rgba([90, 110, 150, 255]));
+        let mut png2 = Vec::new();
+        image::DynamicImage::ImageRgba8(small)
+            .write_to(&mut std::io::Cursor::new(&mut png2), image::ImageFormat::Png)
+            .unwrap();
+        let b64b = base64::engine::general_purpose::STANDARD.encode(&png2);
+        let res2 = save_extra_blocking(dir.clone(), format!("data:image/png;base64,{b64b}"))
+            .expect("small extra");
+        assert_eq!((res2.width, res2.height), (320, 240));
+        assert_ne!(res2.name, res.name);
+        assert!(dir.join("media").join(&res.name).exists());
+        assert!(dir.join("media").join(&res2.name).exists());
+
+        // 坏输入：非 base64 / 非图片 / 空内容都必须拒绝
+        assert!(save_extra_blocking(dir.clone(), "not-base64!!".into()).is_err());
+        assert!(save_extra_blocking(dir.clone(), "aGVsbG8=".into()).is_err());
+        assert!(save_extra_blocking(dir.clone(), "data:image/png;base64,".into()).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

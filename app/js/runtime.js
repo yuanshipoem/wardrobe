@@ -39,10 +39,29 @@ async function browserBootstrap() {
   return { db: obj, media: {}, dataDir: '浏览器预览 · localStorage', firstRun };
 }
 
+// 浏览器预览模式下，细节图压缩后直接以 data URL 存入细节档案（避免占满 localStorage）
+async function shrinkExtraDataUrl(dataUrl) {
+  try {
+    const img = new Image();
+    img.src = dataUrl;
+    await (img.decode ? img.decode() : new Promise((res, rej) => { img.onload = res; img.onerror = rej; }));
+    const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+    if (!w || !h) return dataUrl;
+    const r = Math.min(1, 1280 / Math.max(w, h));
+    const cw = Math.max(1, Math.round(w * r)), ch = Math.max(1, Math.round(h * r));
+    const c = document.createElement('canvas'); c.width = cw; c.height = ch;
+    const x = c.getContext('2d');
+    x.fillStyle = '#F3F0E9'; x.fillRect(0, 0, cw, ch);
+    x.drawImage(img, 0, 0, cw, ch);
+    return c.toDataURL('image/jpeg', 0.82);
+  } catch (_) { return dataUrl; }
+}
+
 const api = IS_TAURI ? {
   bootstrap: () => TAURI.core.invoke('bootstrap'),
   saveDb: db => TAURI.core.invoke('save_db', { db }),
   processPhoto: dataUrl => TAURI.core.invoke('process_photo', { dataB64: dataUrl }),
+  saveExtra: dataUrl => TAURI.core.invoke('save_extra', { dataB64: dataUrl }),
   deleteMedia: names => TAURI.core.invoke('delete_media', { names }),
   revealData: () => TAURI.core.invoke('reveal_data'),
   backupDb: (stamp, opts) => TAURI.core.invoke('backup_db', { stamp }),
@@ -72,9 +91,15 @@ const api = IS_TAURI ? {
       ms: Math.max(1, Math.round(performance.now() - t0)), preview: true
     };
   },
+  // 细节图（v0.3）：浏览器预览没有 Rust 媒体管线，压缩为 JPEG data URL 直接留在细节档案
+  async saveExtra(dataUrl) {
+    if (typeof dataUrl !== 'string' || !/^data:image\//.test(dataUrl)) throw new Error('只支持 JPG / PNG / WebP 图片');
+    const url = await shrinkExtraDataUrl(dataUrl);
+    return { name: url, url, preview: true };
+  },
   async deleteMedia() { /* noop */ },
   async revealData() { return '浏览器预览模式：数据保存在 localStorage'; },
-  async appVersion() { return '0.2.0'; },
+  async appVersion() { return '0.3.0'; },
   async fetchWeather(city) {
     const name = String(city || '').trim();
     if (!name) throw new Error('城市名为空');

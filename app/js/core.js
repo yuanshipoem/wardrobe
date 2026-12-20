@@ -55,6 +55,49 @@ const SORT_ORDER = ['curated', 'wears', 'price'];
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 const MAX_UPLOAD = 40 * 1024 * 1024;
 
+/* ================= 0b. v0.3 藏品深度常量 ================= */
+// 洗护流程：在藏（含已归位）→ 待洗 → 送洗中（送洗日 / 预计取回）→ 已归位
+const WASH_LABELS = { clean: '在藏', toWash: '待洗', atCleaner: '送洗中' };
+const WASH_ORDER = ['clean', 'toWash', 'atCleaner'];
+// 细节图类型：细节 / 洗标 / 小票
+const EXTRA_KINDS = [['detail', '细节', 'Detail'], ['label', '洗标', 'Care Label'], ['receipt', '小票', 'Receipt']];
+const EXTRA_LABEL = EXTRA_KINDS.reduce((m, [k, cn]) => { m[k] = cn; return m; }, {});
+const EXTRA_KIND_BY_LABEL = EXTRA_KINDS.reduce((m, [k, cn, en]) => { m[cn] = k; m[en] = k; return m; }, {});
+// 色彩缺口分析用的色系（按中文颜色名归类，纯本地规则）
+const COLOR_FAMILIES = [
+  { key: '黑', re: /黑/ },
+  { key: '白 / 象牙', re: /白|象牙/ },
+  { key: '灰', re: /灰/ },
+  { key: '米 / 驼', re: /米|驼|卡其|燕麦|杏/ },
+  { key: '棕 / 咖', re: /棕|咖|焦糖|栗/ },
+  { key: '蓝', re: /蓝|靛/ },
+  { key: '红 / 酒', re: /红|酒|勃艮第|绛|砖/ },
+  { key: '粉 / 玫瑰', re: /粉|玫瑰/ },
+  { key: '绿', re: /绿|橄榄|薄荷/ },
+  { key: '紫', re: /紫|薰衣草/ },
+  { key: '黄 / 橙', re: /黄|橙|姜|橘/ }
+];
+function isoPlusDays(iso, n) {
+  const d = new Date(String(iso || TODAY_ISO) + 'T00:00:00');
+  if (isNaN(d.getTime())) return TODAY_ISO;
+  d.setDate(d.getDate() + (Number(n) || 0));
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+// 藏品入藏的月份键（YYYY.MM）：优先 acquired（如 2026.12），其次 addedAt（2026-12-01）
+function itemMonthKey(it) {
+  if (!it) return '';
+  const m = String(it.acquired || '').trim().match(/^(\d{4})[.\-/](\d{1,2})/);
+  if (m) return `${m[1]}.${pad(Number(m[2]))}`;
+  const ad = String(it.addedAt || '').match(/^(\d{4})-(\d{1,2})/);
+  return ad ? `${ad[1]}.${pad(Number(ad[2]))}` : '';
+}
+function itemYearKey(it) {
+  const ym = itemMonthKey(it);
+  if (ym) return ym.slice(0, 4);
+  const m = String((it && it.acquired) || '').match(/^(\d{4})/);
+  return m ? m[1] : '';
+}
+
 /* ================= 1. 小工具 ================= */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));

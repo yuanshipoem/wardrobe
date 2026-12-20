@@ -6,7 +6,11 @@
 
 /* ================= 13. 编目（编辑档案） ================= */
 const editModal = $('#editModal');
-const edit = { id: null, cat: null, season: null, armTimer: null, reason: '出售', archTimer: null };
+const edit = {
+  id: null, cat: null, season: null, armTimer: null, reason: '出售', archTimer: null,
+  washState: 'clean', washOrig: 'clean', washSince: '', washDue: '',
+  extraKind: 'detail', extraBusy: false
+};
 const OUT_REASONS = ['出售', '转赠', '捐赠', '淘汰', '其他'];
 
 function fillSelect(sel, current) {
@@ -35,6 +39,90 @@ function renderOutReasons() {
   const box = $('#edOutReasons');
   if (!box) return;
   box.innerHTML = OUT_REASONS.map(r => `<button type="button" class="chip${r === edit.reason ? ' is-active' : ''}" data-oreason="${r}" aria-pressed="${r === edit.reason}">${r}</button>`).join('');
+}
+
+/* —— v0.3 洗护流程 —— */
+function renderEditCare(it) {
+  const st = WASH_ORDER.includes(edit.washState) ? edit.washState : 'clean';
+  const statesEl = $('#edWashStates');
+  if (statesEl) {
+    statesEl.innerHTML = WASH_ORDER.map(k => `<button type="button" class="chip${k === st ? ' is-active' : ''}" data-ewash="${k}" aria-pressed="${k === st}">${WASH_LABELS[k]}</button>`).join('');
+  }
+  const dates = $('#edWashDates');
+  if (dates) dates.hidden = st !== 'atCleaner';
+  const sinceEl = $('#edWashSince'), dueEl = $('#edWashDue');
+  if (st === 'atCleaner') {
+    if (sinceEl) { sinceEl.value = edit.washSince || TODAY_ISO; sinceEl.max = TODAY_ISO; }
+    if (dueEl) dueEl.value = edit.washDue || isoPlusDays(TODAY_ISO, 4);
+  }
+  const logEl = $('#edCareLog');
+  if (logEl) {
+    const logs = Array.isArray(it.careLog) ? it.careLog : [];
+    logEl.innerHTML = logs.length
+      ? logs.slice().reverse().slice(0, 6).map((e, ri) => {
+          const idx = logs.length - 1 - ri;
+          return `<div class="care-log-item">
+            <span class="care-log-d">${esc(e.d || '—')}</span><b>${esc(e.kind || '护理')}</b>${e.note ? `<span class="care-log-n">${esc(e.note)}</span>` : ''}
+            <button type="button" class="care-log-x" data-care-del="${idx}" aria-label="移除这条护理记录">×</button>
+          </div>`;
+        }).join('')
+      : '<p class="care-empty">还没有护理记录。可在上方填写备注并点「记一笔」，送洗状态变化时也会自动记下。</p>';
+  }
+}
+
+/* —— v0.3 细节档案（细节 / 洗标 / 小票） —— */
+function resetEditExtrasInput() {
+  const f = $('#edExtraFile');
+  if (f) { try { f.value = ''; } catch (_) {} }
+}
+function renderEditExtras(it) {
+  const kindEl = $('#edExtraKind');
+  if (kindEl) {
+    kindEl.innerHTML = EXTRA_KINDS.map(([k, cn, en]) => `<button type="button" class="chip${k === edit.extraKind ? ' is-active' : ''}" data-eekind="${k}" aria-pressed="${k === edit.extraKind}">${cn} ${en}</button>`).join('');
+  }
+  const box = $('#edExtras');
+  if (!box) return;
+  const list = Array.isArray(it.extras) ? it.extras : [];
+  box.innerHTML = list.length
+    ? list.map((x, i) => `<div class="extra-thumb">
+        <img src="${mediaUrl(x.img)}" alt="${esc(x.name || EXTRA_LABEL[x.kind] || '细节图')}" draggable="false">
+        <span class="extra-kind">${esc(EXTRA_LABEL[x.kind] || '细节')}</span>
+        <button type="button" class="extra-x" data-extra-del="${i}" aria-label="移除这张${esc(EXTRA_LABEL[x.kind] || '细节')}图">×</button>
+      </div>`).join('')
+    : '<p class="extra-empty">还没有细节图。可补拍面料细节、洗标或购物小票，入藏后仍可随时补充。</p>';
+  const addBtn = $('#edExtraAdd');
+  if (addBtn) {
+    addBtn.disabled = !!edit.extraBusy;
+    addBtn.textContent = edit.extraBusy ? '正在保存…' : '＋ 添加细节图';
+  }
+}
+function isImageFile(file) {
+  return !!file && (/^image\//i.test(file.type || '') || /\.(jpe?g|png|webp|gif|bmp)$/i.test(file.name || ''));
+}
+// 把若干张本地图片经运行时保存（桌面端写入 media/，浏览器压缩为 data URL），返回细节档案条目
+async function persistExtras(files, kind) {
+  const out = [];
+  const errs = [];
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    if (!isImageFile(f)) { errs.push(`${f.name || '文件'} 不是图片`); continue; }
+    if (f.size > MAX_UPLOAD) { errs.push(`${f.name || '图片'} 超过 40MB`); continue; }
+    try {
+      const dataUrl = await readAsDataURL(f);
+      const res = await api.saveExtra(dataUrl);
+      if (!res || !res.name) throw new Error('未返回图片地址');
+      if (res.url && res.name !== res.url) mediaMap[res.name] = res.url;
+      out.push({
+        id: 'x-' + Date.now() + '-' + i + '-' + Math.floor(Math.random() * 900 + 100),
+        kind: EXTRA_LABEL[kind] ? kind : 'detail',
+        img: res.name,
+        name: String(f.name || '').slice(0, 40)
+      });
+    } catch (err) {
+      errs.push(`${f.name || '图片'}：${String(err && err.message ? err.message : err)}`);
+    }
+  }
+  return { out, errs };
 }
 function renderEditFlow(it) {
   const flowIn = $('#edFlowIn'), flowOut = $('#edFlowOut');
@@ -77,6 +165,16 @@ function openEdit(item) {
   $('#edBought').value = item.boughtAt || '';
   $('#edCare').value = item.care || '';
   $('#edNote').value = item.note || '';
+  $('#edCareNote').value = '';
+  edit.washState = washStateOf(item);
+  edit.washOrig = edit.washState;
+  edit.washSince = item.washSince || '';
+  edit.washDue = item.washDue || '';
+  edit.extraKind = 'detail';
+  edit.extraBusy = false;
+  resetEditExtrasInput();
+  renderEditCare(item);
+  renderEditExtras(item);
   renderEditFlow(item);
   disarmDelete();
   openModal(editModal);
@@ -127,7 +225,7 @@ function deleteItem(id) {
   const idx = db.items.findIndex(i => i.id === id);
   if (idx < 0) return;
   const it = db.items[idx];
-  const names = [it.img, it.orig].filter(n => n && /^u-/.test(n));
+  const names = [it.img, it.orig, ...((it.extras || []).map(x => x && x.img))].filter(n => n && /^u-/.test(n));
   db.items.splice(idx, 1);
   db.logs = (db.logs || []).filter(l => l.id !== id);
   db.looks.forEach(l => { l.pieces = (l.pieces || []).filter(p => p !== id); });
@@ -188,6 +286,100 @@ $('#edArchive').addEventListener('click', () => {
   archiveItem(edit.id);
 });
 $('#edReinstate').addEventListener('click', () => reinstateItem(edit.id, { closeEdit: true }));
+
+/* —— v0.3 洗护流程与细节图事件 —— */
+$('#edWashStates').addEventListener('click', e => {
+  const b = e.target.closest('[data-ewash]');
+  if (!b) return;
+  const it = getItem(edit.id);
+  if (!it) return;
+  edit.washState = b.dataset.ewash;
+  if (edit.washState === 'atCleaner') {
+    edit.washSince = edit.washSince || TODAY_ISO;
+    if (!edit.washDue) edit.washDue = isoPlusDays(edit.washSince, 4);
+  }
+  renderEditCare(it);
+});
+$('#edWashSince').addEventListener('input', e => { edit.washSince = e.target.value || ''; });
+$('#edWashDue').addEventListener('input', e => { edit.washDue = e.target.value || ''; });
+$('#edWashSince').addEventListener('change', e => { edit.washSince = e.target.value || ''; });
+$('#edWashDue').addEventListener('change', e => { edit.washDue = e.target.value || ''; });
+$('#edCareAdd').addEventListener('click', () => {
+  const it = getItem(edit.id);
+  if (!it) return;
+  const input = $('#edCareNote');
+  const note = input.value.trim();
+  if (!note) { input.focus(); toast('先写下这次护理的内容'); return; }
+  pushCareLog(it, '护理', note);
+  input.value = '';
+  saveDb();
+  renderEditCare(it);
+  if (state.selected === it.id) renderLabel(it);
+  renderArchive();
+  toast(`已记一笔护理 · 「<b>${esc(it.name)}</b>」`);
+});
+$('#edCareLog').addEventListener('click', e => {
+  const b = e.target.closest('[data-care-del]');
+  if (!b) return;
+  const it = getItem(edit.id);
+  if (!it || !Array.isArray(it.careLog)) return;
+  const i = Number(b.dataset.careDel);
+  if (!(i >= 0 && i < it.careLog.length)) return;
+  it.careLog.splice(i, 1);
+  saveDb();
+  renderEditCare(it);
+  renderArchive();
+  toast('已移除这条护理记录');
+});
+$('#edExtraKind').addEventListener('click', e => {
+  const b = e.target.closest('[data-eekind]');
+  if (!b) return;
+  edit.extraKind = b.dataset.eekind;
+  const it = getItem(edit.id);
+  if (it) renderEditExtras(it);
+});
+$('#edExtraAdd').addEventListener('click', () => {
+  if (edit.extraBusy) return;
+  const f = $('#edExtraFile');
+  if (f) { try { f.value = ''; } catch (_) {} f.click(); }
+});
+$('#edExtraFile').addEventListener('change', async e => {
+  const it = getItem(edit.id);
+  const files = Array.from((e.target && e.target.files) || []);
+  if (!it || !files.length || edit.extraBusy) return;
+  edit.extraBusy = true;
+  renderEditExtras(it);
+  try {
+    const { out, errs } = await persistExtras(files, edit.extraKind);
+    if (out.length) {
+      it.extras = (it.extras || []).concat(out);
+      saveDb();
+      renderLabel(it);
+      renderArchive();
+      toast(`已添加 <b>${out.length}</b> 张${esc(EXTRA_LABEL[edit.extraKind] || '细节')}图`);
+    }
+    if (errs.length) toast('部分图片未添加：' + esc(errs.slice(0, 2).join('；')));
+  } finally {
+    edit.extraBusy = false;
+    resetEditExtrasInput();
+    renderEditExtras(it);
+  }
+});
+$('#edExtras').addEventListener('click', e => {
+  const b = e.target.closest('[data-extra-del]');
+  if (!b) return;
+  const it = getItem(edit.id);
+  if (!it || !Array.isArray(it.extras)) return;
+  const i = Number(b.dataset.extraDel);
+  if (!(i >= 0 && i < it.extras.length)) return;
+  const [removed] = it.extras.splice(i, 1);
+  if (removed && removed.img && /^u-/.test(removed.img)) api.deleteMedia([removed.img]).catch(() => {});
+  saveDb();
+  renderEditExtras(it);
+  renderLabel(it);
+  renderArchive();
+  toast('已移除这张细节图');
+});
 $('#editForm').addEventListener('submit', e => {
   e.preventDefault();
   const it = getItem(edit.id);
@@ -209,6 +401,24 @@ $('#editForm').addEventListener('submit', e => {
   it.room = $('#edRoom').value;
   it.care = $('#edCare').value.trim();
   it.note = $('#edNote').value.trim();
+  // 洗护流程：应用状态切换（自动写入护理日志）与送洗日期
+  const nextWash = WASH_ORDER.includes(edit.washState) ? edit.washState : 'clean';
+  const sinceV = ($('#edWashSince').value || edit.washSince || TODAY_ISO);
+  const dueV = ($('#edWashDue').value || edit.washDue || isoPlusDays(sinceV, 4));
+  if (nextWash === 'atCleaner') {
+    if (sinceV > TODAY_ISO) { $('#edWashSince').focus(); toast('送洗日期不能晚于今天'); return; }
+    if (dueV < sinceV) { $('#edWashDue').focus(); toast('预计取回日期不能早于送洗日期'); return; }
+  }
+  if (nextWash !== edit.washOrig) {
+    applyWashState(it, nextWash, { since: sinceV, due: dueV });
+  } else if (nextWash === 'atCleaner') {
+    it.washSince = sinceV;
+    it.washDue = dueV;
+  } else if (nextWash === 'clean') {
+    it.washSince = '';
+    it.washDue = '';
+  }
+  it.wash = it.washState !== 'clean';
   saveDb();
   closeModal(editModal);
   renderRail(); renderHero(false); renderWall(); renderArchive();

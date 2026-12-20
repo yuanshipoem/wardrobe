@@ -30,7 +30,7 @@ function renderAmbient() {
 
 /* ================= 7b. 版本号与天气自动拉取 ================= */
 function applyVersion() {
-  const v = String(state.appVersion || '0.2.0').replace(/^v/, '');
+  const v = String(state.appVersion || '0.3.0').replace(/^v/, '');
   const fv = $('#footVer'), av = $('#aboutVer');
   if (fv) fv.textContent = `· v${v}`;
   if (av) av.textContent = `v${v} · Tauri 2`;

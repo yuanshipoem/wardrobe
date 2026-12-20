@@ -7,14 +7,27 @@
 /* ================= 3. 运行时状态 ================= */
 let db = null;
 const mediaMap = Object.create(null); // 文件名 → dataURL（用户新增藏品成片）
-const state = { cat: CAT_FULL, room: ROOM_FULL, quick: null, q: '', sort: 'curated', selected: null, outfit: 0, appVersion: '0.2.0', aiBusy: false };
+const state = { cat: CAT_FULL, room: ROOM_FULL, quick: null, q: '', sort: 'curated', selected: null, outfit: 0, appVersion: '0.3.0', aiBusy: false };
 
 const getItem = id => (db ? db.items.find(i => i.id === id) : null);
 // 出藏（v0.2）：归档保留档案与日志，但不再出现在展厅、推荐、自定搭配与在藏统计中
 const isOut = it => !!it && it.status === 'out';
 const inItems = () => (db ? db.items.filter(it => !isOut(it)) : []);
+// 洗护流程（v0.3）：clean 在藏/已归位 · toWash 待洗 · atCleaner 送洗中（兼容旧 wash 布尔）
+const washStateOf = it => {
+  if (!it) return 'clean';
+  if (it.washState === 'atCleaner' || it.washState === 'toWash' || it.washState === 'clean') return it.washState;
+  return it.wash ? 'toWash' : 'clean';
+};
+const needsCare = it => washStateOf(it) !== 'clean';
 const fxCls = it => (FILTERS[it && it.filter ? it.filter : 'none'] || FILTERS.none).cls;
-const mediaUrl = name => { if (!name) return ''; return mediaMap[name] || ('media/' + name); };
+// 浏览器预览的细节图直接以 data URL 存入藏品；桌面端为 media/ 下的文件名（由 mediaMap 提供 data URL）
+const mediaUrl = name => {
+  if (!name) return '';
+  const s = String(name);
+  if (/^(data|blob):/.test(s)) return s;
+  return mediaMap[s] || ('media/' + s);
+};
 const isWornToday = it => !!it && it.lastFull === TODAY_ISO;
 const recordedLook = () => {
   const r = (db.settings && db.settings.recorded) || {};
@@ -120,9 +133,13 @@ function normalizeDb() {
   if (!Array.isArray(db.items)) db.items = [];
   if (!Array.isArray(db.looks)) db.looks = [];
   if (!Array.isArray(db.logs)) db.logs = [];
+  if (!Array.isArray(db.wishlist)) db.wishlist = [];
   if (!db.settings || typeof db.settings !== 'object') db.settings = {};
   if (!db.settings.recorded || typeof db.settings.recorded !== 'object') db.settings.recorded = {};
   const s = db.settings;
+  if (!s.budget || typeof s.budget !== 'object') s.budget = {};
+  s.budget.month = Math.max(0, Math.round(Number(s.budget.month) || 0));
+  s.budget.year = Math.max(0, Math.round(Number(s.budget.year) || 0));
   if (s.city == null) s.city = '上海';
   if (s.temperature == null) s.temperature = 8;
   if (s.feelsLike == null) s.feelsLike = 5;
@@ -157,6 +174,38 @@ function normalizeDb() {
     if (it.outTo == null) it.outTo = '';
     if (it.outPrice == null) it.outPrice = 0;
     if (it.outNote == null) it.outNote = '';
+    // v0.3 洗护流程：旧 wash:true → 待洗；之后 wash 恒等于 washState !== 'clean'
+    if (!WASH_ORDER.includes(it.washState)) it.washState = it.wash ? 'toWash' : 'clean';
+    it.wash = it.washState !== 'clean';
+    if (it.washSince == null) it.washSince = '';
+    if (it.washDue == null) it.washDue = '';
+    if (!Array.isArray(it.careLog)) it.careLog = [];
+    it.careLog = it.careLog
+      .filter(e => e && typeof e === 'object')
+      .map(e => ({ d: String(e.d || '').slice(0, 10), kind: String(e.kind || '护理').slice(0, 8), note: String(e.note || '').slice(0, 60) }))
+      .slice(-40);
+    // v0.3 多图档案：细节 / 洗标 / 小票
+    if (!Array.isArray(it.extras)) it.extras = [];
+    it.extras = it.extras
+      .filter(x => x && typeof x === 'object' && x.img)
+      .map((x, i) => ({
+        id: String(x.id || ('x-' + i)),
+        kind: EXTRA_LABEL[x.kind] ? x.kind : 'detail',
+        img: String(x.img),
+        name: String(x.name || '').slice(0, 40)
+      }));
   });
   db.looks.forEach(l => { if (!Array.isArray(l.pieces)) l.pieces = []; });
+  db.wishlist = db.wishlist
+    .filter(w => w && typeof w === 'object' && String(w.name || '').trim())
+    .map((w, i) => ({
+      id: String(w.id || ('w-' + i)),
+      name: String(w.name).trim().slice(0, 18),
+      brand: String(w.brand || '').trim().slice(0, 24),
+      cat: CATS.includes(w.cat) ? w.cat : '外套',
+      price: Math.max(0, Math.round(Number(w.price) || 0)),
+      scene: String(w.scene || '').slice(0, 24),
+      reason: String(w.reason || '').slice(0, 40),
+      createdAt: String(w.createdAt || TODAY_ISO).slice(0, 10)
+    }));
 }

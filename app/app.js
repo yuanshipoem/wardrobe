@@ -66,7 +66,8 @@ labelPanelEl.addEventListener('click', e => {
   const it = getItem(state.selected);
   if (!it) return;
   if (act === 'wear') recordSingle(it);
-  else if (act === 'wash') toggleWash(it);
+  else if (act === 'wash') advanceCare(it);
+  else if (act === 'extra') openLightbox(it, Number(btn.dataset.extraIdx) || 0);
   else if (act === 'filter') cycleFilter(it);
   else if (act === 'edit') openEdit(it);
 });
@@ -189,7 +190,7 @@ async function init() {
     applyBoot(boot);
     renderAll();
     // 版本号（Tauri 读 Cargo.toml，浏览器用常量）
-    try { state.appVersion = await api.appVersion(); } catch (_) { state.appVersion = '0.2.0'; }
+    try { state.appVersion = await api.appVersion(); } catch (_) { state.appVersion = '0.3.0'; }
     applyVersion();
     // 天气自动获取：静默拉取，失败则保留手填值，不打扰启动
     if (db.settings.weatherAuto !== false) {

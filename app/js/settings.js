@@ -11,8 +11,9 @@ const setWeatherModeEl = $('#setWeatherMode'), setFetchWeatherEl = $('#setFetchW
 const setTonesEl = $('#setTones'), setSortsEl = $('#setSorts'), setDirEl = $('#setDataDir'), setCountsEl = $('#setDataCounts');
 const setRevealEl = $('#setReveal'), setBackupEl = $('#setBackup'), setSaveEl = $('#setSave');
 const setBackupAutoEl = $('#setBackupAuto'), setBackupListEl = $('#setBackupList'), setBackupCountEl = $('#setBackupCount');
+const setBudgetMonthEl = $('#setBudgetMonth'), setBudgetYearEl = $('#setBudgetYear'), setBudgetHintEl = $('#setBudgetHint');
 const setAiEnabledEl = $('#setAiEnabled'), setAiBaseEl = $('#setAiBase'), setAiKeyEl = $('#setAiKey'), setAiModelEl = $('#setAiModel'), setAiTestEl = $('#setAiTest'), setAiHintEl = $('#setAiHint');
-const setDraft = { tone: 'none', sort: 'curated', weatherAuto: true, aiEnabled: false, autoBackup: true };
+const setDraft = { tone: 'none', sort: 'curated', weatherAuto: true, aiEnabled: false, autoBackup: true, budgetMonth: 0, budgetYear: 0 };
 let dataDirText = '';
 let backupListCache = [];
 const backupArm = { name: '', timer: null };
@@ -54,6 +55,12 @@ function openSettings() {
   setDraft.weatherAuto = s.weatherAuto !== false;
   setDraft.aiEnabled = !!(s.ai && s.ai.enabled);
   setDraft.autoBackup = s.autoBackup !== false;
+  const bg = s.budget || {};
+  setDraft.budgetMonth = Math.max(0, Number(bg.month) || 0);
+  setDraft.budgetYear = Math.max(0, Number(bg.year) || 0);
+  setBudgetMonthEl.value = setDraft.budgetMonth > 0 ? setDraft.budgetMonth : '';
+  setBudgetYearEl.value = setDraft.budgetYear > 0 ? setDraft.budgetYear : '';
+  renderBudgetHint();
   syncWeatherFields();
   chipSet(setWeatherModeEl, 'data-wmode', setDraft.weatherAuto ? 'auto' : 'manual');
   setFetchWeatherEl.disabled = !setDraft.weatherAuto;
@@ -88,6 +95,11 @@ function saveSettings() {
   s.summary = ambientSummary(s.temperature);
   s.weatherAuto = setDraft.weatherAuto;
   s.autoBackup = setDraft.autoBackup;
+  const bmRaw = parseFloat(setBudgetMonthEl.value), byRaw = parseFloat(setBudgetYearEl.value);
+  const bm = setBudgetMonthEl.value.trim() === '' ? 0 : bmRaw, by = setBudgetYearEl.value.trim() === '' ? 0 : byRaw;
+  if (!Number.isFinite(bm) || bm < 0) { setBudgetMonthEl.focus(); toast('月度预算请填不小于 0 的数字'); return; }
+  if (!Number.isFinite(by) || by < 0) { setBudgetYearEl.focus(); toast('年度预算请填不小于 0 的数字'); return; }
+  s.budget = { month: Math.round(bm), year: Math.round(by) };
   const ai = s.ai || (s.ai = {});
   ai.enabled = setDraft.aiEnabled;
   ai.baseUrl = setAiBaseEl.value.trim().slice(0, 240);
@@ -164,6 +176,13 @@ async function aiRecommendLook(opts) {
     state.aiBusy = false;
     if (btnShuffleEl) { btnShuffleEl.disabled = false; btnShuffleEl.textContent = btnShuffleEl.dataset.original || '换一套'; }
   }
+}
+function renderBudgetHint() {
+  if (!setBudgetHintEl || !db) return;
+  const b = budgetSummary();
+  const m = b.monthBudget > 0 ? `本月已入藏 ${fmtPrice(b.month)} / 预算 ${fmtPrice(b.monthBudget)}` : `本月已入藏 ${fmtPrice(b.month)} · 尚未设置月度预算`;
+  const y = b.yearBudget > 0 ? `本年已入藏 ${fmtPrice(b.year)} / 预算 ${fmtPrice(b.yearBudget)}` : `本年已入藏 ${fmtPrice(b.year)} · 尚未设置年度预算`;
+  setBudgetHintEl.textContent = `${m}　·　${y}`;
 }
 function fmtBackupTime(ms) {
   if (!ms) return '—';
