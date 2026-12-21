@@ -194,7 +194,11 @@ function archiveItem(id) {
   it.outTo = $('#edOutTo').value.trim().slice(0, 24);
   it.outPrice = Number.isFinite(priceRaw) && priceRaw > 0 ? Math.round(priceRaw * 100) / 100 : 0;
   it.outNote = $('#edOutNote').value.trim().slice(0, 40);
+  // 出藏时以 washState 为唯一事实来源一并归位，避免重载 normalize 后带着旧「待洗」状态
   it.wash = false;
+  it.washState = 'clean';
+  it.washSince = '';
+  it.washDue = '';
   if (state.selected === id) {
     const next = inItems().slice().sort((a, b) => a.no - b.no)[0];
     state.selected = next ? next.id : null;

@@ -148,6 +148,7 @@
           <div class="compare-after" id="compareAfter">
             <img class="lab-cut fx-none" id="labCut" alt="自动抠图后的成片" draggable="false">
             <canvas class="lab-retouch-cv" id="labRetouchCv" aria-hidden="true"></canvas>
+            <div class="rt-cursor" id="rtCursor" hidden aria-hidden="true"></div>
           </div>
           <div class="compare-before">
             <img id="labRaw" alt="拍摄的原片" draggable="false">
@@ -175,24 +176,55 @@
             <span class="retouch-hint" id="labRetouchHint">抠图后可微调边缘：擦掉残留背景、恢复被误删的衣角</span>
           </div>
           <div class="retouch-tools" id="retouchTools" hidden>
-            <div class="chips" id="retouchModes" role="group" aria-label="笔刷模式">
-              <button type="button" class="chip is-active" data-rt="erase" aria-pressed="true">擦除</button>
-              <button type="button" class="chip" data-rt="restore" aria-pressed="false">恢复</button>
+            <div class="chips" id="retouchModes" role="group" aria-label="修边方式">
+              <button type="button" class="chip is-active" data-rt="erase" aria-pressed="true" title="用笔刷擦除残留背景">擦除</button>
+              <button type="button" class="chip" data-rt="restore" aria-pressed="false" title="用笔刷找回被误删的衣角">恢复</button>
+              <button type="button" class="chip" data-rt="wand-erase" aria-pressed="false" title="点击一块残留，清除与它相连且颜色相近的区域">相似区擦除</button>
+              <button type="button" class="chip" data-rt="wand-restore" aria-pressed="false" title="点击被擦掉的一块，找回与它相连且颜色相近的原始像素">相似区恢复</button>
             </div>
-            <div class="retouch-field">
+            <div class="retouch-field" id="rtBrushField">
               <label for="labBrushSize">笔刷 <b id="labBrushVal">28</b>px</label>
-              <input type="range" id="labBrushSize" min="6" max="120" step="1" value="28">
+              <input type="range" id="labBrushSize" min="6" max="180" step="1" value="28">
+              <small class="rt-screen-px" id="labBrushScreen">屏幕约 18px</small>
             </div>
-            <div class="chips" id="retouchEdges" role="group" aria-label="边缘软硬">
-              <button type="button" class="chip is-active" data-edge="soft" aria-pressed="true">软边</button>
-              <button type="button" class="chip" data-edge="hard" aria-pressed="false">硬边</button>
+            <div class="retouch-field" id="rtWandField" hidden>
+              <label for="rtWandTol">容差 <b id="rtWandTolVal">32</b></label>
+              <input type="range" id="rtWandTol" min="8" max="90" step="1" value="32">
+            </div>
+            <div class="retouch-row">
+              <div class="chips" id="retouchEdges" role="group" aria-label="边缘软硬">
+                <button type="button" class="chip is-active" data-edge="soft" aria-pressed="true">软边</button>
+                <button type="button" class="chip" data-edge="hard" aria-pressed="false">硬边</button>
+              </div>
+              <button type="button" class="chip" id="rtPeek" aria-pressed="false" title="按住查看自动抠图（修边前）的结果">按住看自动</button>
+            </div>
+            <div class="retouch-view" id="retouchView" role="group" aria-label="画布缩放">
+              <span class="rt-view-label">画布</span>
+              <button type="button" class="chip rt-view-btn" id="rtZoomOut" aria-label="缩小画布" title="缩小（滚轮向下 / -）">−</button>
+              <span class="rt-view-val" id="rtZoomVal" aria-live="polite">100%</span>
+              <button type="button" class="chip rt-view-btn" id="rtZoomIn" aria-label="放大画布" title="放大（滚轮向上 / +）">＋</button>
+              <button type="button" class="chip" id="rtZoomFit" title="适应窗口（0）">适应</button>
+              <span class="rt-view-hint">滚轮缩放 · 中键/空格拖动平移</span>
             </div>
             <div class="retouch-actions">
               <button type="button" class="btn-line" id="labRetouchUndo" disabled>↶ 撤销</button>
               <button type="button" class="btn-line" id="labRetouchReset" disabled>重置</button>
+              <button type="button" class="btn-line" id="labRetouchAuto" disabled title="把成片恢复到首次修边前的自动抠图结果">恢复自动</button>
               <button type="button" class="btn-line primary" id="labRetouchApply" disabled>应用修边</button>
             </div>
           </div>
+        </div>
+        <div class="lab-reprocess" id="labReprocess">
+          <div class="lab-row">
+            <span class="ctrl-label">重抠 REPROCESS</span>
+            <div class="chips" id="labReprocessModes" role="group" aria-label="快捷重抠档位">
+              <button type="button" class="chip" data-re="standard" aria-pressed="false" disabled title="端侧 AI 单遍抠图（当前引擎）">标准</button>
+              <button type="button" class="chip" data-re="fine" aria-pressed="false" disabled title="翻转复核，边缘更干净，耗时约 2 倍">精细</button>
+              <button type="button" class="chip" data-re="classic" aria-pressed="false" disabled title="基础引擎，不依赖 AI 模型">基础</button>
+            </div>
+            <button type="button" class="btn-line" id="labRedetect" disabled title="按当前设置重新抠一次这张原片">↻ 重新检测</button>
+          </div>
+          <p class="reprocess-hint" id="labReprocessHint">换档重抠当前原片，不必回设置或重新上传；重开会丢弃未应用的修边改动。</p>
         </div>
         <div class="lab-controls">
           <div class="lab-row">
@@ -279,7 +311,7 @@
               <span class="extra-hint">面料细节、洗标或小票；可一次多选，入藏后仍可补充</span>
             </div>
           </div>
-          <div class="lab-meta" id="labMetaWrap"><i></i><span id="labMeta">等待照片…</span></div>
+          <div class="lab-meta" id="labMetaWrap"><i></i><span id="labMeta">等待照片…</span><span class="lab-meta-acts" id="labMetaActs" hidden></span></div>
           <button class="btn-hang" type="submit" id="labSubmit" disabled>纳入馆藏 <span>→</span></button>
         </form>
       </div>
@@ -515,7 +547,7 @@
       <section class="set-sec" id="setCutoutSec">
         <div class="set-sec-head">
           <h3>抠图精度 <em>Cutout</em></h3>
-          <p>存档室默认用端侧 AI 模型分离背景（ISNet，完全离线、不上传照片）；模型缺失或损坏时自动回退到内置基础引擎。换浅底、拍歪、白衣白墙等难题建议用 AI 档。精细档会对原图与水平翻转图各推理一次取平均，边缘更干净、背景残留更少，耗时约 2 倍（约 4 秒/张）。模型文件只保存在本机，不进备份。</p>
+          <p>存档室默认用端侧 AI 模型分离背景（ISNet，完全离线、不上传照片）；模型缺失或损坏时会自动从安装资源修复，仍不可用则回退基础引擎并说明原因。下载高清模型（fp32，176 MB）后「端侧 AI」会优先使用它：实测比 int8 更快也更准；选了高清档但未安装时自动退回内置 int8。精细档会对原图与水平翻转图各推理一次取平均，边缘更干净、背景残留更少，耗时约 2 倍。成片下方会给出「成片体检」分与提示，分数偏低时建议进入修边，用相似区擦除清掉同色残留。</p>
         </div>
         <div class="set-controls">
           <div class="set-row">
@@ -523,6 +555,7 @@
             <div class="chips" id="setCutoutMode" role="group" aria-label="抠图引擎">
               <button type="button" class="chip" data-cut="auto" aria-pressed="true">端侧 AI <em>ON</em></button>
               <button type="button" class="chip" data-cut="classic" aria-pressed="false">基础引擎 <em>OFF</em></button>
+              <button type="button" class="chip" data-cut="fp32" aria-pressed="false">高清 fp32 <em>需下载</em></button>
             </div>
           </div>
           <div class="set-row">
@@ -539,7 +572,7 @@
             <input type="file" id="setCutoutImportFile" accept=".onnx,application/octet-stream" hidden>
           </div>
           <p class="set-preview" id="setCutoutHint">—</p>
-          <p class="ai-key-note">ISNet-general-use © Xuebin Qin 等，Apache-2.0；BiRefNet © Zheng 等，MIT。模型仅用于本机推理。</p>
+          <p class="ai-key-note">ISNet-general-use © Xuebin Qin 等，Apache-2.0。模型仅用于本机推理，不上传照片。</p>
         </div>
       </section>
       <section class="set-sec">

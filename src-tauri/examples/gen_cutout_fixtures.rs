@@ -144,8 +144,9 @@ fn main() {
     std::fs::create_dir_all(&raw_dir).expect("raw dir");
     std::fs::create_dir_all(&gt_dir).expect("gt dir");
 
-    // 超采样画布：坐标除以 SS 得到输出坐标
-    let (cw, ch) = (W * SS, H * SS);
+    // 超采样画布：坐标除以 SS 得到输出坐标；SCALE>1 生成高分辨率版本（坐标仍按 480×360 基图）
+    let scale: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1).max(1);
+    let (cw, ch) = (W * SS * scale, H * SS * scale);
 
     // ---------- 1. 褶皱床单 + 米白针织：低对比、暖光、投影 ----------
     {
@@ -155,7 +156,7 @@ fn main() {
         };
         for sy in 0..ch {
             for sx in 0..cw {
-                let (fx, fy) = (sx as f32 / SS as f32, sy as f32 / SS as f32);
+                let (fx, fy) = (sx as f32 / (SS * scale) as f32, sy as f32 / (SS * scale) as f32);
                 let (ux, uy) = (fx / W as f32, fy / H as f32);
                 let base = [224.0 - 14.0 * ux + 6.0 * uy, 210.0 - 16.0 * ux + 5.0 * uy, 190.0 - 18.0 * ux + 2.0 * uy];
                 let f = fold(fx, fy) * 7.0;
@@ -191,7 +192,7 @@ fn main() {
         let mut c = Canvas::new(cw, ch);
         for sy in 0..ch {
             for sx in 0..cw {
-                let (fx, fy) = (sx as f32 / SS as f32, sy as f32 / SS as f32);
+                let (fx, fy) = (sx as f32 / (SS * scale) as f32, sy as f32 / (SS * scale) as f32);
                 let (ux, _) = (fx / W as f32, fy / H as f32);
                 let bg = [203.0 + 10.0 * ux, 210.0 + 8.0 * ux, 218.0 + 4.0 * ux];
                 let d_body = sd_round_box(fx, fy, 240.0, 222.0, 76.0, 62.0, 14.0);
@@ -223,7 +224,7 @@ fn main() {
         let mut c = Canvas::new(cw, ch);
         for sy in 0..ch {
             for sx in 0..cw {
-                let (fx, fy) = (sx as f32 / SS as f32, sy as f32 / SS as f32);
+                let (fx, fy) = (sx as f32 / (SS * scale) as f32, sy as f32 / (SS * scale) as f32);
                 let (ux, uy) = (fx / W as f32, fy / H as f32);
                 let g = (value_noise(fx, fy, 1.0) - 0.5) * 2.0;
                 let mut bg = [240.0 - 8.0 * ux + 2.0 * uy + g, 238.0 - 9.0 * ux + 2.0 * uy + g, 234.0 - 10.0 * ux + 2.0 * uy + g];
@@ -266,7 +267,7 @@ fn main() {
         let mut c = Canvas::new(cw, ch);
         for sy in 0..ch {
             for sx in 0..cw {
-                let (fx, fy) = (sx as f32 / SS as f32, sy as f32 / SS as f32);
+                let (fx, fy) = (sx as f32 / (SS * scale) as f32, sy as f32 / (SS * scale) as f32);
                 let (ux, _) = (fx / W as f32, fy / H as f32);
                 let g = (value_noise(fx, fy, 0.8) - 0.5) * 4.0;
                 let bg = [36.0 + 10.0 * ux + g, 38.0 + 10.0 * ux + g, 43.0 + 11.0 * ux + g];
@@ -294,7 +295,7 @@ fn main() {
         let mut c = Canvas::new(cw, ch);
         for sy in 0..ch {
             for sx in 0..cw {
-                let (fx, fy) = (sx as f32 / SS as f32, sy as f32 / SS as f32);
+                let (fx, fy) = (sx as f32 / (SS * scale) as f32, sy as f32 / (SS * scale) as f32);
                 let (ux, uy) = (fx / W as f32, fy / H as f32);
                 let g = (value_noise(fx, fy, 0.8) - 0.5) * 3.0;
                 let bg = [212.0 - 8.0 * ux + 4.0 * uy + g, 208.0 - 9.0 * ux + 4.0 * uy + g, 198.0 - 8.0 * ux + 3.0 * uy + g];

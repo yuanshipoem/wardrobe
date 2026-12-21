@@ -19,7 +19,9 @@ const suites = [
   { file: 'p3.js', needsBrowser: true, port: 8778 },
   { file: 'p4.js', needsBrowser: true, port: 8779 },
   { file: 'p5.js', needsBrowser: true, port: 8780 },
-  { file: 'p6.js', needsBrowser: true, port: 8781 }
+  { file: 'p6.js', needsBrowser: true, port: 8781 },
+  { file: 'p7.js', needsBrowser: true, port: 8782 },
+  { file: 'p8.js', needsBrowser: true, port: 8783 }
 ];
 let failed = 0;
 const hasDeps = (() => { try { require.resolve('playwright-core'); return true; } catch (_) { return false; } })();

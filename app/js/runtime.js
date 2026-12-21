@@ -103,6 +103,7 @@ const api = IS_TAURI ? {
   saveDb: db => TAURI.core.invoke('save_db', { db }),
   processPhoto: (dataUrl, mode, quality) => TAURI.core.invoke('process_photo', { dataB64: dataUrl, mode: mode || null, quality: quality || null }),
   saveCutout: (dataUrl, name) => TAURI.core.invoke('save_cutout', { dataB64: dataUrl, name }),
+  restoreCutoutAuto: name => TAURI.core.invoke('restore_cutout_auto', { name }),
   saveExtra: dataUrl => TAURI.core.invoke('save_extra', { dataB64: dataUrl }),
   deleteMedia: names => TAURI.core.invoke('delete_media', { names }),
   revealData: () => TAURI.core.invoke('reveal_data'),
@@ -144,7 +145,11 @@ const api = IS_TAURI ? {
   // 修边：浏览器预览没有媒体管线，直接把 canvas 导出的 data URL 返回，调用方更新 mediaMap
   async saveCutout(dataUrl) {
     if (typeof dataUrl !== 'string' || !/^data:image\/png/.test(dataUrl)) throw new Error('修边结果应为 PNG');
-    return { name: '', url: dataUrl, width: 0, height: 0, colorHex: '', colorName: '', changedPixels: 1, preview: true };
+    return { name: '', url: dataUrl, width: 0, height: 0, colorHex: '', colorName: '', changedPixels: 1, autoSaved: false, preview: true };
+  },
+  // 浏览器预览不落盘，也没有自动结果备份；保留函数让修边工具栏行为一致（按钮禁用/提示）
+  async restoreCutoutAuto() {
+    throw new Error('浏览器预览模式不会保存自动结果备份，请用桌面版');
   },
   // 细节图（v0.3）：浏览器预览没有 Rust 媒体管线，压缩为 JPEG data URL 直接留在细节档案
   async saveExtra(dataUrl) {
@@ -154,7 +159,7 @@ const api = IS_TAURI ? {
   },
   async deleteMedia() { /* noop */ },
   async revealData() { return '浏览器预览模式：数据保存在 localStorage'; },
-  async appVersion() { return '0.5.0'; },
+  async appVersion() { return '0.6.0'; },
   async cutoutModels() { return []; },
   async cutoutDownloadModel() { throw new Error('预览模式不支持模型下载，请用桌面版'); },
   async cutoutImportModel() { throw new Error('预览模式不支持模型导入，请用桌面版'); },

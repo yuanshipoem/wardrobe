@@ -646,4 +646,84 @@ BiRefNet 两条路线实测不通后，按建议转向「不换模型、加强�
 
 - `cargo test --lib` **44/44**：新增 `detail::tests` 3 项（主体框识别、ROI 融合与 ROI 外不变、覆盖过大 / 空图跳过）与 `matting::tests::detail_parse`；`cargo clippy --all-targets` 无警告；
 - 前端 `npm test` **12 套件全绿**：新增 `app/tests/p6.js`（细节档位控件与默认值、切换到精细的 `aria-pressed` 与提示文案、保存持久化与重开回填、`runLab` 传参、预览模式 `processPhoto` 兼容第三参数、脏数据清洗）；
-- 本轮改动位于工作区，版本号仍为 0.4.0，留待 v0.5.0 一并提交发布。
+- 本轮改动已随 v0.5.0 交付（后续第三轮优化见 §20，随 v0.6.0）。
+
+---
+
+## 20. 第三轮：v0.5 评审落地（v0.6.0，2026-12-21）
+
+依据 `docs/v0.5-review-and-cutout-next-steps.md` 的 Phase 0–4 路线落地。本轮完成：基准脚本支持高分辨率样本（`gen_cutout_fixtures <out> [scale]`）、精修链第二轮升级、相似区魔棒 / 光标圈 / 看自动 / 非破坏修边与恢复自动、三档引擎路由与内置模型自愈、成片体检分改造。**未完成 / 保留项**：真实照片像素级 GT 集、CI 工作流、滞后生长（`grow_prob`）的真实照片验证（默认仍关闭）、半透明软 alpha 处理、魔棒的 Lab 色差（当前用 RGB 欧氏距离）。
+
+### 20.1 精修链升级与实测
+
+改动（`matting/refine.rs`）：
+- **分辨率自适应**：`scale = (long/1000).clamp(1, 2)`，边界带 `band`、引导半径 `radius`、生长半径、采样半径 `sample_r = ((band*3+4)*scale).clamp(6,16)` 按 scale 放大；修复旧版固定像素参数在高分辨率图上相对失效的问题。
+- **RGB 导向**：`guided_filter_rgb` 用 3×3 协方差与手写伴随矩阵求逆，替代灰度引导；`BlurScratch` 行主序滑动窗口把 box blur 降为 O(1)/px。
+- **边界带 BFS 膨胀**：`band_px` 取代逐像素 (2band+1)² 扫描；循环内改用 `as_raw()` 原始字节。
+- **采样 v2**：按颜色相似度 `1/(1+d²/sigma²)`（默认 `sigma=60`）加权局部 F/B；高置信硬门槛默认关闭（`sample_fg_min=0.0, sample_bg_max=1.0`）。
+- **去污染 v2**：`keep = smoothstep(0.55, 0.95, a)`，低 alpha 回归前景色 `recover*(1-0.25a)+f*(0.25a)`，高 alpha 保留原像素；`decontam_v2=true`。
+- **清理与指标**：8 邻域 `clean_mask`（配件保留、封闭小空洞回填 `holes_filled`、碎片计数 `fragments`），新增 `boundary_entropy / low_conf / mid_band`；`RefineConfig` 新字段同时开放给 `cutout_bench` 的 `REF_*` 环境变量做消融。
+- **默认值**：`adaptive=true, color_guide=true, grow_prob=0.0, grow_radius=3, sample_fg_min=0.0, sample_bg_max=1.0, sample_sigma=60.0, decontam_v2=true`。
+
+实测一：480×360 合成 5 样本（release，4 线程，边界带 MAE / IoU）：
+
+| 配置 | 边界带 MAE ↓ | IoU ↑ | SAD | Grad |
+|---|---|---|---|---|
+| 旧版默认（新特性关闭） | 0.1229 | 0.9957 | — | — |
+| int8 单遍 · 新默认 | **0.1196** | 0.9964 | 0.0069 | 0.0011 |
+| int8 · 精细档 TTA | 0.1173 | 0.9968 | — | — |
+| fp32 原始概率（精修前） | 0.1515 | — | — | — |
+| fp32 单遍 · 新默认 | **0.1117** | 0.9973 | — | — |
+| fp32 · 精细档 TTA | 0.1103 | 0.9975 | — | — |
+
+实测二：1920×1440 合成 5 样本（`scale=4`，同一套 GT 缩放坐标）：
+
+| 配置 | 原始 edgeMAE | 精修 edgeMAE ↓ | IoU ↑ | SAD | 平均耗时 / 峰值 RSS |
+|---|---|---|---|---|---|
+| 旧版行为 | — | 0.1416 | 0.9985 | — | — |
+| int8 原始概率 | 0.2253 | —（IoU 0.7805） | — | — | — |
+| int8 单遍 · 新默认 | — | **0.1228** | 0.9980 | 0.0048 | 2567 ms / 1678 MB |
+| int8 · 精细档 TTA | — | 0.1174 | — | — | — |
+| fp32 原始概率 | 0.1878 | — | — | — | — |
+| fp32 单遍 · 新默认 | — | **0.1136** | 0.9987 | 0.0029 | **1828 ms / 1356 MB** |
+| fp32 · 精细档 TTA | — | 0.1135 | — | — | — |
+
+- 1920 默认分样本（旧行为 → 新默认）：包 0.1011 → 0.0889、深色大衣 0.1432 → 0.1192、褶皱床单 0.1476 → 0.1315、细肩带 0.1144 → 0.0978、白衣白墙 0.2016 → 0.1766。
+- **fp32 反超 int8**：1920 样本 fp32 精修 edgeMAE 0.1136 vs int8 0.1228，平均耗时 1828ms vs 2567ms、峰值 RSS 1356MB vs 1678MB（已复测确认非偶发）。因此 Auto 优先使用已安装的 fp32，设置页新增「高清 fp32」档；fp32 仍为可选 176MB 下载（SHA-256 `8bc7e049…`）。
+- 耗时构成：1920 精修约 0.74–0.98s（guided 0.27–0.40s、主循环 0.36–0.49s）；480 精修约 60–85ms。评审中“精修 ≤100ms”的目标仅在小图成立，高分辨率下单张总耗时约 1.8–2.6s，已在文档如实记录。
+
+消融（同一基准）：
+
+| 消融项 | 结果 | 结论 |
+|---|---|---|
+| RGB 导向 vs 灰度导向 | 1920：0.1353 → 0.1306；480：0.1229 → 0.1202 | 保留默认开 |
+| 颜色相似度采样（sigma=60） | 1920：0.1306 → 0.1228（含 decontam2）；480：0.1229 → 0.1194（不含 v2）/ 0.1196（含 v2） | 保留默认开；v2 主要改善灰边观感 |
+| 高置信硬门槛（fg_min=0.92 / bg_max=0.05） | 0.1306 → 0.1335 | 退步，回退默认关闭 |
+| 滞后生长（grow_prob=0.70，半径 2） | 褶皱床单 0.1314 → 0.1433；白衣白墙 0.1766 → 0.1903（白墙/米色床单薄带重新长回） | 默认关闭（0.0），待真实照片验证 |
+| 去污染 v2 | 与 sigma 组合后 480 为 0.1196（旧 0.1229） | 保留默认开 |
+
+### 20.2 路由、自愈、非破坏修边、成片体检
+
+- **三档路由**（`matting/mod.rs`）：`Pref::parse` 识别 `auto/""`、`classic/basic`、`isnet/int8`、`fp32/high`；Auto 候选为「已安装 fp32 存在 → `[fp32, int8]`，否则 `[int8]`」，显式 fp32 候选 `[fp32, int8]`；逐候选尝试，首选失败原因附在 warning；全部失败回退基础引擎并给出原因（`AI 抠图不可用（…），已用基础引擎处理（可在设置页检查 / 修复模型）`）；显式 classic 返回 `engine: "classic"`。
+- **内置模型自愈**（`matting/ort_engine.rs` + `matting/model.rs`）：`ModelCache` 增加校验缓存 `ensure_verified`（按路径 / 大小 / 修改时间命中，变更则重新 SHA-256）与 `forget_verified`；内置模型校验失败时 `ensure_builtin` 从安装资源重拷并复验（单测 `ensure_builtin_repairs_corrupt_copy`）。
+- **ONNX Runtime 环境单例修复**（真机验收发现）：`load_session` 原先每次加载新模型都调用 `ort::init().build()`，先加载 int8 再加载 fp32 时第二次初始化报错「only one environment is allowed per process」并退回 int8。现改为 `OnceLock` 进程级共享同一 `Environment`，所有会话复用它（单测 `ort_env_is_singleton`）。
+- **成片体检分**（`hazard_score`）：100 起，覆盖率 <3% / >95% 各扣 40（<6% / >88% 扣 10），低置信 `low_conf/0.10` 最多扣 18，边界熵 `(ent−0.45)/0.35` 最多扣 16，中间带 `(mid_band−0.15)/0.45` 最多扣 10，碎片数 ×2 最多扣 6，clamp 40–98；`score < 72` 且无其它 warning 时生成「成片体检 N 分…」提示。前端成片信息显示「成片体检 N 分」，悬停展开各项指标。
+- **非破坏修边**（`lib.rs` + `app/js/lab.js`）：`save_cutout` 校验 PNG 魔数与 IHDR 尺寸、像素上限 16M；无 alpha 改动不写盘；首次应用前把旧成片另存为 `u-<毫秒>-auto.png`（之后不覆盖），返回 `autoSaved`；新增命令 `restore_cutout_auto` 将备份写回成片（备份保留）；`delete_media` 同步清理 `-auto.png`，`bootstrap` 扫描跳过 `-orig.` 与 `-auto.`；`is_precut_alpha` 收紧为全图抽样 alpha<250 的像素 ≥2%（不再因四角透明误判）。
+- **前端修边**（`lab.js` / `index.html` / `styles.css`）：新增模式「相似区擦除 / 恢复」（4 邻域 BFS，RGB 欧氏距离阈值 = 容差×2，容差滑杆 8–90，默认 32；连通区域超过全图 35% 时拒绝并提示）；光标圈按画布像素→显示比例缩放；「按住看自动」临时显示 baseline；撤销栈改为按 128MB 字节预算淘汰最旧一步，空笔 / 无改动不压栈；有未应用改动时点退出 / Esc 需二次确认；「恢复自动」调用 `restore_cutout_auto` 并更新成片引用与主色。
+- **修边体验专项**（`lab.js` / `index.html` / `styles.css`，Phase 2 遗留项）：画布支持滚轮以指针为锚缩放（`rtZoomAt`，范围 100%–600%、步进 1.25）、中键或空格+左键拖动平移（`rtClampPan` 保证成片至少留 24px 在可视区）、「适应」一键复位；view 变换通过 canvas 的 CSS `transform: translate() scale()` 实现，`rtCanvasPoint` / `rtUpdateCursor` 改用未变换的 `compareAfter` 作基准反算，放大后绘制仍精确命中原始像素；进入 / 退出 / 重置修边时复位视图。笔刷滑杆旁新增「屏幕约 N px」按 `brush × fit × scale` 实时换算。键盘快捷键 `[` `]` 调笔刷、`E` / `R` 切模式、`+` `-` 缩放、`0` 适应、`Ctrl/Cmd+Z` 撤销、`Esc` 退出，仅在修边激活且焦点不在输入控件时生效。
+- **设置页**（`settings.js`）：引擎三档、提示随档位更新；模型列表对未安装项给「导入… / 下载」、对可移除项给「重新导入 / 移除」；导入按目标模型 id 而非文件名猜测；浏览器预览与桌面端命令失败分开提示。模型仍只存本机、不进备份。
+- **结果区一键重抠**（`lab.js` / `index.html` / `styles.css`，Phase 2「照片内重抠」落地）：结果区新增「重抠 REPROCESS」工具条，含「标准 / 精细 / 基础」三档与「重新检测」按钮。三档分别调用 `processPhoto(origUrl, mode, quality)`——standard 跟随设置引擎 + `standard`、fine 强制 AI 引擎 + `fine`（翻转 TTA）、classic 走基础引擎；「重新检测」按当前设置的 `cutoutMode` + `cutoutQuality` 重抠一次。全部复用当前 `lab.result.origUrl`（后端返回的 data URL），不回设置、不重传；重抠生成新成片名并更新 `mediaMap`，旧成片保留可回滚。重抠期间用 `lab.processing` 防重复点击；修边有未应用改动时沿用退出修边的二次确认语义（3.6 秒内再点同档才执行，确认后 `rtExit` 丢弃草稿）；成功后高亮当前档、更新 engine 文案，失败则清高亮并恢复按钮。成片体检低分（score<80）或引擎告警时，告警条直接渲染「用精细档重抠」「进入修边」两个快捷动作（事件委托，容器重建不失效）。换照片 / 重置存档室清理档位高亮与确认态。
+
+### 20.3 验证与遗留
+
+- `cargo test --lib` **52/52**（新增 `ort_env_is_singleton`、`ensure_builtin_repairs_corrupt_copy`、`pref_parse`、`detail_parse`、`fallback_to_classic_without_model`、`classic_pref_bypasses_ai_with_engine_name`、`unknown_model_falls_back_with_reason`、`hazard_score_separates_clean_from_suspicious`、`png_dimensions_rejects_non_png_and_huge`、`precut_alpha_requires_meaningful_transparency`、`save_cutout_keeps_auto_backup_and_can_restore` 等）；`cargo clippy --all-targets` 无警告。
+- 前端 `npm test` 14 套件全绿：`p4.js` 覆盖三档引擎与 `engineLabel`，`p5.js` 覆盖四模式修边、魔棒连通性、光标圈、看自动、空笔不压栈、撤销字节预算、未应用退出确认、`autoSaved` 与恢复自动（预览模式提示仅桌面版）；`p7.js` 覆盖修边体验（滚轮锚点缩放 / 钳制 / 适应复位、中键与空格平移不改 alpha 不压栈、缩放平移后坐标换算、快捷键、屏幕等效 px、输入框让位）；`p8.js` 覆盖一键重抠（三档与重新检测传参、复用 origUrl、高亮与 engine 更新、连点防重、失败恢复、告警动作渲染与点击、修边脏改动二次确认、重置清理）；`v03.js` 版本号更新为 0.6.0。
+- 遗留：真实照片 GT 集未建（当前合成 5 样本 + 真实照片目视）；高分辨率精修约 0.7–1.0s 未达 100ms；魔棒用 RGB 距离而非 Lab；滞后生长与半透明软 alpha 未启用；CI 工作流未添加。
+
+### 20.4 真机 CDP 验收（release，WebView2 9224）
+
+- 版本显示 `v0.6.0`、18 件种子藏品正常加载；浏览器端 `npm test` 12 套件全绿。
+- 合成 480×360 外套照片：Auto（仅内置 int8）返回 `engine: ai:isnet-int8`、`quality.score 98`，字段齐全（`coverage / ambiguous / edgePx / boundaryEntropy / lowConf / midBand / fragments / holesFilled`）；将 `%APPDATA%\cn.atelier.wardrobe\models\isnet-general-use-int8.onnx` 写坏后再推理仍返回 `ai:isnet-int8`，模型文件恢复为 44,348,381 字节且 SHA-256 与安装资源一致；显式 `fp32` 缺失时返回 `ai:isnet-int8` 并在 warning 说明「模型文件不存在：isnet-general-use-fp32.onnx…已改用标准模型（ISNet int8）处理」；`classic` 返回 `engine: classic`、`quality: null`。
+- 安装 fp32（正确文件名 `isnet-general-use-fp32.onnx`，176MB）后：`cutoutModels` 显示 `isnet-int8 / isnet-fp32` 均就绪；修复环境单例后 Auto 与显式 `fp32` 均返回 `engine: ai:isnet-fp32`（精细档同样走 fp32）。
+- 存档室示例原片：界面显示「用时 … · 主色 驼色 #A07A57 · 原片 683×683 → 成片 390×540 · 成片体检 89 分」，悬停含低置信 / 边界熵等指标，引擎行显示「端侧 AI 抠图 · ISNet int8 · 不上传云端」。
+- 修边闭环：进入修边 → 硬边笔刷擦除（alpha 255 → 0）→ 应用修边 → `hasAuto=true`、`media/u-…-auto.png` 生成且与成片不同（250,845 vs 201,017 字节）、`mediaMap` 与 `cutUrl` 更新；再次进入修边 → 「恢复自动」可用 → 点击后成片字节与 `-auto.png` 完全一致、退出修边且 `hasAuto=false`；全程无页面运行时错误。

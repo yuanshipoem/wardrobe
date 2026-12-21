@@ -250,7 +250,7 @@ function openSettings() {
   setDraft.weatherAuto = s.weatherAuto !== false;
   setDraft.aiEnabled = !!(s.ai && s.ai.enabled);
   setDraft.autoBackup = s.autoBackup !== false;
-  setDraft.cutoutMode = s.cutoutMode === 'classic' ? 'classic' : 'auto';
+  setDraft.cutoutMode = CUTOUT_MODES.includes(s.cutoutMode) ? s.cutoutMode : 'auto';
   chipSet(setCutoutModeEl, 'data-cut', setDraft.cutoutMode);
   setDraft.cutoutQuality = s.cutoutQuality === 'fine' ? 'fine' : 'standard';
   chipSet(setCutoutQualityEl, 'data-cq', setDraft.cutoutQuality);
@@ -298,7 +298,7 @@ function saveSettings() {
   s.summary = ambientSummary(s.temperature);
   s.weatherAuto = setDraft.weatherAuto;
   s.autoBackup = setDraft.autoBackup;
-  s.cutoutMode = setDraft.cutoutMode;
+  s.cutoutMode = CUTOUT_MODES.includes(setDraft.cutoutMode) ? setDraft.cutoutMode : 'auto';
   s.cutoutQuality = setDraft.cutoutQuality === 'fine' ? 'fine' : 'standard';
   const bmRaw = parseFloat(setBudgetMonthEl.value), byRaw = parseFloat(setBudgetYearEl.value);
   const bm = setBudgetMonthEl.value.trim() === '' ? 0 : bmRaw, by = setBudgetYearEl.value.trim() === '' ? 0 : byRaw;
@@ -330,35 +330,67 @@ function fmtBytes(n) {
   const m = (Number(n) || 0) / 1024 / 1024;
   return m >= 1 ? m.toFixed(1) + ' MB' : Math.max(1, Math.round(m * 1024)) + ' KB';
 }
-/** 抠图精度区块提示：按当前档位（AI / 基础 · 标准 / 精细）生成 */
+/** 抠图引擎三档：auto（优先高清，缺失退回内置 int8）/ classic（基础引擎）/ fp32（强制高清，缺失退回 int8） */
+const CUTOUT_MODES = ['auto', 'classic', 'fp32'];
+let cutoutModelsCache = [];
+let cutoutImportTarget = '';
+
+/** 抠图精度区块提示：按当前档位（AI / 高清 fp32 / 基础 · 标准 / 精细）生成 */
 function cutoutModeHint() {
   const fineNote = setDraft.cutoutQuality === 'fine' ? ' 当前为精细档：翻转复核已开启，耗时约 2 倍。' : '';
-  return (setDraft.cutoutMode === 'auto'
-    ? '端侧 AI 已设为默认：入库时优先用 ISNet，模型缺失会退回基础引擎并在成片下给出提示。'
-    : '当前使用基础引擎：适合纯色棚拍；复杂背景建议切回端侧 AI。') + fineNote;
+  let modeNote;
+  if (setDraft.cutoutMode === 'classic') {
+    modeNote = '当前使用基础引擎：适合纯色棚拍；复杂背景建议切回端侧 AI。';
+  } else if (setDraft.cutoutMode === 'fp32') {
+    modeNote = '当前指定高清 fp32：请先在下方下载模型；未安装或损坏时自动退回内置 int8，仍不可用再退回基础引擎。';
+  } else {
+    modeNote = '端侧 AI 已设为默认：已安装高清 fp32 时优先使用它，否则用内置 int8；模型缺失或损坏会自动从安装资源修复，仍不可用则退回基础引擎并说明原因。';
+  }
+  return modeNote + fineNote;
 }
 async function loadCutoutModels() {
   if (!setCutoutModelsEl) return;
-  let list = [];
-  try {
-    if (IS_TAURI && api.cutoutModels) list = (await api.cutoutModels()) || [];
-  } catch (e) { list = []; }
   if (setCutoutHintEl) setCutoutHintEl.textContent = cutoutModeHint();
-  if (!list.length) {
+  if (!IS_TAURI) {
+    cutoutModelsCache = [];
     setCutoutModelsEl.innerHTML = '<p class="set-preview">当前为浏览器预览模式，模型管理仅桌面版可用。</p>';
     if (setCutoutModelCountEl) setCutoutModelCountEl.textContent = '桌面版可用';
     return;
   }
+  let list = [];
+  let errMsg = '';
+  try {
+    list = (api.cutoutModels ? await api.cutoutModels() : []) || [];
+  } catch (e) {
+    errMsg = String(e && e.message ? e.message : e);
+  }
+  if (errMsg) {
+    cutoutModelsCache = [];
+    setCutoutModelsEl.innerHTML = `<p class="set-preview">模型列表读取失败：${esc(errMsg)}</p>`;
+    if (setCutoutModelCountEl) setCutoutModelCountEl.textContent = '读取失败';
+    if (setCutoutHintEl) setCutoutHintEl.textContent = cutoutModeHint();
+    return;
+  }
+  if (!list.length) {
+    cutoutModelsCache = [];
+    setCutoutModelsEl.innerHTML = '<p class="set-preview">没有可用的抠图模型配置。</p>';
+    if (setCutoutModelCountEl) setCutoutModelCountEl.textContent = '无模型';
+    return;
+  }
+  cutoutModelsCache = list;
   const ready = list.filter(m => m.present).length;
   if (setCutoutModelCountEl) setCutoutModelCountEl.textContent = `${ready}/${list.length} 已就绪`;
   setCutoutModelsEl.innerHTML = list.map(m => {
     const ok = !!m.present;
     const badge = ok ? (m.loaded ? '已加载' : '已就绪') : '未安装';
-    const actions = ok
-      ? (m.builtin
-          ? '<span class="cutout-builtin">随应用内置</span>'
-          : `<button type="button" class="btn-line" data-cutout-remove="${esc(m.id)}">移除</button>`)
-      : `<button type="button" class="btn-line" data-cutout-download="${esc(m.id)}">下载</button>`;
+    let actions;
+    if (ok) {
+      actions = (m.builtin
+        ? '<span class="cutout-builtin" title="内置模型缺失或校验失败时会自动从安装资源修复">随应用内置 · 自动校验修复</span>'
+        : `<button type="button" class="btn-line" data-cutout-import="${esc(m.id)}">重新导入</button><button type="button" class="btn-line" data-cutout-remove="${esc(m.id)}">移除</button>`);
+    } else {
+      actions = `<button type="button" class="btn-line" data-cutout-import="${esc(m.id)}">导入…</button><button type="button" class="btn-line" data-cutout-download="${esc(m.id)}">下载</button>`;
+    }
     return `<div class="cutout-model${ok ? ' is-ready' : ''}">
       <div class="cutout-model-main">
         <span class="cutout-model-name">${esc(m.label)}</span>
@@ -369,6 +401,11 @@ async function loadCutoutModels() {
   }).join('');
   if (setCutoutHintEl) setCutoutHintEl.textContent = cutoutModeHint();
 }
+function cutoutImportFor(id) {
+  if (!IS_TAURI) { toast('模型导入仅桌面版可用'); return; }
+  cutoutImportTarget = id || 'isnet-fp32';
+  if (setCutoutImportFileEl) setCutoutImportFileEl.click();
+}
 async function cutoutDownload(id) {
   if (!IS_TAURI) { toast('模型下载仅桌面版可用'); return; }
   toast('正在下载模型，请稍候…');
@@ -376,7 +413,7 @@ async function cutoutDownload(id) {
     await api.cutoutDownloadModel(id);
     toast('模型已就绪');
     await loadCutoutModels();
-  } catch (e) { toast('下载失败：' + (e && e.message ? e.message : e)); }
+  } catch (e) { toast('下载失败：' + esc(String(e && e.message ? e.message : e))); }
 }
 async function cutoutRemove(id) {
   if (!IS_TAURI) { toast('模型管理仅桌面版可用'); return; }
@@ -385,12 +422,12 @@ async function cutoutRemove(id) {
     await api.cutoutRemoveModel(id);
     toast('模型已移除');
     await loadCutoutModels();
-  } catch (e) { toast('移除失败：' + (e && e.message ? e.message : e)); }
+  } catch (e) { toast('移除失败：' + esc(String(e && e.message ? e.message : e))); }
 }
-async function cutoutImportFile(file) {
+async function cutoutImportFile(file, targetId) {
   if (!file) return;
   if (!IS_TAURI) { toast('模型导入仅桌面版可用'); return; }
-  const id = file.name.includes('fp32') ? 'isnet-fp32' : 'isnet-int8';
+  const id = targetId || cutoutImportTarget || 'isnet-fp32';
   toast('正在校验并导入模型…');
   try {
     const dataUrl = await new Promise((resolve, reject) => {
@@ -402,7 +439,7 @@ async function cutoutImportFile(file) {
     await api.cutoutImportModel(id, dataUrl);
     toast('模型已导入并通过校验');
     await loadCutoutModels();
-  } catch (e) { toast('导入失败：' + (e && e.message ? e.message : e)); }
+  } catch (e) { toast('导入失败：' + esc(String(e && e.message ? e.message : e))); }
 }
 
 function aiContext() {
@@ -725,8 +762,9 @@ setImportArmEl.addEventListener('click', e => {
 setSaveEl.addEventListener('click', saveSettings);
 if (setCutoutModeEl) setCutoutModeEl.addEventListener('click', e => {
   const b = e.target.closest('[data-cut]'); if (!b) return;
-  setDraft.cutoutMode = b.dataset.cut === 'classic' ? 'classic' : 'auto';
+  setDraft.cutoutMode = CUTOUT_MODES.includes(b.dataset.cut) ? b.dataset.cut : 'auto';
   chipSet(setCutoutModeEl, 'data-cut', setDraft.cutoutMode);
+  if (setCutoutHintEl) setCutoutHintEl.textContent = cutoutModeHint();
   loadCutoutModels();
 });
 if (setCutoutQualityEl) setCutoutQualityEl.addEventListener('click', e => {
@@ -738,12 +776,19 @@ if (setCutoutQualityEl) setCutoutQualityEl.addEventListener('click', e => {
 if (setCutoutModelsEl) setCutoutModelsEl.addEventListener('click', e => {
   const dl = e.target.closest('[data-cutout-download]');
   const rm = e.target.closest('[data-cutout-remove]');
+  const im = e.target.closest('[data-cutout-import]');
   if (dl) cutoutDownload(dl.dataset.cutoutDownload);
   else if (rm) cutoutRemove(rm.dataset.cutoutRemove);
+  else if (im) cutoutImportFor(im.dataset.cutoutImport);
 });
-if (setCutoutImportEl) setCutoutImportEl.addEventListener('click', () => setCutoutImportFileEl.click());
+if (setCutoutImportEl) setCutoutImportEl.addEventListener('click', () => {
+  // 顶部导入按钮：优先补齐第一个未安装的模型；都就绪时用于重新导入 fp32
+  const missing = cutoutModelsCache.find(m => !m.present);
+  cutoutImportFor((missing && missing.id) || 'isnet-fp32');
+});
 if (setCutoutImportFileEl) setCutoutImportFileEl.addEventListener('change', () => {
   const file = setCutoutImportFileEl.files && setCutoutImportFileEl.files[0];
-  cutoutImportFile(file);
+  cutoutImportFile(file, cutoutImportTarget);
+  cutoutImportTarget = '';
   setCutoutImportFileEl.value = '';
 });

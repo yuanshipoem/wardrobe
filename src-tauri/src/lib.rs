@@ -103,23 +103,15 @@ fn decode_with_orientation(bytes: &[u8]) -> Result<image::DynamicImage, String> 
     Ok(img)
 }
 
-/// 判断是否为"已抠好的透明底 PNG"：四角透明，或 alpha<250 的像素 ≥2%。
+/// 判断是否为"已抠好的透明底 PNG"：全图抽样中 alpha<250 的像素 ≥2%。
+/// 不再仅凭四角透明判断——带圆角 / 暗角的普通照片只有极小角落透明，仍应正常抠图。
 fn is_precut_alpha(rgba: &image::RgbaImage) -> bool {
     let (w, h) = rgba.dimensions();
     if w < 8 || h < 8 {
         return false;
     }
-    let corners = [
-        rgba.get_pixel(0, 0)[3],
-        rgba.get_pixel(w - 1, 0)[3],
-        rgba.get_pixel(0, h - 1)[3],
-        rgba.get_pixel(w - 1, h - 1)[3],
-    ];
-    if corners.iter().all(|&a| a < 10) {
-        return true;
-    }
     let mut transparent = 0usize;
-    let step = ((w * h) as usize / 20000).max(1);
+    let step = ((w as usize * h as usize) / 20000).max(1);
     let mut count = 0usize;
     for (i, p) in rgba.pixels().enumerate() {
         if i % step == 0 {
@@ -227,8 +219,8 @@ fn bootstrap(app: tauri::AppHandle) -> Result<Bootstrap, String> {
     if let Ok(entries) = fs::read_dir(&media_dir) {
         for entry in entries.flatten() {
             let fname = entry.file_name().to_string_lossy().to_string();
-            // 原片只作为存档，不在启动时全部解码；成片才需要立刻显示
-            if fname.contains("-orig.") {
+            // 原片只作为存档、修边自动备份只供「恢复自动结果」使用，都不在启动时展开成 data URL
+            if fname.contains("-orig.") || fname.contains("-auto.") {
                 continue;
             }
             if let Ok(bytes) = fs::read(entry.path()) {
@@ -514,7 +506,7 @@ fn save_extra_blocking(dir: PathBuf, data_b64: String) -> Result<ExtraSaved, Str
 }
 
 /// 手动修边保存结果。
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CutoutSaved {
     name: String,
@@ -525,7 +517,13 @@ struct CutoutSaved {
     color_name: String,
     /// 与原成片相比 alpha 发生变化的像素数（供前端判断是否真的改动过）
     changed_pixels: u32,
+    /// 是否已保留自动抠图结果（可在修边工具栏「恢复自动结果」找回）
+    auto_saved: bool,
 }
+
+/// 成片允许的最大像素数（防止解压炸弹；2000×2000 成片远小于此值）
+const MAX_CUTOUT_PIXELS: u64 = 16_000_000;
+const PNG_SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
 /// 校验成片文件名：只接受 u-<毫秒>-cut.png，杜绝路径穿越与任意文件覆盖。
 fn valid_cut_name(name: &str) -> bool {
@@ -537,8 +535,49 @@ fn valid_cut_name(name: &str) -> bool {
     !mid.is_empty() && mid.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// 由成片文件名推导自动结果备份文件名：u-<ms>-cut.png → u-<ms>-auto.png
+fn auto_backup_name(cut_name: &str) -> Option<String> {
+    cut_name
+        .strip_suffix("-cut.png")
+        .map(|stem| format!("{stem}-auto.png"))
+}
+
+/// 只校验 PNG 头与 IHDR 维度（解码前即可拦截伪装格式与超大图）。
+fn png_dimensions(bytes: &[u8]) -> Result<(u32, u32), String> {
+    if bytes.len() < 24 || bytes[..8] != PNG_SIG || &bytes[12..16] != b"IHDR" {
+        return Err("修边结果必须是 PNG 图片，请重新导出".into());
+    }
+    let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+    if w == 0 || h == 0 {
+        return Err("PNG 尺寸无效".into());
+    }
+    if w as u64 * h as u64 > MAX_CUTOUT_PIXELS {
+        return Err(format!("PNG 像素数过大（{w}×{h}），已拒绝保存"));
+    }
+    Ok((w, h))
+}
+
+/// 写媒体文件：先写临时文件再原子替换（Windows 目标被占用时退一步：移除后重命名）。
+fn write_media_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = path.with_extension("png.tmp");
+    {
+        let file = fs::File::create(&tmp).map_err(|e| format!("无法写入成片：{e}"))?;
+        let mut w = std::io::BufWriter::new(file);
+        w.write_all(bytes).map_err(|e| format!("成片写入失败：{e}"))?;
+        w.flush().map_err(|e| format!("成片写入失败：{e}"))?;
+    }
+    if fs::rename(&tmp, path).is_err() {
+        let _ = fs::remove_file(path);
+        fs::rename(&tmp, path).map_err(|e| format!("成片保存失败：{e}"))?;
+    }
+    Ok(())
+}
+
 /// 存档室手动修边：接收前端 Canvas 直接改写 alpha 后的 RGBA PNG，原子覆盖写回原成片。
-/// 文件名不变（藏品的 img 引用不受影响），只改 alpha、不触碰原片；主色按新实心区域重算。
+/// - 文件名不变（藏品的 img 引用不受影响），只改 alpha、不触碰原片；主色按新实心区域重算；
+/// - 首次修边前把自动抠图结果另存为 `<stem>-auto.png`，可随时用 `restore_cutout_auto` 找回；
+/// - 没有任何 alpha 改动时不写盘、不占用自动结果备份。
 #[tauri::command]
 async fn save_cutout(
     app: tauri::AppHandle,
@@ -580,8 +619,15 @@ fn save_cutout_blocking(
     if bytes.len() > MAX_UPLOAD_BYTES {
         return Err("修边结果超过 40MB".into());
     }
+    let (pw, ph) = png_dimensions(&bytes)?;
+    if (pw, ph) != (ow, oh) {
+        return Err(format!(
+            "修边后尺寸改变（{}×{} → {}×{}），请重新抠图",
+            ow, oh, pw, ph
+        ));
+    }
     let rgba = image::load_from_memory(&bytes)
-        .map_err(|_| "修边结果无法识别，请导出 PNG 格式".to_string())?
+        .map_err(|_| "修边结果无法解码，请重新导出 PNG".to_string())?
         .to_rgba8();
     if rgba.dimensions() != (ow, oh) {
         return Err(format!(
@@ -609,20 +655,29 @@ fn save_cutout_blocking(
         return Err("修边结果整张不透明，不像透明底成片".into());
     }
 
-    // 先写临时文件再原子替换（Windows 上目标被短暂占用时退一步：移除后重命名）
-    let tmp = path.with_extension("png.tmp");
-    {
-        let file = fs::File::create(&tmp).map_err(|e| format!("无法写入修边结果：{e}"))?;
-        let mut w = std::io::BufWriter::new(file);
-        w.write_all(&bytes)
-            .map_err(|e| format!("修边结果写入失败：{e}"))?;
-        w.flush()
-            .map_err(|e| format!("修边结果写入失败：{e}"))?;
+    let auto_name = auto_backup_name(&name).ok_or_else(|| "成片文件名不合法".to_string())?;
+    let auto_path = media_dir.join(&auto_name);
+
+    if changed == 0 {
+        // 没有任何 alpha 变化：不重写文件，也不生成自动结果备份
+        let cut = cutout_from_rgba(&rgba);
+        return Ok(CutoutSaved {
+            url: data_url(&name, &old),
+            name,
+            width: ow,
+            height: oh,
+            color_hex: cut.color_hex,
+            color_name: cut.color_name,
+            changed_pixels: 0,
+            auto_saved: auto_path.is_file(),
+        });
     }
-    if fs::rename(&tmp, &path).is_err() {
-        let _ = fs::remove_file(&path);
-        fs::rename(&tmp, &path).map_err(|e| format!("修边结果保存失败：{e}"))?;
+
+    // 第一次应用修边前保留自动抠图结果（之后再次修边不覆盖最初的自动结果）
+    if !auto_path.is_file() {
+        write_media_atomic(&auto_path, &old)?;
     }
+    write_media_atomic(&path, &bytes)?;
 
     let saved = fs::read(&path).map_err(|e| format!("修边结果读取失败：{e}"))?;
     let cut = cutout_from_rgba(&rgba);
@@ -634,6 +689,45 @@ fn save_cutout_blocking(
         color_hex: cut.color_hex,
         color_name: cut.color_name,
         changed_pixels: changed,
+        auto_saved: true,
+    })
+}
+
+/// 恢复自动抠图结果：把首次修边前保留的 `<stem>-auto.png` 写回原成片（备份本身保留）。
+#[tauri::command]
+async fn restore_cutout_auto(app: tauri::AppHandle, name: String) -> Result<CutoutSaved, String> {
+    let dir = data_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || restore_cutout_auto_blocking(dir, name))
+        .await
+        .map_err(|e| format!("恢复自动结果异常：{e}"))?
+}
+
+fn restore_cutout_auto_blocking(dir: PathBuf, name: String) -> Result<CutoutSaved, String> {
+    if !valid_cut_name(&name) {
+        return Err("成片文件名不合法".into());
+    }
+    let media_dir = dir.join("media");
+    let auto_name = auto_backup_name(&name).ok_or_else(|| "成片文件名不合法".to_string())?;
+    let bytes = fs::read(media_dir.join(&auto_name))
+        .map_err(|_| "还没有自动抠图备份（应用修边后才会保留）".to_string())?;
+    let (pw, ph) = png_dimensions(&bytes).map_err(|_| "自动抠图备份已损坏".to_string())?;
+    if pw as u64 * ph as u64 > MAX_CUTOUT_PIXELS {
+        return Err("自动抠图备份尺寸异常".into());
+    }
+    let rgba = image::load_from_memory(&bytes)
+        .map_err(|_| "自动抠图备份已损坏".to_string())?
+        .to_rgba8();
+    write_media_atomic(&media_dir.join(&name), &bytes)?;
+    let cut = cutout_from_rgba(&rgba);
+    Ok(CutoutSaved {
+        url: data_url(&name, &bytes),
+        name,
+        width: rgba.width(),
+        height: rgba.height(),
+        color_hex: cut.color_hex,
+        color_name: cut.color_name,
+        changed_pixels: 0,
+        auto_saved: true,
     })
 }
 
@@ -648,6 +742,13 @@ fn delete_media(app: tauri::AppHandle, names: Vec<String>) -> Result<(), String>
         let p = media_dir.join(&name);
         if p.is_file() {
             let _ = fs::remove_file(p);
+        }
+        // 一并清理该成片对应的修边自动备份
+        if let Some(auto) = auto_backup_name(&name) {
+            let ap = media_dir.join(auto);
+            if ap.is_file() {
+                let _ = fs::remove_file(ap);
+            }
         }
     }
     Ok(())
@@ -1472,6 +1573,7 @@ pub fn run() {
             process_photo,
             save_extra,
             save_cutout,
+            restore_cutout_auto,
             delete_media,
             reveal_data,
             backup_db,
@@ -1806,6 +1908,120 @@ mod tests {
         assert!(save_cutout_blocking(dir.clone(), rgba_png_url(40, 40, true), name.into()).is_err());
         // 整张不透明（未抠底）
         assert!(save_cutout_blocking(dir.clone(), rgba_png_url(20, 20, false), name.into()).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn png_dimensions_rejects_non_png_and_huge() {
+        assert!(png_dimensions(b"hello").is_err());
+        assert!(png_dimensions(&[0x89, b'P', b'N', b'G', 1, 2, 3, 4]).is_err());
+        // 构造 IHDR：合法 PNG 魔数 + 超大尺寸
+        let mut huge = vec![0u8; 24];
+        huge[..8].copy_from_slice(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        huge[12..16].copy_from_slice(b"IHDR");
+        huge[16..20].copy_from_slice(&100_000u32.to_be_bytes());
+        huge[20..24].copy_from_slice(&100_000u32.to_be_bytes());
+        assert!(png_dimensions(&huge).unwrap_err().contains("像素数过大"));
+        // 合法小图
+        let ok = rgba_png_url(20, 20, true);
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(ok.split(",").nth(1).unwrap())
+            .unwrap();
+        assert_eq!(png_dimensions(&bytes).unwrap(), (20, 20));
+    }
+
+    #[test]
+    fn precut_alpha_requires_meaningful_transparency() {
+        // 圆角 / 暗角照片：只有四角极小区域透明（4×4 共 64 / 10000 = 0.64%）→ 不应直通
+        let mut rounded = image::RgbaImage::from_pixel(100, 100, image::Rgba([200, 180, 160, 255]));
+        for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            rounded.put_pixel(x, y, image::Rgba([0, 0, 0, 0]));
+            rounded.put_pixel(99 - x, y, image::Rgba([0, 0, 0, 0]));
+            rounded.put_pixel(x, 99 - y, image::Rgba([0, 0, 0, 0]));
+            rounded.put_pixel(99 - x, 99 - y, image::Rgba([0, 0, 0, 0]));
+        }
+        assert!(!is_precut_alpha(&rounded));
+        // 真正抠好的透明底：一半区域透明 → 直通
+        let mut cut = image::RgbaImage::from_pixel(100, 100, image::Rgba([200, 180, 160, 255]));
+        for y in 0..100u32 {
+            for x in 0..50u32 {
+                cut.put_pixel(x, y, image::Rgba([200, 180, 160, 0]));
+            }
+        }
+        assert!(is_precut_alpha(&cut));
+        // 整张不透明 → 不直通
+        assert!(!is_precut_alpha(&image::RgbaImage::from_pixel(100, 100, image::Rgba([1, 2, 3, 255]))));
+    }
+
+    #[test]
+    fn save_cutout_keeps_auto_backup_and_can_restore() {
+        let dir = std::env::temp_dir().join(format!("wardrobe-test-auto-{}", now_ms()));
+        fs::create_dir_all(dir.join("media")).unwrap();
+        let name = "u-1797757810999-cut.png";
+        let decode = |url: &str| -> Vec<u8> {
+            base64::engine::general_purpose::STANDARD.decode(url.split(",").nth(1).unwrap()).unwrap()
+        };
+        // 生成不同 alpha 分布的 PNG data URL：opaque_cols 列实心，其余透明
+        let make = |opaque_cols: u32| -> (String, Vec<u8>) {
+            let mut img = image::RgbaImage::new(20, 20);
+            for (x, _y, p) in img.enumerate_pixels_mut() {
+                *p = image::Rgba([180, 160, 140, if x < opaque_cols { 255 } else { 0 }]);
+            }
+            let mut buf = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgba8(img)
+                .write_to(&mut buf, image::ImageFormat::Png)
+                .unwrap();
+            let raw = buf.into_inner();
+            let url = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&raw));
+            (url, raw)
+        };
+        let (_, a_raw) = make(10);
+        let (b_url, _) = make(5);
+        let (c_url, _) = make(15);
+        fs::write(dir.join("media").join(name), &a_raw).unwrap();
+
+        // 第一次修边：自动结果（a_raw）应另存为 u-…-auto.png
+        let r1 = save_cutout_blocking(dir.clone(), b_url, name.to_string()).expect("first apply");
+        assert!(r1.changed_pixels > 0 && r1.auto_saved);
+        let auto_path = dir.join("media").join("u-1797757810999-auto.png");
+        assert_eq!(fs::read(&auto_path).unwrap(), a_raw, "auto 备份应保存首次修边前的内容");
+        // 主文件已变为 b
+        let back_b = image::load_from_memory(&fs::read(dir.join("media").join(name)).unwrap()).unwrap().to_rgba8();
+        assert_eq!(back_b.get_pixel(2, 1)[3], 255);
+        assert_eq!(back_b.get_pixel(7, 1)[3], 0);
+
+        // 第二次修边：auto 备份保持最初的自动结果不被覆盖
+        let r2 = save_cutout_blocking(dir.clone(), c_url, name.to_string()).expect("second apply");
+        assert!(r2.changed_pixels > 0 && r2.auto_saved);
+        assert_eq!(fs::read(&auto_path).unwrap(), a_raw);
+
+        // 恢复自动结果：主文件回到 a_raw
+        let restored = restore_cutout_auto_blocking(dir.clone(), name.to_string()).expect("restore auto");
+        assert!(restored.url.starts_with("data:image/png;base64,"));
+        assert!(restored.auto_saved);
+        assert_eq!(fs::read(dir.join("media").join(name)).unwrap(), a_raw);
+
+        // 无改动保存：不写盘、不产生 auto 备份
+        let clean_name = "u-1797757810888-cut.png";
+        let (d_url, d_raw) = make(10);
+        fs::write(dir.join("media").join(clean_name), &d_raw).unwrap();
+        let r0 = save_cutout_blocking(dir.clone(), d_url, clean_name.to_string()).expect("noop save");
+        assert_eq!(r0.changed_pixels, 0);
+        assert!(!r0.auto_saved);
+        assert!(!dir.join("media").join("u-1797757810888-auto.png").exists());
+
+        // 非 PNG（伪装成 data URL 的 JPEG）与坏文件名被拒
+        let mut jpg = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(20, 20, image::Rgb([120, 110, 100])))
+            .write_to(&mut std::io::Cursor::new(&mut jpg), image::ImageFormat::Jpeg)
+            .unwrap();
+        let jpg_url = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&jpg));
+        assert!(save_cutout_blocking(dir.clone(), jpg_url, name.to_string()).unwrap_err().contains("PNG"));
+        assert!(restore_cutout_auto_blocking(dir.clone(), "../u-1-cut.png".into()).is_err());
+        // 没有 auto 备份时恢复给出可读原因
+        assert!(restore_cutout_auto_blocking(dir.clone(), clean_name.to_string()).unwrap_err().contains("自动抠图备份"));
+        // 解码 helper 覆盖（保证与既有无用告警无关）
+        let _ = decode(&rgba_png_url(4, 4, true));
         let _ = fs::remove_dir_all(&dir);
     }
 

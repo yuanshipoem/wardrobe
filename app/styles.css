@@ -529,19 +529,31 @@ body.is-tauri .wincontrols{display:flex}
 .dz-btn.alt:hover{background:none;color:var(--bronze);border-bottom-color:var(--bronze)}
 
 /* —— 手动修边：Canvas 覆盖在成片上，直接改 alpha —— */
-.lab-retouch-cv{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:2;display:none;pointer-events:none;touch-action:none}
+.lab-retouch-cv{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:2;display:none;pointer-events:none;touch-action:none;transform-origin:center center}
 .compare.is-retouch .lab-retouch-cv{display:block;pointer-events:auto;cursor:crosshair}
+.compare.is-retouch .lab-retouch-cv.is-panning{cursor:grabbing}
 .compare.is-retouch .lab-cut{visibility:hidden}
 .compare.is-retouch .compare-before,.compare.is-retouch .compare-bar,.compare.is-retouch .compare-handle,.compare.is-retouch .cmp-tag{opacity:0;pointer-events:none}
 .lab-retouch{display:flex;flex-direction:column;gap:11px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line-soft)}
 .retouch-hint{font-family:var(--f-serif);font-size:11px;line-height:1.7;letter-spacing:.04em;color:var(--taupe-d)}
 .lab-retouch .chip[disabled]{opacity:.45;cursor:not-allowed}
-.retouch-tools{display:flex;flex-direction:column;gap:12px;padding:14px;background:rgba(248,246,241,.72);border:1px solid var(--line)}
+.retouch-tools{display:flex;flex-direction:column;gap:10px;padding:12px 14px;background:rgba(248,246,241,.72);border:1px solid var(--line)}
 .retouch-tools[hidden]{display:none}
 .retouch-field{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.retouch-field[hidden]{display:none}
+.retouch-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.rt-cursor{position:absolute;z-index:4;pointer-events:none;border:1.5px solid rgba(248,246,241,.96);border-radius:50%;box-shadow:0 0 0 1px rgba(25,21,16,.6),inset 0 0 0 1px rgba(25,21,16,.35);background:rgba(248,246,241,.06);transform:translate(-50%,-50%)}
+.rt-cursor[hidden]{display:none}
+#labRetouchToggle.is-armed{border-color:var(--bronze);color:var(--bronze);background:rgba(160,120,70,.10)}
 .retouch-field label{flex:none;width:86px;font-family:var(--f-sans);font-weight:500;font-size:10.5px;letter-spacing:.16em;color:var(--taupe)}
 .retouch-field label b{color:var(--bronze);font-weight:600}
 .retouch-field input[type=range]{flex:1;min-width:100px;accent-color:var(--bronze);height:22px}
+.rt-screen-px{flex:none;font-family:var(--f-sans);font-size:9.5px;letter-spacing:.08em;color:var(--taupe-d);white-space:nowrap}
+.retouch-view{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rt-view-label{flex:none;font-family:var(--f-sans);font-weight:500;font-size:10px;letter-spacing:.16em;color:var(--taupe)}
+.rt-view-btn{padding:5px 11px;font-size:13px;line-height:1.1}
+.rt-view-val{flex:none;min-width:44px;text-align:center;font-family:var(--f-display);font-size:12px;font-variant-numeric:tabular-nums;color:var(--bronze)}
+.rt-view-hint{flex:1 1 100%;font-family:var(--f-serif);font-size:10px;letter-spacing:.03em;color:var(--taupe-d)}
 .retouch-actions{display:flex;gap:8px;flex-wrap:wrap}
 .retouch-actions .btn-line{padding:9px 14px;letter-spacing:.16em}
 .retouch-actions .btn-line:disabled{opacity:.42;cursor:not-allowed}
@@ -549,6 +561,9 @@ body.is-tauri .wincontrols{display:flex}
 .btn-line.primary:hover{background:var(--bronze);border-color:var(--bronze);color:var(--ivory-2)}
 .btn-line.primary:disabled{background:var(--ivory-2);border-color:var(--line);color:var(--taupe-d)}
 
+.lab-reprocess{display:flex;flex-direction:column;gap:8px;margin-top:12px;padding:11px 14px;background:rgba(248,246,241,.5);border:1px solid var(--line)}
+.lab-reprocess .lab-row{gap:12px}
+.reprocess-hint{margin:0;font-family:var(--f-serif);font-size:10.5px;line-height:1.7;letter-spacing:.04em;color:var(--taupe-d)}
 .lab-controls{display:flex;flex-direction:column;gap:11px;margin-top:18px}
 .lab-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 .ctrl-label{flex:none;width:86px;font-family:var(--f-sans);font-weight:500;font-size:10.5px;letter-spacing:.26em;color:var(--taupe);text-transform:uppercase}
@@ -605,12 +620,17 @@ body.is-tauri .wincontrols{display:flex}
 .color-read em{margin-left:auto;font-family:var(--f-display);font-style:italic;font-size:13.5px;letter-spacing:.04em;color:var(--taupe-d)}
 .color-read small{font-family:var(--f-sans);font-style:normal;font-weight:500;font-size:10px;letter-spacing:.18em;color:var(--bronze);text-transform:uppercase;white-space:nowrap}
 
-.lab-meta{display:flex;align-items:flex-start;gap:10px;padding:10px 14px;background:rgba(25,21,16,.04);border-left:2px solid var(--bronze);font-family:var(--f-serif);font-size:11px;line-height:1.8;letter-spacing:.05em;color:var(--taupe-d)}
+.lab-meta{display:flex;align-items:flex-start;gap:10px;padding:10px 14px;background:rgba(25,21,16,.04);border-left:2px solid var(--bronze);font-family:var(--f-serif);font-size:11px;line-height:1.8;letter-spacing:.05em;color:var(--taupe-d);flex-wrap:wrap}
 .lab-meta i{flex:none;width:5px;height:5px;border-radius:50%;background:var(--bronze);margin-top:8px}
+.lab-meta #labMeta{flex:1 1 220px;min-width:0}
 .lab-meta.err{border-left-color:var(--bordeaux);background:rgba(94,32,39,.05);color:var(--bordeaux)}
 .lab-meta.err i{background:var(--bordeaux)}
 .lab-meta.warn{border-left-color:var(--am);background:rgba(143,107,56,.07);color:#7A5A2C}
 .lab-meta.warn i{background:var(--am)}
+.lab-meta-acts{display:flex;gap:8px;flex-wrap:wrap;flex:1 1 100%;margin-top:2px}
+.lab-meta-acts[hidden]{display:none}
+.lab-meta-acts button{font-family:var(--f-sans);font-size:10px;font-weight:500;letter-spacing:.12em;padding:5px 10px;border:1px solid var(--am);background:transparent;color:#7A5A2C;cursor:pointer;transition:background .3s var(--ease),color .3s var(--ease)}
+.lab-meta-acts button:hover{background:var(--am);color:var(--ivory-2)}
 .btn-hang{
   appearance:none;display:flex;align-items:center;justify-content:space-between;width:100%;background:var(--ink);color:var(--ivory-2);
   border:1px solid var(--ink);padding:16px 22px;font-family:var(--f-sans);font-weight:500;font-size:10px;letter-spacing:.34em;

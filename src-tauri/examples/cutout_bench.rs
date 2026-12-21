@@ -140,11 +140,33 @@ fn isnet_alpha(session: &mut Session, src: &RgbImage) -> Result<GrayImage, Box<d
     Ok(image::imageops::resize(&small_a, sw, sh, FilterType::Triangle))
 }
 
+/// 精修链体检指标（与 refine::Refined 对应）
+#[derive(Clone, Copy, Debug, Default)]
+struct RefineInfo {
+    coverage: f32,
+    ambiguous: f32,
+    edge_px: u32,
+    fragments: u32,
+    holes_filled: u32,
+    boundary_entropy: f32,
+    low_conf: f32,
+    mid_band: f32,
+}
+
 /// 把模型原始概率图送进实际成片用的精修链，再按 GT 主体框贴回全尺寸画布。
 /// 这样基准衡量的就是用户真正看到的 alpha，而不是未经精修的模型输出。
-fn refined_alpha(pred: &GrayImage, raw: &RgbImage, gt: &GrayImage, cfg: &RefineConfig) -> (GrayImage, (f32, f32, u32)) {
+fn refined_alpha(pred: &GrayImage, raw: &RgbImage, gt: &GrayImage, cfg: &RefineConfig) -> (GrayImage, RefineInfo) {
     let r = refine::refine_with(pred, raw, cfg);
-    let info = (r.coverage, r.ambiguous, r.edge_px);
+    let info = RefineInfo {
+        coverage: r.coverage,
+        ambiguous: r.ambiguous,
+        edge_px: r.edge_px,
+        fragments: r.fragments,
+        holes_filled: r.holes_filled,
+        boundary_entropy: r.boundary_entropy,
+        low_conf: r.low_conf,
+        mid_band: r.mid_band,
+    };
     // 用精修自带的裁切坐标把 alpha 贴回原位置，避免按 GT 框缩放带来的对齐误差。
     let mut out = GrayImage::new(gt.width(), gt.height());
     let (x0, y0, cw, ch) = r.crop_box;
@@ -183,6 +205,19 @@ fn refine_cfg_from_env() -> (RefineConfig, String) {
     c.matte_blend = envf("REF_MATTE_BLEND", c.matte_blend);
     c.matte_radius = envi("REF_MATTE_RADIUS", c.matte_radius);
     c.max_accessories = envi("REF_MAX_ACC", c.max_accessories);
+    // v0.6 新参数（未设置时保持生产默认）
+    c.adaptive = std::env::var("REF_ADAPTIVE").map(|v| v == "1").unwrap_or(c.adaptive);
+    c.color_guide = match std::env::var("REF_GUIDE").ok().as_deref() {
+        Some("rgb") => true,
+        Some("gray") => false,
+        _ => c.color_guide,
+    };
+    c.grow_prob = envf("REF_GROW", c.grow_prob);
+    c.grow_radius = envi("REF_GROW_R", c.grow_radius);
+    c.sample_fg_min = envf("REF_SAMPLE_FG", c.sample_fg_min);
+    c.sample_bg_max = envf("REF_SAMPLE_BG", c.sample_bg_max);
+    c.sample_sigma = envf("REF_SAMPLE_SIGMA", c.sample_sigma);
+    c.decontam_v2 = std::env::var("REF_DECONTAM").map(|v| v == "2").unwrap_or(c.decontam_v2);
     let tag = std::env::var("REF_TAG").unwrap_or_else(|_| "default".into());
     (c, tag)
 }
@@ -239,6 +274,10 @@ struct Score {
     mae: f64,
     edge_mae: f64,
     iou: f64,
+    /// 归一化绝对差 SAD = Σ|p−g| / Σg
+    sad: f64,
+    /// 梯度幅值平均误差 Grad
+    grad: f64,
     cov_pred: f64,
     cov_gt: f64,
     edge_n: usize,
@@ -249,11 +288,15 @@ impl Score {
     fn from_alpha(pred: &GrayImage, gt: &GrayImage) -> Self {
         let (w, h) = gt.dimensions();
         let mut s = Self { n: (w * h) as usize, ..Default::default() };
+        let mut sad_num = 0.0f64;
+        let mut sad_den = 0.0f64;
         for y in 0..h {
             for x in 0..w {
                 let p = pred.get_pixel(x.min(pred.width() - 1), y.min(pred.height() - 1))[0] as f64 / 255.0;
                 let g = gt.get_pixel(x, y)[0] as f64 / 255.0;
                 s.mae += (p - g).abs();
+                sad_num += (p - g).abs();
+                sad_den += g;
                 let inter = p.min(g);
                 let uni = p.max(g);
                 s.iou += if uni > 1e-6 { inter / uni } else { 1.0 };
@@ -265,9 +308,33 @@ impl Score {
                 }
             }
         }
+        // 梯度幅值误差（中心差分）
+        let mut grad_sum = 0.0f64;
+        let mut grad_n = 0usize;
+        if w > 2 && h > 2 {
+            for y in 1..h - 1 {
+                for x in 1..w - 1 {
+                    let gv = |img: &GrayImage, xx: u32, yy: u32, dx: i32, dy: i32| -> f64 {
+                        img.get_pixel(
+                            (xx as i32 + dx).clamp(0, img.width() as i32 - 1) as u32,
+                            (yy as i32 + dy).clamp(0, img.height() as i32 - 1) as u32,
+                        )[0] as f64 / 255.0
+                    };
+                    let mag = |img: &GrayImage| -> f64 {
+                        let gx = (gv(img, x, y, 1, 0) - gv(img, x, y, -1, 0)) * 0.5;
+                        let gy = (gv(img, x, y, 0, 1) - gv(img, x, y, 0, -1)) * 0.5;
+                        (gx * gx + gy * gy).sqrt()
+                    };
+                    grad_sum += (mag(pred) - mag(gt)).abs();
+                    grad_n += 1;
+                }
+            }
+        }
         let n = s.n as f64;
         s.mae /= n;
         s.iou /= n;
+        s.sad = if sad_den > 1e-6 { sad_num / sad_den } else { 0.0 };
+        s.grad = if grad_n > 0 { grad_sum / grad_n as f64 } else { 0.0 };
         s.cov_pred /= n;
         s.cov_gt /= n;
         if s.edge_n > 0 {
@@ -277,8 +344,8 @@ impl Score {
     }
     fn line(&self, name: &str, ms: u128) -> String {
         format!(
-            "{name:<26} MAE={:.4} edgeMAE={:.4} IoU={:.4} cov={:.3}/{:.3} edge_n={} {ms}ms",
-            self.mae, self.edge_mae, self.iou, self.cov_pred, self.cov_gt, self.edge_n
+            "{name:<26} MAE={:.4} edgeMAE={:.4} SAD={:.4} Grad={:.4} IoU={:.4} cov={:.3}/{:.3} edge_n={} {ms}ms",
+            self.mae, self.edge_mae, self.sad, self.grad, self.iou, self.cov_pred, self.cov_gt, self.edge_n
         )
     }
 }
@@ -481,11 +548,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             pred = out.prob;
             let sr = Score::from_alpha(&pred, &gt);
             total.mae += sr.mae; total.edge_mae += sr.edge_mae; total.iou += sr.iou;
+            total.sad += sr.sad; total.grad += sr.grad;
             total.cov_pred += sr.cov_pred; total.cov_gt += sr.cov_gt; total.edge_n += sr.edge_n; total.n += sr.n;
         } else {
             total.mae += s.mae;
             total.edge_mae += s.edge_mae;
             total.iou += s.iou;
+            total.sad += s.sad;
+            total.grad += s.grad;
             total.cov_pred += s.cov_pred;
             total.cov_gt += s.cov_gt;
             total.edge_n += s.edge_n;
@@ -495,15 +565,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         if with_refine && engine != "classic" {
             let t1 = std::time::Instant::now();
-            let (pred_r, (cov, amb, edge_px)) = refined_alpha(&pred, &raw, &gt, &refine_cfg);
+            let (pred_r, info) = refined_alpha(&pred, &raw, &gt, &refine_cfg);
             let rms = t1.elapsed().as_millis();
             let sr = Score::from_alpha(&pred_r, &gt);
             println!("{}", sr.line(&format!("{name}+refine"), rms));
-            println!("  refine: cov={cov:.3} amb={amb:.3} edge_px={edge_px}");
+            println!(
+                "  refine: cov={:.3} amb={:.3} edge_px={} frag={} holes={} ent={:.3} low={:.3} mid={:.3}",
+                info.coverage, info.ambiguous, info.edge_px, info.fragments, info.holes_filled,
+                info.boundary_entropy, info.low_conf, info.mid_band
+            );
             preview(&raw, &pred_r, &gt, &out_dir.join(format!("{name}_{engine}_refined_{refine_tag}.png")));
             total_refined.mae += sr.mae;
             total_refined.edge_mae += sr.edge_mae;
             total_refined.iou += sr.iou;
+            total_refined.sad += sr.sad;
+            total_refined.grad += sr.grad;
             total_refined.cov_pred += sr.cov_pred;
             total_refined.cov_gt += sr.cov_gt;
             total_refined.edge_n += sr.edge_n;
@@ -512,14 +588,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let nf = n.max(1) as f64;
     println!(
-        "=== {engine} 汇总 n={n} | MAE={:.4} edgeMAE={:.4} IoU={:.4} cov={:.3}/{:.3} | 总耗时={}ms 平均={}ms | 峰值RSS={:.0}MB",
-        total.mae / nf, total.edge_mae / nf, total.iou / nf, total.cov_pred / nf, total.cov_gt / nf,
+        "=== {engine} 汇总 n={n} | MAE={:.4} edgeMAE={:.4} SAD={:.4} Grad={:.4} IoU={:.4} cov={:.3}/{:.3} | 总耗时={}ms 平均={}ms | 峰值RSS={:.0}MB",
+        total.mae / nf, total.edge_mae / nf, total.sad / nf, total.grad / nf, total.iou / nf, total.cov_pred / nf, total.cov_gt / nf,
         total_ms, total_ms / n.max(1) as u128, peak_rss_mb()
     );
     if with_refine && engine != "classic" {
         println!(
-            "=== {engine}+refine[{refine_tag}] 汇总 n={n} | MAE={:.4} edgeMAE={:.4} IoU={:.4} cov={:.3}/{:.3}",
-            total_refined.mae / nf, total_refined.edge_mae / nf, total_refined.iou / nf,
+            "=== {engine}+refine[{refine_tag}] 汇总 n={n} | MAE={:.4} edgeMAE={:.4} SAD={:.4} Grad={:.4} IoU={:.4} cov={:.3}/{:.3}",
+            total_refined.mae / nf, total_refined.edge_mae / nf, total_refined.sad / nf, total_refined.grad / nf, total_refined.iou / nf,
             total_refined.cov_pred / nf, total_refined.cov_gt / nf
         );
     }

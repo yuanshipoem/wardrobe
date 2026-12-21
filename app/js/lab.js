@@ -18,15 +18,30 @@ const labAiBtnEl = $('#labAiFill'), labAiLabelEl = $('#labAiLabel');
 const labExtraKindEl = $('#labExtraKind'), labExtraAddEl = $('#labExtraAdd'), labExtraFileEl = $('#labExtraFile'), labExtrasEl = $('#labExtras');
 const labRetouchToggleEl = $('#labRetouchToggle'), labRetouchHintEl = $('#labRetouchHint'), retouchToolsEl = $('#retouchTools');
 const retouchModesEl = $('#retouchModes'), retouchEdgesEl = $('#retouchEdges'), labBrushSizeEl = $('#labBrushSize'), labBrushValEl = $('#labBrushVal');
-const labRetouchUndoEl = $('#labRetouchUndo'), labRetouchResetEl = $('#labRetouchReset'), labRetouchApplyEl = $('#labRetouchApply');
+const rtBrushFieldEl = $('#rtBrushField'), rtWandFieldEl = $('#rtWandField');
+const rtWandTolEl = $('#rtWandTol'), rtWandTolValEl = $('#rtWandTolVal');
+const rtPeekEl = $('#rtPeek'), rtCursorEl = $('#rtCursor');
+const labBrushScreenEl = $('#labBrushScreen');
+const rtZoomInEl = $('#rtZoomIn'), rtZoomOutEl = $('#rtZoomOut'), rtZoomFitEl = $('#rtZoomFit'), rtZoomValEl = $('#rtZoomVal');
+const labRetouchUndoEl = $('#labRetouchUndo'), labRetouchResetEl = $('#labRetouchReset'), labRetouchApplyEl = $('#labRetouchApply'), labRetouchAutoEl = $('#labRetouchAuto');
 const labRetouchCv = $('#labRetouchCv');
+const labReprocessModesEl = $('#labReprocessModes'), labRedetectEl = $('#labRedetect'), labReprocessHintEl = $('#labReprocessHint');
+const labMetaActsEl = $('#labMetaActs');
 
-const lab = { tone: 'none', bg: '#D9DEE2', bgName: '烟蓝', cat: '外套', season: '秋冬', room: ROOMS[0], processing: false, result: null, error: '', aiBusy: false, aiDone: false, extraKind: 'detail', extras: [], extraBusy: false, wishId: '' };
+const lab = { tone: 'none', bg: '#D9DEE2', bgName: '烟蓝', cat: '外套', season: '秋冬', room: ROOMS[0], processing: false, result: null, error: '', aiBusy: false, aiDone: false, extraKind: 'detail', extras: [], extraBusy: false, wishId: '', reTier: '', reprocessArm: null, reprocessTimer: null };
 let compareP = 52, draggingCompare = false, labEnAutofill = '';
 
-/* —— 修边状态：rtActive 是否在修边；rtMode 擦除/恢复；rtEdge 软/硬；rtStack 撤销栈 —— */
-const rt = { active: false, mode: 'erase', edge: 'soft', brush: 28, drawing: false, last: null, stack: [], baseline: null, applying: false };
-const RT_UNDO_LIMIT = 12;
+/* —— 修边状态：rtActive 是否在修边；rtMode 擦除/恢复/魔棒；rtEdge 软/硬；rtStack 撤销栈（按字节限额） —— */
+const rt = {
+  active: false, mode: 'erase', edge: 'soft', brush: 28, wandTol: 32,
+  drawing: false, last: null, stack: [], stackBytes: 0, baseline: null,
+  applying: false, hasAuto: false, dirty: false, peek: false,
+  exitArm: false, exitTimer: null, strokeDirty: false, pending: null,
+  // 视图变换：scale 显示缩放；panX/panY 为 CSS 像素平移；spaceDown 用于空格拖动平移
+  scale: 1, panX: 0, panY: 0, spaceDown: false, panning: false, panStart: null
+};
+const RT_UNDO_BYTES = 128 * 1024 * 1024; // 撤销栈总字节上限，超限时淘汰最旧一步
+const RT_SCALE_MIN = 1, RT_SCALE_MAX = 6, RT_SCALE_STEP = 1.25; // 缩放范围与步进
 
 function setCompareP(p) {
   compareP = Math.max(0, Math.min(100, p));
@@ -81,6 +96,7 @@ function updateLabView() {
   labMetaWrapEl.classList.toggle('err', !!lab.error);
   let statusTxt = '等待原片';
   let metaTxt = '等待照片…';
+  let metaTitle = '';
   if (lab.processing) {
     statusTxt = '正在分离背景…（首次加载模型略慢）';
     metaTxt = '端侧抠图进行中 · 照片不会离开本机';
@@ -91,13 +107,35 @@ function updateLabView() {
     statusTxt = `自动抠图完成 · 影调 ${FILTERS[lab.tone].label} · 已重打柔光投影`;
     const mode = r.preview ? ' · 浏览器预览模式（主色取自原片，成片为示例）' : '';
     metaTxt = `用时 ${r.ms} ms · 主色 ${r.colorName} ${r.colorHex} · 原片 ${r.srcWidth || '—'}×${r.srcHeight || '—'} → 成片 ${r.width}×${r.height}${mode}`;
-    if (r.quality) metaTxt += ` · 质量 ${r.quality.score}/100`;
+    if (r.quality) {
+      const q = r.quality;
+      const pct = v => Math.round((Number(v) || 0) * 100);
+      metaTxt += ` · 成片体检 ${q.score} 分`;
+      metaTitle = `成片体检 ${q.score}/100 · 主色区覆盖 ${pct(q.coverage)}% · 边界模糊 ${pct(q.ambiguous)}% · 低置信 ${(Number(q.lowConf || 0) * 100).toFixed(1)}% · 边界熵 ${Number(q.boundaryEntropy || 0).toFixed(2)} · 碎片 ${q.fragments || 0}`;
+    }
     if (r.warning) metaTxt += ' · 提示：' + r.warning;
   }
   labMetaWrapEl.classList.toggle('warn', !!(r && !lab.processing && !lab.error && r.warning));
+  labMetaEl.title = metaTitle;
   labStatusEl.textContent = statusTxt;
   labMetaEl.textContent = metaTxt;
   labEngineEl.textContent = (r && r.preview) ? '预览模式 · 非桌面端' : engineLabel(r && r.engine);
+  // 一键重抠：有可用成片且非处理中时开放三档快捷按钮与「重新检测」
+  const reReady = !!(r && r.cutUrl && !lab.processing);
+  $$('[data-re]', labReprocessModesEl).forEach(b => {
+    b.disabled = !reReady;
+    const on = reReady && b.dataset.re === lab.reTier;
+    b.classList.toggle('is-active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+  if (labRedetectEl) labRedetectEl.disabled = !reReady;
+  if (labReprocessHintEl) {
+    labReprocessHintEl.textContent = (lab.processing && lab.reTier)
+      ? '正在按「' + reTierLabel(lab.reTier) + '」重抠当前原片…'
+      : '换档重抠当前原片，不必回设置或重新上传；重开会丢弃未应用的修边改动。';
+  }
+  // 质量告警动作：低分体检或引擎告警时，直接给出「用精细档重抠」「进入修边」
+  renderLabMetaActions(r, reReady);
   labSubmitEl.disabled = !(r && !lab.processing);
   const ai = db && db.settings && db.settings.ai;
   const aiReady = !!(r && !lab.processing && !lab.aiBusy && ai && ai.baseUrl && ai.baseUrl.trim());
@@ -132,12 +170,13 @@ function resetLab() {
   lab.bg = '#D9DEE2'; lab.bgName = '烟蓝'; lab.cat = '外套'; lab.season = '秋冬'; lab.room = ROOMS[0];
   lab.processing = false; lab.result = null; lab.error = '';
   lab.aiBusy = false; lab.aiDone = false; labEnAutofill = '';
+  lab.reTier = '';
+  if (lab.reprocessTimer) { clearTimeout(lab.reprocessTimer); lab.reprocessTimer = null; }
+  lab.reprocessArm = null;
   lab.extraKind = 'detail'; lab.extras = []; lab.extraBusy = false; lab.wishId = '';
   // 修边状态复位
-  if (typeof rtExit === 'function') rtExit();
-  rt.stack = []; rt.baseline = null;
+  if (typeof rtHardReset === 'function') rtHardReset();
   if (labRetouchToggleEl) labRetouchToggleEl.disabled = true;
-  rtUpdateButtons();
   try { labExtraFileEl.value = ''; } catch (_) {}
   compareEl.classList.add('is-empty');
   compareEl.classList.remove('scanning', 'is-drag');
@@ -205,30 +244,196 @@ async function loadDemoPhoto() {
 }
 function engineLabel(engine) {
   if (engine === 'ai:isnet-int8') return '端侧 AI 抠图 · ISNet int8 · 不上传云端';
-  if (engine === 'ai:isnet-fp32') return '端侧 AI 抠图 · ISNet fp32 · 不上传云端';
-  if (engine === 'ai:birefnet-lite') return '端侧 AI 抠图 · BiRefNet · 不上传云端';
+  if (engine === 'ai:isnet-fp32') return '端侧 AI 抠图 · ISNet fp32 高清 · 不上传云端';
   if (engine === 'alpha-passthrough') return '原透明底 · 直接沿用 · 不上传云端';
-  if (engine === 'classic') return '基础引擎 · 不上传云端';
+  if (engine === 'classic' || engine === '') return '基础引擎 · 不上传云端';
   return '端侧处理 · 不上传云端';
 }
+
+/* ================= 一键重抠（Reprocess）· 复用当前原片换档重算，不必回设置或重传 =================
+ * 三档：standard 端侧 AI 单遍（跟随设置引擎）／fine 端侧 AI 翻转复核（TTA）／classic 基础引擎。
+ * 「重新检测」按当前设置重抠一次。重抠会生成新的成片文件名，旧成片保留可回滚；
+ * 若修边有未应用改动，需二次确认后才丢弃并重抠（与退出修边同一套保护语义）。
+ */
+const RE_TIERS = ['standard', 'fine', 'classic'];
+function reTierLabel(t) {
+  if (t === 'fine') return '精细';
+  if (t === 'classic') return '基础';
+  return '标准';
+}
+/** 低分体检或引擎告警 → 在告警条里直接给出「用精细档重抠」「进入修边」 */
+function renderLabMetaActions(r, ready) {
+  if (!labMetaActsEl) return;
+  const score = r && r.quality && Number(r.quality.score);
+  const lowScore = typeof score === 'number' && score < 80;
+  const need = !!(ready && r && (r.warning || lowScore));
+  if (!need) { labMetaActsEl.hidden = true; labMetaActsEl.innerHTML = ''; return; }
+  labMetaActsEl.hidden = false;
+  labMetaActsEl.innerHTML = '<button type="button" data-re="fine">用精细档重抠</button>'
+    + '<button type="button" data-re-act="retouch">进入修边</button>';
+}
+/** 档位 → processPhoto 的 mode/quality 参数；standard 跟随设置的引擎，fine 强制 AI 引擎 */
+function reTierParams(tier) {
+  const mode = (db.settings && db.settings.cutoutMode) || 'auto';
+  if (tier === 'classic') return { mode: 'classic', quality: 'standard' };
+  if (tier === 'fine') return { mode: (mode === 'classic' ? 'auto' : mode), quality: 'fine' };
+  return { mode: (mode === 'classic' ? 'auto' : mode), quality: 'standard' };
+}
+/** 二次确认：修边有未应用改动时，第一次点击只提示，3.6 秒内再点同档才执行 */
+function reprocessArm(tier, label) {
+  if (lab.reprocessArm === tier && lab.reprocessTimer) {
+    if (lab.reprocessTimer) clearTimeout(lab.reprocessTimer);
+    lab.reprocessTimer = null; lab.reprocessArm = null;
+    return true;
+  }
+  lab.reprocessArm = tier;
+  toast('有尚未应用的修边改动 · 再点一次「' + label + '」将丢弃并重抠');
+  if (lab.reprocessTimer) clearTimeout(lab.reprocessTimer);
+  lab.reprocessTimer = setTimeout(() => {
+    lab.reprocessArm = null; lab.reprocessTimer = null;
+    if (labReprocessHintEl) labReprocessHintEl.textContent = '换档重抠当前原片，不必回设置或重新上传；重开会丢弃未应用的修边改动。';
+  }, 3600);
+  return false;
+}
+/** 按档位重抠当前原片；tier='current' 表示「重新检测」按当前设置 */
+async function reprocessCutout(tier) {
+  if (lab.processing) return;
+  if (!lab.result || !lab.result.origUrl) { toast('请先放入一张照片完成抠图'); return; }
+  const label = tier === 'current' ? '重新检测' : reTierLabel(tier);
+  if (rt.active && rt.dirty && !rt.applying && !reprocessArm(tier, label)) return;
+  if (rt.active) rtExit(); // 丢弃未应用修边；重抠以自动结果为准
+  const params = tier === 'current'
+    ? { mode: (db.settings && db.settings.cutoutMode) || 'auto', quality: (db.settings && db.settings.cutoutQuality) || 'standard' }
+    : reTierParams(tier);
+  lab.processing = true;
+  lab.error = '';
+  // 非「重新检测」时把当前档位记为高亮；重新检测沿用设置，不高亮任何快捷档
+  lab.reTier = (tier === 'current') ? '' : tier;
+  compareEl.classList.add('scanning');
+  updateLabView();
+  try {
+    const res = await api.processPhoto(lab.result.origUrl, params.mode, params.quality);
+    lab.result = res;
+    lab.processing = false;
+    rt.hasAuto = false; rt.dirty = false;
+    if (res.cutName && res.cutUrl) mediaMap[res.cutName] = res.cutUrl;
+    labRawEl.src = res.origUrl || '';
+    labCutEl.src = res.cutUrl || '';
+    compareEl.classList.remove('is-empty', 'scanning');
+    setCompareP(52);
+    if (labRetouchToggleEl) labRetouchToggleEl.disabled = !(res.cutUrl && res.cutName);
+    updateLabView();
+    toast(label + '完成 · ' + engineLabel(res.engine));
+  } catch (err) {
+    lab.processing = false;
+    lab.reTier = '';
+    lab.error = String(err && err.message ? err.message : err);
+    compareEl.classList.remove('scanning');
+    updateLabView();
+  }
+}
+
 /* ================= 修边（Retouch）· 直接改 alpha，不触碰原片 =================
- * 思路：把成片画到画布，擦除把笔刷内 alpha 乘以衰减、恢复把 alpha 混回 baseline 原值；
- * 只在笔刷包围盒内做像素级运算（软边按距离衰减，硬边全域满强度），每次落笔前压入撤销栈。
- * 应用时导出 RGBA PNG → api.saveCutout 覆盖原成片文件，返回新 cutUrl 更新 mediaMap。
+ * 思路：把成片画到画布，笔刷擦除把 alpha 乘衰减、恢复把 alpha 混回 baseline；
+ * 魔棒（相似区擦除/恢复）用 4 邻域 BFS 圈出与点击点连通且颜色相近的像素，整块清除或找回；
+ * 撤销栈按字节预算保存快照（每步修改前压栈，空笔/无改动不压栈）；「按住看自动」临时显示 baseline；
+ * 应用时导出 RGBA PNG → api.saveCutout 覆盖成片（首次应用前后端会保留 -auto.png 备份），
+ * 返回新 cutUrl 更新 mediaMap，并可用「恢复自动」一键找回自动抠图结果。
  */
 
-/** 画布显示尺寸 → 内部像素坐标 */
-function rtCanvasPoint(e) {
-  const r = labRetouchCv.getBoundingClientRect();
+/** 画布几何：用未变换的容器 compareAfter 做基准（canvas 自身带 transform，getBoundingClientRect 会变形） */
+function rtViewGeom() {
+  const R = compareAfterEl.getBoundingClientRect();
   const cw = labRetouchCv.width, ch = labRetouchCv.height;
-  // object-fit:contain 的缩放与居中
-  const scale = Math.min(r.width / cw, r.height / ch);
-  const dispW = cw * scale, dispH = ch * scale;
-  const ox = (r.width - dispW) / 2, oy = (r.height - dispH) / 2;
+  const fit = (cw && ch) ? (Math.min(R.width / cw, R.height / ch) || 1) : 1;
+  const dispW = cw * fit, dispH = ch * fit;
+  return { R, cw, ch, fit, dispW, dispH, ox: (R.width - dispW) / 2, oy: (R.height - dispH) / 2 };
+}
+
+/** 屏幕坐标 → 内部像素坐标；兼容 object-fit:contain 与 CSS 缩放/平移（transform-origin:center） */
+function rtCanvasPoint(e) {
+  const g = rtViewGeom();
+  if (!g.cw || !g.ch) return { x: 0, y: 0 };
+  const lx = g.R.width / 2 + (e.clientX - g.R.left - g.R.width / 2 - rt.panX) / rt.scale;
+  const ly = g.R.height / 2 + (e.clientY - g.R.top - g.R.height / 2 - rt.panY) / rt.scale;
   return {
-    x: Math.round(((e.clientX - r.left - ox) / scale) || 0),
-    y: Math.round(((e.clientY - r.top - oy) / scale) || 0)
+    x: Math.round(((lx - g.ox) / g.fit) || 0),
+    y: Math.round(((ly - g.oy) / g.fit) || 0)
   };
+}
+
+/** 应用 CSS 视图变换并同步缩放读数与屏幕等效提示 */
+function rtApplyView() {
+  if (!labRetouchCv) return;
+  labRetouchCv.style.transform = `translate(${rt.panX}px, ${rt.panY}px) scale(${rt.scale})`;
+  if (rtZoomValEl) rtZoomValEl.textContent = Math.round(rt.scale * 100) + '%';
+  rtUpdateScreenHint();
+}
+
+/** 笔刷值按「成片像素 → 屏幕像素」换算，提示用户实际下笔覆盖范围 */
+function rtUpdateScreenHint() {
+  if (!labBrushScreenEl) return;
+  if (!rt.active || !labRetouchCv.width || !labRetouchCv.height) { labBrushScreenEl.textContent = ''; return; }
+  const g = rtViewGeom();
+  const screenPx = Math.max(1, Math.round(rt.brush * g.fit * rt.scale));
+  labBrushScreenEl.textContent = '屏幕约 ' + screenPx + 'px';
+}
+
+/** 限制平移量，保证成片至少有一部分留在可视区内 */
+function rtClampPan() {
+  const g = rtViewGeom();
+  const maxX = (g.R.width + g.dispW * rt.scale) / 2 - 24;
+  const maxY = (g.R.height + g.dispH * rt.scale) / 2 - 24;
+  rt.panX = Math.max(-Math.max(0, maxX), Math.min(Math.max(0, maxX), rt.panX));
+  rt.panY = Math.max(-Math.max(0, maxY), Math.min(Math.max(0, maxY), rt.panY));
+}
+
+/** 以某个屏幕点为锚缩放，锚点下的成片像素保持不动 */
+function rtZoomAt(factor, clientX, clientY) {
+  if (!rt.active || rt.peek || rt.applying || !labRetouchCv.width) return;
+  const g = rtViewGeom();
+  const next = Math.max(RT_SCALE_MIN, Math.min(RT_SCALE_MAX, rt.scale * factor));
+  const target = Math.round(next * 100) / 100;
+  if (target === rt.scale) return;
+  const lx = g.R.width / 2 + (clientX - g.R.left - g.R.width / 2 - rt.panX) / rt.scale;
+  const ly = g.R.height / 2 + (clientY - g.R.top - g.R.height / 2 - rt.panY) / rt.scale;
+  rt.scale = target;
+  rt.panX = (clientX - g.R.left - g.R.width / 2) - target * (lx - g.R.width / 2);
+  rt.panY = (clientY - g.R.top - g.R.height / 2) - target * (ly - g.R.height / 2);
+  rtClampPan();
+  rtApplyView();
+}
+
+/** 居中缩放（按钮/键盘用） */
+function rtZoomStep(factor) {
+  const g = rtViewGeom();
+  rtZoomAt(factor, g.R.left + g.R.width / 2, g.R.top + g.R.height / 2);
+}
+
+/** 适应窗口：缩放归 1、平移归零 */
+function rtZoomFit() {
+  rt.scale = 1; rt.panX = 0; rt.panY = 0;
+  rtApplyView();
+}
+
+/** 复位视图状态（进入/退出/重置修边时调用） */
+function rtResetView() {
+  rt.scale = 1; rt.panX = 0; rt.panY = 0; rt.panning = false; rt.panStart = null;
+  if (!labRetouchCv) return;
+  labRetouchCv.style.transform = '';
+  labRetouchCv.classList.remove('is-panning');
+  if (rtZoomValEl) rtZoomValEl.textContent = '100%';
+  rtUpdateScreenHint();
+}
+
+function rtCtx() {
+  return labRetouchCv.getContext('2d', { willReadFrequently: true });
+}
+function rtWandMode() {
+  return rt.mode === 'wand-erase' || rt.mode === 'wand-restore';
+}
+function rtFullSnapshot() {
+  return rtCtx().getImageData(0, 0, labRetouchCv.width, labRetouchCv.height);
 }
 
 /** 从当前成片 src 载入像素到画布（异步）。baseline 保存原始 alpha 用于恢复。 */
@@ -239,12 +444,16 @@ function rtLoad(src) {
     img.onload = () => {
       const cw = img.naturalWidth || img.width, ch = img.naturalHeight || img.height;
       labRetouchCv.width = cw; labRetouchCv.height = ch;
-      const ctx = labRetouchCv.getContext('2d', { willReadFrequently: true });
+      const ctx = rtCtx();
       ctx.clearRect(0, 0, cw, ch);
       ctx.drawImage(img, 0, 0, cw, ch);
       try {
         rt.baseline = ctx.getImageData(0, 0, cw, ch);
         rt.stack = [];
+        rt.stackBytes = 0;
+        rt.dirty = false;
+        rt.pending = null;
+        rt.strokeDirty = false;
         rtUpdateButtons();
         resolve();
       } catch (_) { reject(new Error('无法读取成片像素')); }
@@ -254,18 +463,41 @@ function rtLoad(src) {
   });
 }
 
-/** 压入撤销栈（限制深度） */
-function rtPushUndo() {
-  if (!rt.baseline) return;
-  const ctx = labRetouchCv.getContext('2d', { willReadFrequently: true });
-  try { rt.stack.push(ctx.getImageData(0, 0, labRetouchCv.width, labRetouchCv.height)); } catch (_) { return; }
-  if (rt.stack.length > RT_UNDO_LIMIT) rt.stack.shift();
+/** 压入一份快照：总字节超过预算时淘汰最旧一步（至少保留当前一步） */
+function rtPushSnapshot(snap) {
+  if (!snap) return;
+  const bytes = snap.data ? snap.data.byteLength : 0;
+  rt.stack.push(snap);
+  rt.stackBytes += bytes;
+  while (rt.stack.length > 1 && rt.stackBytes > RT_UNDO_BYTES) {
+    const old = rt.stack.shift();
+    rt.stackBytes -= old.data ? old.data.byteLength : 0;
+  }
+  if (rt.stackBytes < 0) rt.stackBytes = 0;
   rtUpdateButtons();
+}
+
+/** 显式压入当前画布快照（重置/兼容内部调用；笔刷落笔改由指针抬起时按是否改动压栈） */
+function rtPushUndo() {
+  if (!rt.baseline || rt.peek) return;
+  try { rtPushSnapshot(rtFullSnapshot()); } catch (_) { /* ignore */ }
+}
+
+/** 当前画布是否与 baseline 不同（用于撤销后精确维护 dirty 状态） */
+function rtCanvasDiffersFromBaseline() {
+  if (!rt.baseline) return false;
+  try {
+    const cur = rtFullSnapshot().data, base = rt.baseline.data;
+    if (cur.length !== base.length) return true;
+    for (let i = 0; i < cur.length; i++) if (cur[i] !== base[i]) return true;
+    return false;
+  } catch (_) { return rt.dirty; }
 }
 
 /** 在两点之间画一笔（笔刷为圆，包围盒内逐像素改 alpha；擦除乘衰减，恢复混回 baseline） */
 function rtStroke(x0, y0, x1, y1) {
-  const ctx = labRetouchCv.getContext('2d', { willReadFrequently: true });
+  if (rt.peek) return;
+  const ctx = rtCtx();
   const W = labRetouchCv.width, H = labRetouchCv.height;
   const r = rt.brush / 2;
   const dist = Math.hypot(x1 - x0, y1 - y0);
@@ -284,17 +516,25 @@ function rtStroke(x0, y0, x1, y1) {
         const dd = Math.hypot((minX + xx) - cx, (minY + yy) - cy);
         if (dd > r) continue;
         // 力度：硬边=1；软边中心 1、边缘线性衰减到 0
-        const w = rt.edge === 'hard' ? 1 : (1 - dd / r) * 1.25 > 1 ? 1 : (1 - dd / r) * 1.25;
+        let w = rt.edge === 'hard' ? 1 : (1 - dd / r) * 1.25;
+        if (w > 1) w = 1;
         const idx = (yy * bw + xx) * 4;
         if (rt.mode === 'erase') {
-          d[idx + 3] = Math.max(0, Math.round(d[idx + 3] * (1 - w)));
+          const a = d[idx + 3];
+          const na = Math.max(0, Math.round(a * (1 - w)));
+          if (na !== a) { d[idx + 3] = na; rt.strokeDirty = true; }
         } else if (baseData) {
           // 恢复：alpha 向 baseline 原值插值，RGB 同步取回（原像素就在 baseline 里）
           const bi = ((minY + yy) * W + (minX + xx)) * 4;
-          d[idx] = Math.round(d[idx] * (1 - w) + baseData[bi] * w);
-          d[idx + 1] = Math.round(d[idx + 1] * (1 - w) + baseData[bi + 1] * w);
-          d[idx + 2] = Math.round(d[idx + 2] * (1 - w) + baseData[bi + 2] * w);
-          d[idx + 3] = Math.round(d[idx + 3] * (1 - w) + baseData[bi + 3] * w);
+          const r0 = d[idx], g0 = d[idx + 1], b0 = d[idx + 2], a0 = d[idx + 3];
+          const nr = Math.round(r0 * (1 - w) + baseData[bi] * w);
+          const ng = Math.round(g0 * (1 - w) + baseData[bi + 1] * w);
+          const nb = Math.round(b0 * (1 - w) + baseData[bi + 2] * w);
+          const na = Math.round(a0 * (1 - w) + baseData[bi + 3] * w);
+          if (nr !== r0 || ng !== g0 || nb !== b0 || na !== a0) {
+            d[idx] = nr; d[idx + 1] = ng; d[idx + 2] = nb; d[idx + 3] = na;
+            rt.strokeDirty = true;
+          }
         }
       }
     }
@@ -302,17 +542,205 @@ function rtStroke(x0, y0, x1, y1) {
   }
 }
 
+/** 相似区魔棒：4 邻域 BFS，按与种子色的 RGB 欧氏距离（阈值 = 容差×2）圈定连通区域 */
+function rtWandApply(x, y) {
+  const W = labRetouchCv.width, H = labRetouchCv.height;
+  x = Math.round(x); y = Math.round(y);
+  if (x < 0 || y < 0 || x >= W || y >= H) return;
+  if (rt.peek || rt.applying) return;
+  const ctx = rtCtx();
+  const cur = ctx.getImageData(0, 0, W, H);
+  const d = cur.data;
+  const base = rt.baseline ? rt.baseline.data : null;
+  const erase = rt.mode === 'wand-erase';
+  const si = (y * W + x) * 4;
+  if (erase) {
+    if (d[si + 3] <= 8) { toast('这里已经是透明背景；要恢复请切到「相似区恢复」'); return; }
+  } else {
+    if (!base) { toast('还没有可恢复的自动抠图基准'); return; }
+    const ba = base[si + 3];
+    if (ba <= 16 || d[si + 3] >= ba - 8) { toast('这里没有可恢复的透明区；请点被擦除的区域'); return; }
+  }
+  const tol = Math.max(8, Math.min(90, Number(rt.wandTol) || 32));
+  const lim = tol * 2;
+  const thr2 = lim * lim;
+  const seedR = erase ? d[si] : base[si];
+  const seedG = erase ? d[si + 1] : base[si + 1];
+  const seedB = erase ? d[si + 2] : base[si + 2];
+  const maxArea = Math.floor(W * H * 0.35);
+  const visited = new Uint8Array(W * H);
+  const stack = [y * W + x];
+  visited[y * W + x] = 1;
+  let seen = 1;
+  const targets = [];
+  const tooBig = () => { toast('相似区域过大，请调低容差或用笔刷处理'); };
+  while (stack.length) {
+    const idx = stack.pop();
+    const pi = idx * 4;
+    if (erase) {
+      if (d[pi + 3] <= 8) continue; // 透明处断开，避免穿过已清区域
+      const dr = d[pi] - seedR, dg = d[pi + 1] - seedG, db = d[pi + 2] - seedB;
+      if (dr * dr + dg * dg + db * db > thr2) continue;
+    } else {
+      if (base[pi + 3] <= 16) continue;
+      if (d[pi + 3] >= base[pi + 3] - 8) continue; // 该像素没有被擦过
+      const dr = base[pi] - seedR, dg = base[pi + 1] - seedG, db = base[pi + 2] - seedB;
+      if (dr * dr + dg * dg + db * db > thr2) continue;
+    }
+    targets.push(idx);
+    if (targets.length > maxArea) { tooBig(); return; }
+    const cx = idx % W, cy = (idx / W) | 0;
+    if (cx > 0 && !visited[idx - 1]) { visited[idx - 1] = 1; stack.push(idx - 1); if (++seen > maxArea) { tooBig(); return; } }
+    if (cx < W - 1 && !visited[idx + 1]) { visited[idx + 1] = 1; stack.push(idx + 1); if (++seen > maxArea) { tooBig(); return; } }
+    if (cy > 0 && !visited[idx - W]) { visited[idx - W] = 1; stack.push(idx - W); if (++seen > maxArea) { tooBig(); return; } }
+    if (cy < H - 1 && !visited[idx + W]) { visited[idx + W] = 1; stack.push(idx + W); if (++seen > maxArea) { tooBig(); return; } }
+  }
+  if (!targets.length) return;
+  // 先用未改动的画布做撤销快照，再修改并回写
+  rtPushSnapshot(ctx.getImageData(0, 0, W, H));
+  let changed = 0;
+  if (erase) {
+    for (let k = 0; k < targets.length; k++) {
+      const pi = targets[k] * 4;
+      if (d[pi] || d[pi + 1] || d[pi + 2] || d[pi + 3]) {
+        d[pi] = 0; d[pi + 1] = 0; d[pi + 2] = 0; d[pi + 3] = 0;
+        changed++;
+      }
+    }
+  } else {
+    for (let k = 0; k < targets.length; k++) {
+      const pi = targets[k] * 4;
+      if (d[pi] !== base[pi] || d[pi + 1] !== base[pi + 1] || d[pi + 2] !== base[pi + 2] || d[pi + 3] !== base[pi + 3]) {
+        d[pi] = base[pi]; d[pi + 1] = base[pi + 1]; d[pi + 2] = base[pi + 2]; d[pi + 3] = base[pi + 3];
+        changed++;
+      }
+    }
+  }
+  if (!changed) return;
+  ctx.putImageData(cur, 0, 0);
+  rt.dirty = rtCanvasDiffersFromBaseline();
+  rtUpdateButtons();
+  toast(erase ? `相似区擦除 · 清除 ${changed} 像素` : `相似区恢复 · 找回 ${changed} 像素`);
+}
+
+/** 光标圈：跟随指针，直径按成片像素 → 屏幕像素换算（含缩放），魔棒模式固定小圈 */
+function rtUpdateCursor(e) {
+  if (!rtCursorEl) return;
+  if (!rt.active || rt.peek || !e || e.pointerType === 'touch') { rtCursorEl.hidden = true; return; }
+  const g = rtViewGeom();
+  if (!g.cw || !g.ch) { rtCursorEl.hidden = true; return; }
+  // 指针相对「未变换的成片显示区」的落点，超出成片范围则隐藏
+  const lx = g.R.width / 2 + (e.clientX - g.R.left - g.R.width / 2 - rt.panX) / rt.scale;
+  const ly = g.R.height / 2 + (e.clientY - g.R.top - g.R.height / 2 - rt.panY) / rt.scale;
+  if (lx < g.ox || ly < g.oy || lx > g.ox + g.dispW || ly > g.oy + g.dispH) { rtCursorEl.hidden = true; return; }
+  const host = compareAfterEl.getBoundingClientRect();
+  const ring = rtWandMode() ? 16 : Math.max(8, Math.round(rt.brush * g.fit * rt.scale));
+  rtCursorEl.style.width = ring + 'px';
+  rtCursorEl.style.height = ring + 'px';
+  rtCursorEl.style.left = (e.clientX - host.left) + 'px';
+  rtCursorEl.style.top = (e.clientY - host.top) + 'px';
+  rtCursorEl.hidden = false;
+}
+
+/* —— 按住看自动：临时把 baseline 画到画布上，松开恢复当前编辑状态 —— */
+let rtPeekSaved = null;
+function rtPeekStart() {
+  if (!rt.active || !rt.baseline || rt.peek || rt.applying) return;
+  try { rtPeekSaved = rtFullSnapshot(); } catch (_) { rtPeekSaved = null; return; }
+  rt.peek = true;
+  rtCtx().putImageData(rt.baseline, 0, 0);
+  if (rtPeekEl) { rtPeekEl.classList.add('is-active'); rtPeekEl.setAttribute('aria-pressed', 'true'); }
+  if (rtCursorEl) rtCursorEl.hidden = true;
+}
+function rtPeekEnd() {
+  if (!rt.peek) return;
+  rt.peek = false;
+  if (rtPeekSaved) {
+    try { rtCtx().putImageData(rtPeekSaved, 0, 0); } catch (_) { /* ignore */ }
+    rtPeekSaved = null;
+  }
+  if (rtPeekEl) { rtPeekEl.classList.remove('is-active'); rtPeekEl.setAttribute('aria-pressed', 'false'); }
+}
+
+/** 同步修边模式 UI：笔刷才显示大小滑杆，魔棒显示容差滑杆；更新模式按钮 aria-pressed 与提示 */
+function rtSyncModeUI() {
+  const wand = rtWandMode();
+  if (rtBrushFieldEl) rtBrushFieldEl.hidden = wand;
+  if (rtWandFieldEl) rtWandFieldEl.hidden = !wand;
+  if (retouchModesEl) {
+    $$('[data-rt]', retouchModesEl).forEach(x => {
+      const on = x.dataset.rt === rt.mode;
+      x.classList.toggle('is-active', on);
+      x.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  if (retouchEdgesEl) {
+    $$('[data-edge]', retouchEdgesEl).forEach(x => {
+      const on = x.dataset.edge === rt.edge;
+      x.classList.toggle('is-active', on);
+      x.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  if (labRetouchHintEl && rt.active) {
+    if (rt.mode === 'wand-erase') labRetouchHintEl.textContent = '相似区擦除：点一下残留背景，清除与它相连且颜色相近的像素 · 可在下方调容差';
+    else if (rt.mode === 'wand-restore') labRetouchHintEl.textContent = '相似区恢复：点一下被擦掉的透明区，找回与它相连且颜色相近的原始像素';
+    else if (rt.mode === 'restore') labRetouchHintEl.textContent = '恢复笔刷：按住拖动，把被误删的衣角找回来 · 可按住「看自动」对照';
+    else labRetouchHintEl.textContent = '擦除笔刷：按住拖动擦掉残留背景 · 可在上方调笔刷大小，可按住「看自动」对照';
+  }
+}
+
 function rtUpdateButtons() {
   const hasStack = rt.stack.length > 0;
-  if (labRetouchUndoEl) labRetouchUndoEl.disabled = !hasStack;
-  if (labRetouchResetEl) labRetouchResetEl.disabled = !rt.baseline;
-  if (labRetouchApplyEl) labRetouchApplyEl.disabled = !rt.active || !rt.baseline;
+  const ready = !!rt.baseline;
+  if (labRetouchUndoEl) labRetouchUndoEl.disabled = !hasStack || rt.applying;
+  if (labRetouchResetEl) labRetouchResetEl.disabled = !ready || rt.applying;
+  if (labRetouchApplyEl) labRetouchApplyEl.disabled = !rt.active || !ready || rt.applying;
+  if (labRetouchAutoEl) labRetouchAutoEl.disabled = !rt.active || !ready || rt.applying || !rt.hasAuto;
+  if (labRetouchToggleEl && !rt.active) labRetouchToggleEl.disabled = !(lab.result && lab.result.cutUrl) || rt.applying;
+}
+
+function rtClearExitArm() {
+  rt.exitArm = false;
+  if (rt.exitTimer) { clearTimeout(rt.exitTimer); rt.exitTimer = null; }
+  if (labRetouchToggleEl && rt.active) {
+    labRetouchToggleEl.classList.remove('is-armed');
+    labRetouchToggleEl.textContent = '✓ 退出修边';
+  }
+}
+
+/** 请求退出修边：有未应用改动时先警告，再点一次才真正退出 */
+function rtRequestExit() {
+  if (!rt.active) return;
+  if (rt.peek) rtPeekEnd();
+  if (rt.dirty && !rt.applying && !rt.exitArm) {
+    rt.exitArm = true;
+    if (labRetouchToggleEl) {
+      labRetouchToggleEl.classList.add('is-armed');
+      labRetouchToggleEl.textContent = '有未应用改动 · 再点一次退出';
+    }
+    toast('有尚未应用的修边改动 · 再点一次退出，或点「应用修边」保存');
+    if (rt.exitTimer) clearTimeout(rt.exitTimer);
+    rt.exitTimer = setTimeout(() => rtClearExitArm(), 3600);
+    return;
+  }
+  rtClearExitArm();
+  rtExit();
 }
 
 function rtSetRetouch(on) {
-  if (!on) { rtExit(); return; }
+  if (!on) { rtRequestExit(); return; }
   if (!lab.result || !lab.result.cutUrl) { toast('请先放入一张照片完成抠图'); return; }
+  if (rt.active) return;
   rt.active = true;
+  rt.dirty = false;
+  rt.baseline = null;
+  rt.stack = [];
+  rt.stackBytes = 0;
+  rt.pending = null;
+  rt.strokeDirty = false;
+  rt.drawing = false;
+  rt.last = null;
+  rtResetView();
   compareEl.classList.add('is-retouch');
   if (labRetouchToggleEl) {
     labRetouchToggleEl.classList.add('is-active');
@@ -320,62 +748,105 @@ function rtSetRetouch(on) {
     labRetouchToggleEl.textContent = '✓ 退出修边';
   }
   if (retouchToolsEl) retouchToolsEl.hidden = false;
-  if (labRetouchHintEl) labRetouchHintEl.textContent = '在成片上按住拖动：擦除残留背景 / 恢复被误删衣角 · 可撤销后应用';
-  rtLoad(lab.result.cutUrl).then(rtUpdateButtons).catch(err => {
+  rtSyncModeUI();
+  rtUpdateButtons();
+  rtLoad(lab.result.cutUrl).then(() => {
+    rtUpdateButtons();
+  }).catch(err => {
     toast('修边初始化失败：' + esc(String(err && err.message ? err.message : err)));
     rtExit();
   });
 }
 
 function rtExit() {
-  rt.active = false; rt.drawing = false; rt.last = null;
+  if (rt.peek) rtPeekEnd();
+  rtClearExitArm();
+  rt.active = false;
+  rt.drawing = false;
+  rt.last = null;
+  rt.pending = null;
+  rt.strokeDirty = false;
+  rt.panning = false;
+  rt.panStart = null;
+  if (rtCursorEl) rtCursorEl.hidden = true;
+  rtResetView();
   compareEl.classList.remove('is-retouch');
   if (labRetouchToggleEl) {
-    labRetouchToggleEl.classList.remove('is-active');
+    labRetouchToggleEl.classList.remove('is-active', 'is-armed');
     labRetouchToggleEl.setAttribute('aria-pressed', 'false');
     labRetouchToggleEl.textContent = '✎ 进入修边';
   }
   if (retouchToolsEl) retouchToolsEl.hidden = true;
+  if (labRetouchHintEl) labRetouchHintEl.textContent = '抠图后可微调边缘：擦掉残留背景、恢复被误删的衣角';
+  rtUpdateButtons();
+}
+
+/** 清空全部修边状态（关闭/重置存档室时调用） */
+function rtHardReset() {
+  rtExit();
+  rt.stack = [];
+  rt.stackBytes = 0;
+  rt.baseline = null;
+  rt.hasAuto = false;
+  rt.dirty = false;
+  rt.mode = 'erase';
+  rt.edge = 'soft';
+  rt.wandTol = 32;
+  rt.spaceDown = false;
+  rtResetView();
+  if (rtWandTolEl) rtWandTolEl.value = '32';
+  if (rtWandTolValEl) rtWandTolValEl.textContent = '32';
+  rtSyncModeUI();
   rtUpdateButtons();
 }
 
 function rtUndo() {
-  if (!rt.stack.length) return;
+  if (rt.peek) rtPeekEnd();
+  if (!rt.stack.length || rt.applying) return;
   const prev = rt.stack.pop();
-  const ctx = labRetouchCv.getContext('2d', { willReadFrequently: true });
-  ctx.putImageData(prev, 0, 0);
+  rt.stackBytes = Math.max(0, rt.stackBytes - (prev.data ? prev.data.byteLength : 0));
+  rtCtx().putImageData(prev, 0, 0);
+  rt.dirty = rtCanvasDiffersFromBaseline();
   rtUpdateButtons();
 }
 
 function rtReset() {
-  if (!rt.baseline) return;
-  rtPushUndo();
-  const ctx = labRetouchCv.getContext('2d', { willReadFrequently: true });
-  ctx.putImageData(rt.baseline, 0, 0);
+  if (!rt.baseline || rt.applying) return;
+  if (rt.peek) rtPeekEnd();
+  if (rtCanvasDiffersFromBaseline()) {
+    rtPushUndo();
+    rtCtx().putImageData(rt.baseline, 0, 0);
+  }
+  rt.dirty = false;
   rtUpdateButtons();
 }
 
 async function rtApply() {
   if (rt.applying || !rt.active || !lab.result) return;
+  if (rt.peek) rtPeekEnd();
   rt.applying = true;
   if (labRetouchApplyEl) { labRetouchApplyEl.disabled = true; labRetouchApplyEl.textContent = '应用中…'; }
+  rtUpdateButtons();
   try {
     const dataUrl = labRetouchCv.toDataURL('image/png');
     const name = lab.result.cutName || '';
     const saved = await api.saveCutout(dataUrl, name);
-    // 更新成片引用：预览模式返回新 data URL；桌面模式覆盖同名文件后返回新 url
+    // 更新成片引用：预览模式返回新 data URL；桌面模式覆盖同名文件后返回带版本参数的 url
     const newUrl = saved.url || dataUrl;
     if (lab.result.cutName && newUrl) mediaMap[lab.result.cutName] = newUrl;
     lab.result.cutUrl = newUrl;
     if (saved.colorHex) { lab.result.colorHex = saved.colorHex; lab.result.colorName = saved.colorName; }
+    rt.hasAuto = !!saved.autoSaved;
     labCutEl.src = newUrl;
+    rt.dirty = false;
     rtExit();
     updateLabView();
-    toast(saved.changedPixels > 0 || saved.preview
-      ? '修边已应用 · 成片边缘已更新，原片保持不变'
-      : '没有检测到边缘改动，成片未变化');
+    const changed = Number(saved.changedPixels) || 0;
+    if (saved.preview) toast('修边已应用（预览模式）· 成片仅临时更新，未写盘');
+    else if (changed > 0) toast(`修边已应用 · 更新 ${changed} 像素` + (rt.hasAuto ? ' · 已保留自动结果，可用「恢复自动」找回' : ''));
+    else toast('没有检测到边缘改动，成片未变化');
   } catch (err) {
-    toast('修边应用失败：' + esc(String(err && err.message ? err.message : err).slice(0, 90)));
+    toast('修边应用失败：' + esc(String(err && err.message ? err.message : err).slice(0, 120)));
   } finally {
     rt.applying = false;
     if (labRetouchApplyEl) labRetouchApplyEl.textContent = '应用修边';
@@ -383,52 +854,212 @@ async function rtApply() {
   }
 }
 
-// 画布指针绘制
+/** 恢复自动：把成片恢复到首次修边前的自动抠图结果（后端把 -auto.png 写回） */
+async function rtRestoreAuto() {
+  if (rt.applying || !rt.active || !lab.result) return;
+  if (!rt.hasAuto) { toast('还没有保留的自动抠图结果（应用一次修边后会自动保留）'); return; }
+  if (rt.peek) rtPeekEnd();
+  rt.applying = true;
+  if (labRetouchAutoEl) labRetouchAutoEl.textContent = '恢复中…';
+  rtUpdateButtons();
+  try {
+    const saved = await api.restoreCutoutAuto(lab.result.cutName || '');
+    const newUrl = saved.url || lab.result.cutUrl;
+    if (lab.result.cutName && newUrl) mediaMap[lab.result.cutName] = newUrl;
+    lab.result.cutUrl = newUrl;
+    if (saved.colorHex) { lab.result.colorHex = saved.colorHex; lab.result.colorName = saved.colorName; }
+    labCutEl.src = newUrl;
+    rt.hasAuto = false;
+    rt.dirty = false;
+    rt.baseline = null;
+    rt.stack = [];
+    rt.stackBytes = 0;
+    rtExit();
+    updateLabView();
+    toast('已恢复自动抠图结果 · 可重新进入修边');
+  } catch (err) {
+    toast('恢复自动失败：' + esc(String(err && err.message ? err.message : err).slice(0, 120)));
+  } finally {
+    rt.applying = false;
+    if (labRetouchAutoEl) labRetouchAutoEl.textContent = '恢复自动';
+    rtUpdateButtons();
+  }
+}
+
+// 画布指针：魔棒单击；笔刷落笔前记录 pending 快照，抬起时仅在确有改动才压入撤销栈；
+// 中键 或 空格+左键 拖动平移；滚轮以指针为锚缩放
 if (labRetouchCv) {
   labRetouchCv.addEventListener('pointerdown', e => {
-    if (!rt.active) return;
-    rtPushUndo();
+    if (!rt.active || rt.peek) return;
+    e.preventDefault();
+    if (rt.applying) return;
+    // 平移优先：中键，或按住空格的左键
+    const panBtn = e.button === 1 || (e.button === 0 && rt.spaceDown);
+    if (panBtn) {
+      rt.panning = true;
+      rt.panStart = { x: e.clientX, y: e.clientY, panX: rt.panX, panY: rt.panY };
+      labRetouchCv.classList.add('is-panning');
+      if (rtCursorEl) rtCursorEl.hidden = true;
+      try { labRetouchCv.setPointerCapture(e.pointerId); } catch (_) {}
+      return;
+    }
+    if (typeof e.button === 'number' && e.button !== 0) return;
+    if (rtWandMode()) {
+      const p = rtCanvasPoint(e);
+      rtUpdateCursor(e);
+      rtWandApply(p.x, p.y);
+      return;
+    }
+    rt.strokeDirty = false;
+    try { rt.pending = rtFullSnapshot(); } catch (_) { rt.pending = null; }
     rt.drawing = true;
     try { labRetouchCv.setPointerCapture(e.pointerId); } catch (_) {}
     rt.last = rtCanvasPoint(e);
     rtStroke(rt.last.x, rt.last.y, rt.last.x, rt.last.y);
-    e.preventDefault();
+    rtUpdateCursor(e);
   });
   labRetouchCv.addEventListener('pointermove', e => {
-    if (!rt.active || !rt.drawing) return;
+    if (!rt.active) return;
+    if (rt.panning && rt.panStart) {
+      rt.panX = rt.panStart.panX + (e.clientX - rt.panStart.x);
+      rt.panY = rt.panStart.panY + (e.clientY - rt.panStart.y);
+      rtClampPan();
+      rtApplyView();
+      return;
+    }
+    rtUpdateCursor(e);
+    if (!rt.drawing || rt.peek || rtWandMode()) return;
     const p = rtCanvasPoint(e);
     if (rt.last) rtStroke(rt.last.x, rt.last.y, p.x, p.y);
     rt.last = p;
   });
-  const endStroke = () => { rt.drawing = false; rt.last = null; };
+  const endStroke = () => {
+    if (rt.panning) {
+      rt.panning = false;
+      rt.panStart = null;
+      labRetouchCv.classList.remove('is-panning');
+      return;
+    }
+    if (rt.drawing && rt.strokeDirty && rt.pending) {
+      rtPushSnapshot(rt.pending);
+      rt.dirty = true;
+    }
+    rt.drawing = false;
+    rt.last = null;
+    rt.pending = null;
+    rt.strokeDirty = false;
+  };
   labRetouchCv.addEventListener('pointerup', endStroke);
   labRetouchCv.addEventListener('pointercancel', endStroke);
+  labRetouchCv.addEventListener('pointerleave', () => { if (rtCursorEl && !rt.drawing) rtCursorEl.hidden = true; });
+  labRetouchCv.addEventListener('pointerenter', e => { if (rt.active && !rt.panning) rtUpdateCursor(e); });
+  labRetouchCv.addEventListener('wheel', e => {
+    if (!rt.active || rt.peek) return;
+    e.preventDefault();
+    rtZoomAt(e.deltaY < 0 ? RT_SCALE_STEP : 1 / RT_SCALE_STEP, e.clientX, e.clientY);
+  }, { passive: false });
+  labRetouchCv.addEventListener('auxclick', e => { if (e.button === 1) e.preventDefault(); });
 }
 if (labRetouchToggleEl) labRetouchToggleEl.addEventListener('click', () => rtSetRetouch(!rt.active));
 if (retouchModesEl) retouchModesEl.addEventListener('click', e => {
   const b = e.target.closest('[data-rt]'); if (!b) return;
+  if (rt.applying) return;
+  if (rt.peek) rtPeekEnd();
   rt.mode = b.dataset.rt;
-  $$('[data-rt]', retouchModesEl).forEach(x => {
-    const on = x === b; x.classList.toggle('is-active', on); x.setAttribute('aria-pressed', on ? 'true' : 'false');
-  });
+  rtSyncModeUI();
 });
 if (retouchEdgesEl) retouchEdgesEl.addEventListener('click', e => {
   const b = e.target.closest('[data-edge]'); if (!b) return;
   rt.edge = b.dataset.edge;
-  $$('[data-edge]', retouchEdgesEl).forEach(x => {
-    const on = x === b; x.classList.toggle('is-active', on); x.setAttribute('aria-pressed', on ? 'true' : 'false');
-  });
+  rtSyncModeUI();
 });
 if (labBrushSizeEl) labBrushSizeEl.addEventListener('input', () => {
-  rt.brush = Number(labBrushSizeEl.value) || 28;
+  rt.brush = Math.max(6, Math.min(180, Number(labBrushSizeEl.value) || 28));
   if (labBrushValEl) labBrushValEl.textContent = String(rt.brush);
+  rtUpdateScreenHint();
 });
+if (rtWandTolEl) rtWandTolEl.addEventListener('input', () => {
+  rt.wandTol = Math.max(8, Math.min(90, Number(rtWandTolEl.value) || 32));
+  if (rtWandTolValEl) rtWandTolValEl.textContent = String(rt.wandTol);
+});
+if (rtZoomInEl) rtZoomInEl.addEventListener('click', () => rtZoomStep(RT_SCALE_STEP));
+if (rtZoomOutEl) rtZoomOutEl.addEventListener('click', () => rtZoomStep(1 / RT_SCALE_STEP));
+if (rtZoomFitEl) rtZoomFitEl.addEventListener('click', () => rtZoomFit());
+if (rtPeekEl) {
+  rtPeekEl.addEventListener('pointerdown', e => { e.preventDefault(); rtPeekStart(); });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => rtPeekEl.addEventListener(ev, rtPeekEnd));
+  rtPeekEl.addEventListener('keydown', e => {
+    if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); rtPeekStart(); }
+  });
+  rtPeekEl.addEventListener('keyup', e => {
+    if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); rtPeekEnd(); }
+  });
+  rtPeekEl.addEventListener('blur', rtPeekEnd);
+}
 if (labRetouchUndoEl) labRetouchUndoEl.addEventListener('click', rtUndo);
 if (labRetouchResetEl) labRetouchResetEl.addEventListener('click', rtReset);
 if (labRetouchApplyEl) labRetouchApplyEl.addEventListener('click', rtApply);
+if (labRetouchAutoEl) labRetouchAutoEl.addEventListener('click', rtRestoreAuto);
+/** 修边快捷键是否可用：修边激活、无输入焦点、非合成事件修饰冲突 */
+function rtKeysAllowed(e) {
+  if (!rt.active || rt.applying) return false;
+  const t = e.target;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return false;
+  return true;
+}
+/** 设置笔刷大小并同步滑杆、读数、屏幕等效提示 */
+function rtSetBrush(v) {
+  const next = Math.max(6, Math.min(180, Math.round(v)));
+  if (next === rt.brush) return;
+  rt.brush = next;
+  if (labBrushSizeEl) labBrushSizeEl.value = String(next);
+  if (labBrushValEl) labBrushValEl.textContent = String(next);
+  rtUpdateScreenHint();
+}
+window.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && rt.active) {
+    e.preventDefault();
+    e.stopPropagation();
+    rtRequestExit();
+    return;
+  }
+  if (!rtKeysAllowed(e)) return;
+  // 空格：按住进入平移修饰（避免页面滚动）
+  if (e.code === 'Space' || e.key === ' ') {
+    if (e.target === rtPeekEl) return; // 看自动按钮自身的空格键行为优先
+    e.preventDefault();
+    rt.spaceDown = true;
+    return;
+  }
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && (e.key === 'z' || e.key === 'Z')) {
+    e.preventDefault();
+    rtUndo();
+    return;
+  }
+  if (mod) return; // 其余组合键交给浏览器
+  const k = e.key.toLowerCase();
+  if (e.key === '[') { e.preventDefault(); rtSetBrush(rt.brush - 2); }
+  else if (e.key === ']') { e.preventDefault(); rtSetBrush(rt.brush + 2); }
+  else if (k === 'e') { e.preventDefault(); if (rt.peek) rtPeekEnd(); rt.mode = 'erase'; rtSyncModeUI(); }
+  else if (k === 'r') { e.preventDefault(); if (rt.peek) rtPeekEnd(); rt.mode = 'restore'; rtSyncModeUI(); }
+  else if (e.key === '0') { e.preventDefault(); rtZoomFit(); }
+  else if (e.key === '+' || e.key === '=') { e.preventDefault(); rtZoomStep(RT_SCALE_STEP); }
+  else if (e.key === '-' || e.key === '_') { e.preventDefault(); rtZoomStep(1 / RT_SCALE_STEP); }
+}, true);
+window.addEventListener('keyup', e => {
+  if (e.code === 'Space' || e.key === ' ') rt.spaceDown = false;
+});
+window.addEventListener('blur', () => { rt.spaceDown = false; });
+window.addEventListener('resize', () => { if (rt.active) rtUpdateScreenHint(); });
 
 async function runLab(loader) {
   if (lab.processing) return;
+  if (rt.active) rtExit();
+  rt.hasAuto = false; rt.dirty = false;
+  lab.reTier = '';
+  if (lab.reprocessTimer) { clearTimeout(lab.reprocessTimer); lab.reprocessTimer = null; }
+  lab.reprocessArm = null;
   lab.processing = true; lab.result = null; lab.error = '';
   compareEl.classList.add('scanning');
   updateLabView();
@@ -439,6 +1070,7 @@ async function runLab(loader) {
     const res = await api.processPhoto(dataUrl, cutoutMode, cutoutQuality);
     lab.result = res;
     lab.processing = false;
+    rt.hasAuto = false; rt.dirty = false;
     if (res.cutName && res.cutUrl) mediaMap[res.cutName] = res.cutUrl;
     labRawEl.src = res.origUrl || '';
     labCutEl.src = res.cutUrl || '';
@@ -509,6 +1141,20 @@ async function runAiCatalogue() {
   }
 }
 labAiBtnEl.addEventListener('click', runAiCatalogue);
+
+// 一键重抠：三档快捷按钮 + 重新检测
+if (labReprocessModesEl) labReprocessModesEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-re]');
+  if (!b || b.disabled || !RE_TIERS.includes(b.dataset.re)) return;
+  reprocessCutout(b.dataset.re);
+});
+if (labRedetectEl) labRedetectEl.addEventListener('click', () => { if (!labRedetectEl.disabled) reprocessCutout('current'); });
+// 告警条动作：用精细档重抠 / 进入修边（事件委托，容器内容会重建）
+if (labMetaActsEl) labMetaActsEl.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.re === 'fine') reprocessCutout('fine');
+  else if (b.dataset.reAct === 'retouch' && labRetouchToggleEl && !labRetouchToggleEl.disabled) rtSetRetouch(true);
+});
 
 compareEl.addEventListener('click', e => {
   if (e.target.closest('#pickPhoto')) { e.stopPropagation(); pickPhoto(); return; }

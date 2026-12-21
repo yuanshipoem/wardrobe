@@ -34,7 +34,7 @@ async function makePng(page, color) {
       state: window.__wardrobe.state.appVersion,
       about: document.querySelector('#aboutVer').textContent
     }));
-    check('版本号显示 v0.5.0', /0\.5\.0/.test(ver.foot) && ver.state === '0.5.0' && /0\.5\.0/.test(ver.about), ver);
+    check('版本号显示 v0.6.0', /0\.6\.0/.test(ver.foot) && ver.state === '0.6.0' && /0\.6\.0/.test(ver.about), ver);
 
     const dates = await page.evaluate(() => ({
       today: TODAY_ISO,

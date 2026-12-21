@@ -342,4 +342,48 @@ mod tests {
         assert!(remove_model(&dir, "isnet-fp32").is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
+
+    /// 内置模型自愈：数据目录副本损坏（大小 / 哈希不符）时，ensure_builtin 应重新从安装资源拷贝，
+    /// 修复后校验通过且不会重复拷贝。
+    #[test]
+    fn ensure_builtin_repairs_corrupt_copy() {
+        let res = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("resources/models/isnet-general-use-int8.onnx");
+        if !res.is_file() {
+            return; // 源码仓库里才有内置模型资源；缺失时跳过
+        }
+        let spec = spec("isnet-int8").unwrap();
+        let dir = std::env::temp_dir().join(format!("wardrobe-model-heal-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(models_dir(&dir)).unwrap();
+        let dest = model_path(&dir, spec);
+        // 模拟损坏的数据目录副本
+        fs::write(&dest, b"corrupted model bytes").unwrap();
+        assert!(verify_file(&dest, spec).is_err());
+
+        let healed = ensure_builtin(&dir, spec, &res).expect("builtin should self-heal");
+        assert_eq!(healed, dest);
+        assert!(verify_file(&healed, spec).is_ok(), "修复后的副本应通过校验");
+        assert_eq!(fs::metadata(&healed).unwrap().len(), spec.bytes);
+        let mtime_first = fs::metadata(&healed).unwrap().modified().ok();
+
+        // 已健康的副本再次调用不应重写
+        let again = ensure_builtin(&dir, spec, &res).expect("second call");
+        assert_eq!(again, dest);
+        assert_eq!(fs::metadata(&again).unwrap().modified().ok(), mtime_first);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ensure_builtin_rejects_bad_resource() {
+        let dir = std::env::temp_dir().join(format!("wardrobe-model-badres-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let bad = dir.join("bad-resource.onnx");
+        fs::write(&bad, b"not the model").unwrap();
+        let spec = spec("isnet-int8").unwrap();
+        let err = ensure_builtin(&dir, spec, &bad).unwrap_err();
+        assert!(err.contains("内置模型资源校验失败"), "{err}");
+        assert!(!model_path(&dir, spec).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
