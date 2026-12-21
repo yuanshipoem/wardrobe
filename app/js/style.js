@@ -13,7 +13,7 @@ const PICK_MAX = 4;
 
 function stylePicks() { return style.picks.map(getItem).filter(it => it && !isOut(it)); }
 function customTitle(label) {
-  return label ? esc(label) : '今天，<br>穿自己<span class="mark">搭的</span><span class="red">这一套。</span>';
+  return label ? esc(label) : CUSTOM_TITLE_DEFAULT;
 }
 
 function renderStyleSlots() {
@@ -135,3 +135,118 @@ pickGridEl.addEventListener('click', e => {
   toggleStylePick(b.dataset.pick);
 });
 styleSubmitEl.addEventListener('click', submitStyle);
+
+/* ================= 15b-2. 搭配管理（改名 / 删除自定与 AI 搭配） ================= */
+const looksModal = $('#looksModal'), looksListEl = $('#looksList');
+const looksArm = { idx: -1, timer: null };
+
+function lookIsEditable(lk) {
+  return !!(lk && (lk.custom || lk.ai));
+}
+// 列表里展示的纯文本名称：预设标题含手写 <br>/<span>，剥成一行文字
+function lookDisplayName(lk, i) {
+  if (!lk) return '';
+  if (lk.ai) return String(lk.title || 'AI 提案').replace(/\s+/g, ' ').trim() || 'AI 提案';
+  if (lk.custom) return lk.label ? String(lk.label) : '未命名的自定搭配';
+  const plain = String(lk.title || '').replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+  return plain || `预设搭配 ${pad((i || 0) + 1)}`;
+}
+function renderLooks() {
+  if (!looksListEl || !db) return;
+  const list = db.looks || [];
+  if (!list.length) {
+    looksListEl.innerHTML = '<p class="looks-empty">还没有任何搭配。点「自定搭配」从馆藏里挑几件，或让 AI 给一套提案，它们会出现在这里。</p>';
+    return;
+  }
+  looksListEl.innerHTML = list.map((lk, i) => {
+    const pieces = lookPieces(lk);
+    const editable = lookIsEditable(lk);
+    const tag = lk.ai ? 'AI 提案' : lk.custom ? '自定搭配' : '预设搭配';
+    const name = lookDisplayName(lk, i);
+    const isCur = state.outfit === i;
+    const armed = looksArm.idx === i;
+    const noteTxt = lk.note ? String(lk.note) : `${pieces.length} 件单品`;
+    const thumbs = pieces.length
+      ? pieces.map(it => `<span class="look-thumb tone-${esc(it.tone)}"><img class="${fxCls(it)}" src="${mediaUrl(it.img)}" alt="" draggable="false"></span>`).join('')
+      : '<span class="look-thumb is-empty" aria-hidden="true">—</span>';
+    const acts = editable
+      ? `<div class="look-acts">
+          <input type="text" class="look-name" data-look-input="${i}" maxlength="24" value="${esc(name)}" aria-label="第 ${i + 1} 套搭配的新名称" spellcheck="false" autocomplete="off">
+          <button type="button" class="btn-line" data-look-rename="${i}">改名</button>
+          <button type="button" class="btn-line danger${armed ? ' armed' : ''}" data-look-del="${i}">${armed ? '再点一次，确认删除' : '删除'}</button>
+        </div>`
+      : '<div class="look-acts"><span class="look-preset">预设 · 只读</span></div>';
+    return `<div class="look-row${editable ? '' : ' is-preset'}${isCur ? ' is-current' : ''}" data-look-row="${i}">
+      <div class="look-thumbs" aria-hidden="true">${thumbs}</div>
+      <div class="look-info">
+        <div class="look-head"><b>${esc(name)}</b><em class="look-tag">${isCur ? '当前 · ' : ''}${tag}</em></div>
+        <p class="look-sub">${esc(noteTxt)}</p>
+      </div>
+      ${acts}
+    </div>`;
+  }).join('');
+}
+function openLooks() {
+  if (!db) return;
+  clearTimeout(looksArm.timer);
+  looksArm.idx = -1;
+  renderLooks();
+  openModal(looksModal);
+}
+function renameLook(idx) {
+  const lk = db.looks[idx];
+  if (!lookIsEditable(lk)) return;
+  const input = $(`[data-look-input="${idx}"]`, looksListEl);
+  const name = String(input ? input.value : '').trim().replace(/\s+/g, ' ').slice(0, 24);
+  if (!name) { toast('给这套搭配起个名字再保存'); if (input) input.focus(); return; }
+  if (lk.ai) lk.title = name;
+  else { lk.label = name; lk.title = customTitle(name); }
+  saveDb();
+  looksArm.idx = -1;
+  renderLooks();
+  renderHero(false);
+  toast(`搭配已改名为「<b>${esc(name)}</b>」`);
+}
+function deleteLook(idx) {
+  const lk = db.looks[idx];
+  if (!lk) return;
+  if (!lookIsEditable(lk)) { toast('预设搭配为只读，不可删除'); return; }
+  if (looksArm.idx !== idx) {
+    looksArm.idx = idx;
+    clearTimeout(looksArm.timer);
+    looksArm.timer = setTimeout(() => { looksArm.idx = -1; if (looksModal.classList.contains('is-open')) renderLooks(); }, 3600);
+    renderLooks();
+    return;
+  }
+  clearTimeout(looksArm.timer);
+  looksArm.idx = -1;
+  db.looks.splice(idx, 1);
+  // 删除后重映射「每日已记录搭配」索引：指向被删那套的记录移除，后面的索引整体前移
+  const rec = (db.settings && db.settings.recorded) || {};
+  Object.keys(rec).forEach(k => {
+    const v = rec[k];
+    if (typeof v !== 'number') return;
+    if (v === idx) delete rec[k];
+    else if (v > idx) rec[k] = v - 1;
+  });
+  if (state.outfit === idx) state.outfit = 0;
+  else if (state.outfit > idx) state.outfit -= 1;
+  saveDb();
+  renderLooks();
+  renderHero(false); renderWall(); renderArchive(); renderLabel(getItem(state.selected));
+  toast('已移除这套搭配');
+}
+$('#openLooksHero').addEventListener('click', openLooks);
+looksListEl.addEventListener('click', e => {
+  const rn = e.target.closest('[data-look-rename]');
+  if (rn) { renameLook(Number(rn.dataset.lookRename)); return; }
+  const del = e.target.closest('[data-look-del]');
+  if (del) deleteLook(Number(del.dataset.lookDel));
+});
+looksListEl.addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  const input = e.target.closest('[data-look-input]');
+  if (!input) return;
+  e.preventDefault();
+  renameLook(Number(input.dataset.lookInput));
+});

@@ -113,11 +113,31 @@ function sanitizeEn(s) {
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
-const NOW = new Date();
-const TODAY_ISO = `${NOW.getFullYear()}-${pad(NOW.getMonth() + 1)}-${pad(NOW.getDate())}`;
-const TODAY_SHORT = TODAY_ISO.slice(5).replace('-', '.');
-const THIS_MONTH = `${NOW.getFullYear()}.${pad(NOW.getMonth() + 1)}`;
-const THIS_YEAR = NOW.getFullYear();
+// 日历基准：跨天时由 syncTodayVars / rolloverDayIfNeeded 原地更新（因此用 let 而非 const）。
+// 放到模块级而不是每次调用都 new Date()，是为了让 NOW / TODAY_ISO 在各模块里保持同一“今天”。
+let NOW = new Date();
+let TODAY_ISO = '';
+let TODAY_SHORT = '';
+let THIS_MONTH = '';
+let THIS_YEAR = 0;
+function isoOfDate(d) {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+function syncTodayVars(d) {
+  NOW = (d instanceof Date && !isNaN(d.getTime())) ? d : new Date();
+  TODAY_ISO = isoOfDate(NOW);
+  TODAY_SHORT = TODAY_ISO.slice(5).replace('-', '.');
+  THIS_MONTH = `${NOW.getFullYear()}.${pad(NOW.getMonth() + 1)}`;
+  THIS_YEAR = NOW.getFullYear();
+}
+syncTodayVars(NOW);
+// 跨天检测：日期变化时刷新基准变量并返回 true，由 app.js 接管重渲染与天气刷新
+function rolloverDayIfNeeded(now) {
+  const d = now instanceof Date ? now : new Date();
+  if (isoOfDate(d) === TODAY_ISO) return false;
+  syncTodayVars(d);
+  return true;
+}
 
 function shortDate(iso) {
   if (!iso) return '—';

@@ -10,14 +10,102 @@ const setCityEl = $('#setCity'), setCondEl = $('#setCond'), setTempEl = $('#setT
 const setWeatherModeEl = $('#setWeatherMode'), setFetchWeatherEl = $('#setFetchWeather');
 const setTonesEl = $('#setTones'), setSortsEl = $('#setSorts'), setDirEl = $('#setDataDir'), setCountsEl = $('#setDataCounts');
 const setRevealEl = $('#setReveal'), setBackupEl = $('#setBackup'), setSaveEl = $('#setSave');
+const setImportEl = $('#setImport'), setImportFileEl = $('#setImportFile'), setImportArmEl = $('#importArm');
 const setBackupAutoEl = $('#setBackupAuto'), setBackupListEl = $('#setBackupList'), setBackupCountEl = $('#setBackupCount');
 const setBudgetMonthEl = $('#setBudgetMonth'), setBudgetYearEl = $('#setBudgetYear'), setBudgetHintEl = $('#setBudgetHint');
 const setAiEnabledEl = $('#setAiEnabled'), setAiBaseEl = $('#setAiBase'), setAiKeyEl = $('#setAiKey'), setAiModelEl = $('#setAiModel'), setAiTestEl = $('#setAiTest'), setAiHintEl = $('#setAiHint');
-const setDraft = { tone: 'none', sort: 'curated', weatherAuto: true, aiEnabled: false, autoBackup: true, budgetMonth: 0, budgetYear: 0 };
+const setAiProviderEl = $('#setAiProvider'), setAiModelsEl = $('#setAiModels'), setAiModelPickWrapEl = $('#setAiModelPickWrap'), setAiModelPickEl = $('#setAiModelPick'), setAiKeyHintEl = $('#setAiKeyHint');
+const setCutoutModeEl = $('#setCutoutMode'), setCutoutModelsEl = $('#setCutoutModels'), setCutoutModelCountEl = $('#setCutoutModelCount'), setCutoutHintEl = $('#setCutoutHint');
+const setCutoutImportEl = $('#setCutoutImport'), setCutoutImportFileEl = $('#setCutoutImportFile');
+const setDraft = { tone: 'none', sort: 'curated', weatherAuto: true, aiEnabled: false, aiProvider: 'custom', autoBackup: true, budgetMonth: 0, budgetYear: 0, cutoutMode: 'auto' };
+
+/* ---- 智能造型：第三方接口预设（baseUrl / model 只是默认值，保存后仍可手改） ---- */
+const AI_PRESETS = {
+  custom: {
+    label: '自定义（OpenAI 兼容）', baseUrl: '', model: '', modelPlaceholder: '如 gpt-4o-mini',
+    keyPlaceholder: 'sk-…（仅存本机）',
+    note: '任何 OpenAI 兼容的 /chat/completions 接口都可用：官方接口、中转网关、自建服务都填在这里；地址直接粘贴到 /chat/completions 也可以。'
+  },
+  'opencode-go': {
+    label: 'OpenCode Go 订阅',
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    model: 'deepseek-v4.1-flash',
+    keyPlaceholder: 'oc_sk_…（Console 里创建的密钥）',
+    note: 'OpenCode Go 订阅：在 OpenCode Console 开通 Go / Go Plus，再到 Account → Personal API keys 创建密钥（oc_sk_…）。模型 ID 直接用列表里的名字（如 deepseek-v4.1-flash），不要加 opencode-go/ 前缀；请求会自动附带本应用的客户端标识与每次启动稳定的会话标识（x-opencode-session），无需手动设置。'
+  },
+  'opencode-models': {
+    label: 'OpenCode Models（按量）',
+    baseUrl: 'https://opencode.ai/inference/openai/v1',
+    model: 'deepseek-v4.1-flash',
+    keyPlaceholder: 'oc_sk_…（Console 里创建的密钥）',
+    note: 'OpenCode Models 按量计费：使用同一个 Console 密钥并消耗账户余额，不占用 Go 订阅额度。模型 ID 同样直接用列表里的名字。'
+  },
+  openai: {
+    label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini',
+    keyPlaceholder: 'sk-…（仅存本机）',
+    note: 'OpenAI 官方接口：在 platform.openai.com 创建的 API Key；AI 编目需要支持图片输入的模型（如 gpt-4o 系列）。'
+  },
+  deepseek: {
+    label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat',
+    keyPlaceholder: 'sk-…（仅存本机）',
+    note: 'DeepSeek 官方接口：在 platform.deepseek.com 创建 API Key。官方对话模型以文本为主，AI 编目建议换用支持图片的模型或服务商。'
+  },
+  dashscope: {
+    label: '通义千问 DashScope', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus',
+    keyPlaceholder: 'sk-…（仅存本机）',
+    note: '阿里云百炼兼容模式：在百炼控制台创建 API Key；AI 编目需要选择 qwen-vl 等视觉模型。'
+  },
+  moonshot: {
+    label: 'Kimi Moonshot', baseUrl: 'https://api.moonshot.cn/v1', model: 'kimi-latest',
+    keyPlaceholder: 'sk-…（仅存本机）',
+    note: 'Moonshot 官方接口：在 platform.moonshot.cn 创建 API Key；kimi-latest 会自动指向当前可用的视觉模型。'
+  },
+  zhipu: {
+    label: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4v-flash',
+    keyPlaceholder: 'API Key（仅存本机）',
+    note: '智谱开放平台：在 open.bigmodel.cn 创建 API Key；默认填入视觉模型，便于存档室的 AI 编目。'
+  },
+  siliconflow: {
+    label: '硅基流动 SiliconFlow', baseUrl: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-7B-Instruct',
+    keyPlaceholder: 'sk-…（仅存本机）',
+    note: '硅基流动：在 cloud.siliconflow.cn 创建 API Key；模型名带组织前缀，AI 编目请选带 VL 的视觉模型。'
+  },
+  openrouter: {
+    label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini',
+    keyPlaceholder: 'sk-or-…（仅存本机）',
+    note: 'OpenRouter：一个密钥调用多家模型，模型 ID 形如 openai/gpt-4o-mini；列表较长，可先获取模型再下拉选择。'
+  },
+  ollama: {
+    label: 'Ollama（本地）', baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5vl:7b',
+    keyPlaceholder: '本地服务可留空',
+    note: 'Ollama 本地服务：先在终端执行 ollama serve 并拉取模型（如 ollama pull qwen2.5vl:7b），再点「获取模型」选择已安装的模型；本机地址不需要密钥。'
+  },
+  lmstudio: {
+    label: 'LM Studio（本地）', baseUrl: 'http://localhost:1234/v1', model: 'local-model',
+    keyPlaceholder: '本地服务可留空',
+    note: 'LM Studio 本地服务：在 Local Server 页启动服务（默认 1234 端口），模型名填已加载的模型即可；本机地址不需要密钥。'
+  }
+};
+const AI_PRESET_GROUPS = [
+  { label: '', ids: ['custom'] },
+  { label: '订阅与聚合', ids: ['opencode-go', 'opencode-models', 'openrouter', 'siliconflow'] },
+  { label: '官方接口', ids: ['openai', 'deepseek', 'dashscope', 'moonshot', 'zhipu'] },
+  { label: '本地运行', ids: ['ollama', 'lmstudio'] }
+];
+let aiModelsCache = [];
+let aiModelsBusy = false;
 let dataDirText = '';
 let backupListCache = [];
 const backupArm = { name: '', timer: null };
 let restoringBackup = false;
+// 从文件恢复：待确认的导入数据（校验通过后才展示确认条）
+let importPending = null;
+const IMPORT_MAX_BYTES = 32 * 1024 * 1024;
+
+function fileStamp() {
+  const d = new Date();
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
 
 function chipSet(container, attr, value) {
   $$('[' + attr + ']', container).forEach(x => {
@@ -25,6 +113,112 @@ function chipSet(container, attr, value) {
     x.classList.toggle('is-active', on);
     x.setAttribute('aria-pressed', on ? 'true' : 'false');
   });
+}
+/* ---- 智能造型：服务商预设与模型列表 ---- */
+function normalizeAiBase(v) {
+  return String(v || '').trim().replace(/\/+$/, '');
+}
+function inferAiProvider(baseUrl) {
+  const base = normalizeAiBase(baseUrl);
+  if (!base) return 'custom';
+  for (const id of Object.keys(AI_PRESETS)) {
+    if (id !== 'custom' && normalizeAiBase(AI_PRESETS[id].baseUrl) === base) return id;
+  }
+  // 手改了协议层后缀也尽量认出来：OpenCode Go 与按量共用域名，按路径区分
+  if (/opencode\.ai\/(?:inference|zen)\/go(?:\/|$)/i.test(base)) return 'opencode-go';
+  if (/opencode\.ai\/(?:inference|zen)(?:\/|$)/i.test(base)) return 'opencode-models';
+  return 'custom';
+}
+function aiProviderOf(ai) {
+  const saved = ai && ai.provider;
+  if (saved && AI_PRESETS[saved]) return saved;
+  return inferAiProvider(ai && ai.baseUrl);
+}
+function renderAiProviderOptions() {
+  if (!setAiProviderEl) return;
+  setAiProviderEl.innerHTML = AI_PRESET_GROUPS.map(g => {
+    const opts = g.ids.map(id => `<option value="${esc(id)}">${esc(AI_PRESETS[id].label)}</option>`).join('');
+    return g.label ? `<optgroup label="${esc(g.label)}">${opts}</optgroup>` : opts;
+  }).join('');
+}
+function resetAiModels() {
+  aiModelsCache = [];
+  if (setAiModelPickWrapEl) setAiModelPickWrapEl.hidden = true;
+  if (setAiModelPickEl) setAiModelPickEl.innerHTML = '';
+  if (setAiModelsEl && !aiModelsBusy) setAiModelsEl.disabled = false;
+}
+function updateAiKeyHint() {
+  if (!setAiKeyHintEl) return;
+  const saved = !!(db && db.settings && db.settings.ai && db.settings.ai.apiKey);
+  setAiKeyHintEl.textContent = saved
+    ? '密钥已保存于本机（输入框留空可保留原密钥）；仅在请求时发送给你填写的接口，备份文件不含密钥。'
+    : '密钥只保存在本机 wardrobe.json，仅在请求时发送给你填写的接口，备份文件不含密钥。';
+}
+function applyAiProviderUI(id, opts) {
+  opts = opts || {};
+  const p = AI_PRESETS[id] || AI_PRESETS.custom;
+  if (opts.fill) {
+    if (p.baseUrl) setAiBaseEl.value = p.baseUrl;
+    setAiModelEl.value = p.model || '';
+  }
+  setAiBaseEl.placeholder = p.baseUrl && id !== 'custom' ? p.baseUrl : 'https://api.openai.com/v1';
+  setAiModelEl.placeholder = p.modelPlaceholder || p.model || 'gpt-4o-mini';
+  setAiKeyEl.placeholder = p.keyPlaceholder || 'sk-…（仅存本机）';
+  setAiHintEl.textContent = p.note || '';
+  if (opts.resetModels !== false) resetAiModels();
+  updateAiKeyHint();
+}
+function renderAiModelPick(models) {
+  if (!setAiModelPickEl || !setAiModelPickWrapEl) return;
+  if (!models || !models.length) {
+    setAiModelPickWrapEl.hidden = true;
+    setAiModelPickEl.innerHTML = '';
+    return;
+  }
+  const opts = models.map(m => {
+    const label = m.name && m.name !== m.id ? `${m.id} — ${m.name}` : m.id;
+    return `<option value="${esc(m.id)}">${esc(label)}${m.vision === true ? ' · 可识图' : ''}</option>`;
+  }).join('');
+  setAiModelPickEl.innerHTML = `<option value="">从 ${models.length} 个模型中选择…</option>` + opts;
+  const cur = setAiModelEl.value.trim();
+  if (models.some(m => m.id === cur)) setAiModelPickEl.value = cur;
+  setAiModelPickWrapEl.hidden = false;
+}
+async function fetchAiModels() {
+  if (aiModelsBusy) return;
+  const base = setAiBaseEl.value.trim();
+  const key = setAiKeyEl.value.trim() || currentAiKey();
+  if (!base) { setAiBaseEl.focus(); toast('请先填写 AI 接口地址'); return; }
+  aiModelsBusy = true;
+  const original = setAiModelsEl.textContent;
+  setAiModelsEl.disabled = true;
+  setAiModelsEl.textContent = '获取中…';
+  try {
+    const out = await api.aiModels({ baseUrl: base, apiKey: key });
+    const models = Array.isArray(out && out.models) ? out.models : [];
+    aiModelsCache = models;
+    if (!models.length) {
+      resetAiModels();
+      toast('接口没有返回可用的对话模型，请手动填写模型名');
+      return;
+    }
+    renderAiModelPick(models);
+    toast(`已获取 <b>${models.length}</b> 个模型 · 可在模型下拉列表里选择`);
+  } catch (err) {
+    resetAiModels();
+    toast('获取模型失败：' + esc(String(err && err.message ? err.message : err)));
+  } finally {
+    aiModelsBusy = false;
+    setAiModelsEl.disabled = false;
+    setAiModelsEl.textContent = original;
+  }
+}
+function syncAiProviderFromBase() {
+  const detected = inferAiProvider(setAiBaseEl.value);
+  if (detected === setDraft.aiProvider) return;
+  setDraft.aiProvider = detected;
+  if (setAiProviderEl) setAiProviderEl.value = detected;
+  applyAiProviderUI(detected, { fill: false, resetModels: false });
 }
 function updateSetPreview() {
   const city = setCityEl.value.trim() || '未填写';
@@ -50,11 +244,15 @@ function syncWeatherFields() {
 }
 function openSettings() {
   const s = db.settings;
+  resetImport();
   setDraft.tone = FILTERS[s.prefs.tone] ? s.prefs.tone : 'none';
   setDraft.sort = SORT_ORDER.includes(s.prefs.sort) ? s.prefs.sort : 'curated';
   setDraft.weatherAuto = s.weatherAuto !== false;
   setDraft.aiEnabled = !!(s.ai && s.ai.enabled);
   setDraft.autoBackup = s.autoBackup !== false;
+  setDraft.cutoutMode = s.cutoutMode === 'classic' ? 'classic' : 'auto';
+  chipSet(setCutoutModeEl, 'data-cut', setDraft.cutoutMode);
+  loadCutoutModels();
   const bg = s.budget || {};
   setDraft.budgetMonth = Math.max(0, Number(bg.month) || 0);
   setDraft.budgetYear = Math.max(0, Number(bg.year) || 0);
@@ -67,11 +265,14 @@ function openSettings() {
   chipSet(setBackupAutoEl, 'data-bauto', setDraft.autoBackup ? 'on' : 'off');
   setTonesEl.innerHTML = FX_ORDER.map(t => `<button type="button" class="chip${t === setDraft.tone ? ' is-active' : ''}" data-settone="${t}" aria-pressed="${t === setDraft.tone}">${FILTERS[t].label}</button>`).join('');
   setSortsEl.innerHTML = SORT_ORDER.map(k => `<button type="button" class="chip${k === setDraft.sort ? ' is-active' : ''}" data-setsort="${k}" aria-pressed="${k === setDraft.sort}">${SORT_LABEL[k].replace(' ↓', '')}</button>`).join('');
+  const aiProv = aiProviderOf(s.ai);
+  setDraft.aiProvider = aiProv;
+  if (setAiProviderEl) setAiProviderEl.value = aiProv;
   setAiBaseEl.value = (s.ai && s.ai.baseUrl) || '';
   setAiKeyEl.value = (s.ai && s.ai.apiKey) || '';
   setAiModelEl.value = (s.ai && s.ai.model) || 'gpt-4o-mini';
   chipSet(setAiEnabledEl, 'data-ai', setDraft.aiEnabled ? 'on' : 'off');
-  setAiHintEl.textContent = (s.ai && s.ai.apiKey) ? '密钥已保存于本机（输入框留空可保留原密钥）。' : '密钥只保存在本机 wardrobe.json，不会上传到任何第三方服务器。';
+  applyAiProviderUI(aiProv, { fill: false });
   setDirEl.textContent = dataDirText || '—';
   const outCount = db.items.filter(isOut).length;
   setCountsEl.innerHTML = `在藏 <b>${db.items.length - outCount}</b> 件${outCount ? ` · 已出藏 <b>${outCount}</b> 件` : ''} · 着装记录 <b>${(db.logs || []).length}</b> 条 · 自定搭配 <b>${db.looks.filter(l => l.custom).length}</b> 套`;
@@ -95,6 +296,7 @@ function saveSettings() {
   s.summary = ambientSummary(s.temperature);
   s.weatherAuto = setDraft.weatherAuto;
   s.autoBackup = setDraft.autoBackup;
+  s.cutoutMode = setDraft.cutoutMode;
   const bmRaw = parseFloat(setBudgetMonthEl.value), byRaw = parseFloat(setBudgetYearEl.value);
   const bm = setBudgetMonthEl.value.trim() === '' ? 0 : bmRaw, by = setBudgetYearEl.value.trim() === '' ? 0 : byRaw;
   if (!Number.isFinite(bm) || bm < 0) { setBudgetMonthEl.focus(); toast('月度预算请填不小于 0 的数字'); return; }
@@ -102,7 +304,11 @@ function saveSettings() {
   s.budget = { month: Math.round(bm), year: Math.round(by) };
   const ai = s.ai || (s.ai = {});
   ai.enabled = setDraft.aiEnabled;
-  ai.baseUrl = setAiBaseEl.value.trim().slice(0, 240);
+  const chosenProv = AI_PRESETS[setDraft.aiProvider] ? setDraft.aiProvider : 'custom';
+  const baseVal = setAiBaseEl.value.trim().slice(0, 240);
+  // 最终以接口地址为准：认得出来就记为对应预设，认不出记为自定义；地址为空时记住用户选的服务商
+  ai.provider = baseVal ? inferAiProvider(baseVal) : chosenProv;
+  ai.baseUrl = baseVal;
   ai.model = setAiModelEl.value.trim().slice(0, 80) || 'gpt-4o-mini';
   const keyVal = setAiKeyEl.value.trim();
   if (keyVal) ai.apiKey = keyVal;
@@ -114,6 +320,88 @@ function saveSettings() {
   closeModal(setModal);
   renderAmbient(); renderHero(false); renderRail(); renderWall(); renderLabel(getItem(state.selected)); renderArchive();
   toast('设置已保存 · 已应用到展厅与存档室');
+}
+
+/* ---- 抠图精度：模型状态与下载/导入/移除 ---- */
+function fmtBytes(n) {
+  const m = (Number(n) || 0) / 1024 / 1024;
+  return m >= 1 ? m.toFixed(1) + ' MB' : Math.max(1, Math.round(m * 1024)) + ' KB';
+}
+async function loadCutoutModels() {
+  if (!setCutoutModelsEl) return;
+  let list = [];
+  try {
+    if (IS_TAURI && api.cutoutModels) list = (await api.cutoutModels()) || [];
+  } catch (e) { list = []; }
+  if (setCutoutHintEl) {
+    setCutoutHintEl.textContent = setDraft.cutoutMode === 'auto'
+      ? '端侧 AI 已设为默认：入库时优先用 ISNet，模型缺失会退回基础引擎并在成片下给出提示。'
+      : '当前使用基础引擎：适合纯色棚拍；复杂背景建议切回端侧 AI。';
+  }
+  if (!list.length) {
+    setCutoutModelsEl.innerHTML = '<p class="set-preview">当前为浏览器预览模式，模型管理仅桌面版可用。</p>';
+    if (setCutoutModelCountEl) setCutoutModelCountEl.textContent = '桌面版可用';
+    return;
+  }
+  const ready = list.filter(m => m.present).length;
+  if (setCutoutModelCountEl) setCutoutModelCountEl.textContent = `${ready}/${list.length} 已就绪`;
+  setCutoutModelsEl.innerHTML = list.map(m => {
+    const ok = !!m.present;
+    const badge = ok ? (m.loaded ? '已加载' : '已就绪') : '未安装';
+    const actions = ok
+      ? (m.builtin
+          ? '<span class="cutout-builtin">随应用内置</span>'
+          : `<button type="button" class="btn-line" data-cutout-remove="${esc(m.id)}">移除</button>`)
+      : `<button type="button" class="btn-line" data-cutout-download="${esc(m.id)}">下载</button>`;
+    return `<div class="cutout-model${ok ? ' is-ready' : ''}">
+      <div class="cutout-model-main">
+        <span class="cutout-model-name">${esc(m.label)}</span>
+        <span class="cutout-model-status">${esc(badge)} · ${fmtBytes(m.bytes)} · ${esc(m.license)}</span>
+      </div>
+      <div class="cutout-model-act">${actions}</div>
+    </div>`;
+  }).join('');
+  if (setCutoutHintEl) {
+    const auto = setDraft.cutoutMode === 'auto';
+    setCutoutHintEl.textContent = auto
+      ? '端侧 AI 已设为默认：入库时优先用 ISNet，模型缺失会退回基础引擎并在成片下给出提示。'
+      : '当前使用基础引擎：适合纯色棚拍；复杂背景建议切回端侧 AI。';
+  }
+}
+async function cutoutDownload(id) {
+  if (!IS_TAURI) { toast('模型下载仅桌面版可用'); return; }
+  toast('正在下载模型，请稍候…');
+  try {
+    await api.cutoutDownloadModel(id);
+    toast('模型已就绪');
+    await loadCutoutModels();
+  } catch (e) { toast('下载失败：' + (e && e.message ? e.message : e)); }
+}
+async function cutoutRemove(id) {
+  if (!IS_TAURI) { toast('模型管理仅桌面版可用'); return; }
+  toast('正在移除模型…');
+  try {
+    await api.cutoutRemoveModel(id);
+    toast('模型已移除');
+    await loadCutoutModels();
+  } catch (e) { toast('移除失败：' + (e && e.message ? e.message : e)); }
+}
+async function cutoutImportFile(file) {
+  if (!file) return;
+  if (!IS_TAURI) { toast('模型导入仅桌面版可用'); return; }
+  const id = file.name.includes('fp32') ? 'isnet-fp32' : 'isnet-int8';
+  toast('正在校验并导入模型…');
+  try {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(fr.result);
+      fr.onerror = () => reject(new Error('读取文件失败'));
+      fr.readAsDataURL(file);
+    });
+    await api.cutoutImportModel(id, dataUrl);
+    toast('模型已导入并通过校验');
+    await loadCutoutModels();
+  } catch (e) { toast('导入失败：' + (e && e.message ? e.message : e)); }
 }
 
 function aiContext() {
@@ -130,14 +418,18 @@ function aiContext() {
   };
 }
 async function testAiConnection() {
-  const base = setAiBaseEl.value.trim(), model = setAiModelEl.value.trim() || 'gpt-4o-mini', key = setAiKeyEl.value.trim();
+  const base = setAiBaseEl.value.trim(), model = setAiModelEl.value.trim() || 'gpt-4o-mini';
+  // 输入框留空时沿用已保存的密钥，避免测试一个已经配置好的接口却报未授权
+  const key = setAiKeyEl.value.trim() || currentAiKey();
   if (!base) { setAiBaseEl.focus(); toast('请先填写 AI 接口地址'); return; }
   setAiTestEl.disabled = true;
   const original = setAiTestEl.textContent;
   setAiTestEl.textContent = '连接中…';
+  const t0 = performance.now();
   try {
     const out = await api.aiRecommend({ baseUrl: base, apiKey: key, model, context: { probe: true, items: [], weather: {} } });
-    toast(out && out.ids ? '连接成功 · 接口返回正常 ✓' : '连接成功 ✓');
+    const ms = Math.max(1, Math.round(performance.now() - t0));
+    toast(`连接成功 · <b>${esc(model)}</b> · ${out && out.ids ? '接口返回正常 ✓' : '已响应'} · ${ms} ms`);
   } catch (err) {
     toast('连接失败：' + esc(String(err && err.message ? err.message : err)));
   } finally {
@@ -220,6 +512,24 @@ function renderBackupList() {
     setBackupListEl.innerHTML = `<p class="backup-empty">读取备份列表失败：${esc(String(err && err.message ? err.message : err))}</p>`;
   });
 }
+function currentAiKey() {
+  return (db && db.settings && db.settings.ai && db.settings.ai.apiKey) || '';
+}
+// 备份不保存 AI 密钥：恢复 / 导入后若数据里没有密钥而本机原先配置过，就沿用本机密钥
+function keepLocalAiKey(prevKey) {
+  if (!prevKey || !db || !db.settings) return false;
+  const ai = db.settings.ai || (db.settings.ai = {});
+  if (ai.apiKey) return false;
+  ai.apiKey = prevKey;
+  saveDb();
+  return true;
+}
+// 恢复前的统一保护：先把当前数据落盘，再留一份安全备份（参与最近 7 份轮转）
+async function guardBeforeRestore() {
+  await api.saveDb(JSON.parse(JSON.stringify(db)));
+  dirty = false;
+  await api.backupDb(fileStamp(), { auto: true });
+}
 async function restoreFromBackup(name) {
   if (restoringBackup) return;
   const item = backupListCache.find(b => b.name === name);
@@ -236,18 +546,15 @@ async function restoreFromBackup(name) {
   backupArm.name = '';
   restoringBackup = true;
   try {
-    // 恢复前先落盘当前数据，并留一份安全备份（同样参与最近 7 份轮转）
-    await api.saveDb(JSON.parse(JSON.stringify(db)));
-    dirty = false;
-    const d = new Date();
-    const guard = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-    await api.backupDb(guard, { auto: true });
+    const keepKey = currentAiKey();
+    await guardBeforeRestore();
     await api.restoreBackup(name);
     const boot = await api.bootstrap();
     applyBoot(boot);
+    const keyKept = keepLocalAiKey(keepKey);
     renderAll();
     openSettings();
-    toast(`已恢复备份 · <b>${esc(fmtBackupTime(item.modifiedMs))}</b>（${item.items} 件藏品 · ${item.logs} 条日志）`);
+    toast(`已恢复备份 · <b>${esc(fmtBackupTime(item.modifiedMs))}</b>（${item.items} 件藏品 · ${item.logs} 条日志）${keyKept ? ' · AI 密钥沿用本机原值' : ''}`);
   } catch (err) {
     toast('恢复失败：' + esc(String(err && err.message ? err.message : err)));
     renderBackupList();
@@ -256,9 +563,74 @@ async function restoreFromBackup(name) {
   }
 }
 
+function resetImport() {
+  importPending = null;
+  if (setImportArmEl) { setImportArmEl.hidden = true; setImportArmEl.innerHTML = ''; }
+  if (setImportFileEl) setImportFileEl.value = '';
+}
+function renderImportArm() {
+  if (!setImportArmEl) return;
+  if (!importPending) { setImportArmEl.hidden = true; setImportArmEl.innerHTML = ''; return; }
+  const p = importPending;
+  setImportArmEl.hidden = false;
+  setImportArmEl.innerHTML = `<span>已读取 <b>${esc(p.label)}</b> · ${p.items} 件藏品 · ${p.logs} 条日志 · ${p.looks} 套搭配。点「确认恢复」后会替换当前数据（会先自动留一份安全备份）。</span>
+    <span class="import-arm-acts"><button type="button" class="btn-line danger armed" id="importConfirm">确认恢复</button><button type="button" class="btn-line" id="importCancel">取消</button></span>`;
+}
+async function handleImportFile(file) {
+  if (!file) return;
+  importPending = null;
+  renderImportArm();
+  if (file.size > IMPORT_MAX_BYTES) { toast('文件过大（超过 32 MB），不像是衣橱数据文件'); resetImport(); return; }
+  let obj = null;
+  try {
+    obj = JSON.parse(await file.text());
+  } catch (_) {
+    toast('读取失败：这个文件不是有效的 JSON');
+    resetImport();
+    return;
+  }
+  // 与 Rust is_valid_db / 恢复备份一致的形状校验：items / logs / looks 为数组，settings 为对象
+  if (!isDbShape(obj)) {
+    toast('文件缺少必要字段（items / logs / looks / settings），已拒绝导入');
+    resetImport();
+    return;
+  }
+  importPending = {
+    db: obj,
+    label: String(file.name || 'wardrobe.json').slice(0, 80),
+    items: obj.items.length,
+    logs: obj.logs.length,
+    looks: obj.looks.length
+  };
+  if (setImportFileEl) setImportFileEl.value = '';
+  renderImportArm();
+}
+async function confirmImport() {
+  if (!importPending || restoringBackup) return;
+  const pending = importPending;
+  restoringBackup = true;
+  setImportEl.disabled = true;
+  try {
+    const keepKey = currentAiKey();
+    await guardBeforeRestore();
+    await api.importDb(JSON.parse(JSON.stringify(pending.db)));
+    const boot = await api.bootstrap();
+    applyBoot(boot);
+    const keyKept = keepLocalAiKey(keepKey);
+    resetImport();
+    renderAll();
+    openSettings();
+    toast(`已从文件恢复 · <b>${esc(pending.label)}</b>（${db.items.length} 件藏品）${keyKept ? ' · AI 密钥沿用本机原值' : ''}`);
+  } catch (err) {
+    toast('从文件恢复失败：' + esc(String(err && err.message ? err.message : err)));
+  } finally {
+    restoringBackup = false;
+    setImportEl.disabled = false;
+  }
+}
+
 async function backupNow() {
-  const d = new Date();
-  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  const stamp = fileStamp();
   setBackupEl.disabled = true;
   try {
     await api.saveDb(JSON.parse(JSON.stringify(db)));
@@ -309,6 +681,20 @@ setAiEnabledEl.addEventListener('click', e => {
   setDraft.aiEnabled = b.dataset.ai === 'on';
   chipSet(setAiEnabledEl, 'data-ai', setDraft.aiEnabled ? 'on' : 'off');
 });
+setAiProviderEl.addEventListener('change', () => {
+  setDraft.aiProvider = AI_PRESETS[setAiProviderEl.value] ? setAiProviderEl.value : 'custom';
+  applyAiProviderUI(setDraft.aiProvider, { fill: true });
+});
+setAiBaseEl.addEventListener('input', () => {
+  if (aiModelsCache.length || (setAiModelPickWrapEl && !setAiModelPickWrapEl.hidden)) resetAiModels();
+});
+setAiBaseEl.addEventListener('change', syncAiProviderFromBase);
+setAiModelsEl.addEventListener('click', fetchAiModels);
+setAiModelPickEl.addEventListener('change', () => {
+  const v = setAiModelPickEl.value;
+  if (v) setAiModelEl.value = v;
+});
+renderAiProviderOptions();
 setAiTestEl.addEventListener('click', testAiConnection);
 setRevealEl.addEventListener('click', async () => {
   try { await api.revealData(); } catch (err) { toast('无法打开数据文件夹：' + esc(String(err && err.message ? err.message : err))); }
@@ -323,4 +709,34 @@ setBackupListEl.addEventListener('click', e => {
   const b = e.target.closest('[data-brestore]'); if (!b || b.disabled) return;
   restoreFromBackup(b.dataset.brestore);
 });
+setImportEl.addEventListener('click', () => {
+  resetImport();
+  setImportFileEl.click();
+});
+setImportFileEl.addEventListener('change', () => {
+  const file = setImportFileEl.files && setImportFileEl.files[0];
+  handleImportFile(file);
+});
+setImportArmEl.addEventListener('click', e => {
+  if (e.target.closest('#importConfirm')) { confirmImport(); return; }
+  if (e.target.closest('#importCancel')) resetImport();
+});
 setSaveEl.addEventListener('click', saveSettings);
+if (setCutoutModeEl) setCutoutModeEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-cut]'); if (!b) return;
+  setDraft.cutoutMode = b.dataset.cut === 'classic' ? 'classic' : 'auto';
+  chipSet(setCutoutModeEl, 'data-cut', setDraft.cutoutMode);
+  loadCutoutModels();
+});
+if (setCutoutModelsEl) setCutoutModelsEl.addEventListener('click', e => {
+  const dl = e.target.closest('[data-cutout-download]');
+  const rm = e.target.closest('[data-cutout-remove]');
+  if (dl) cutoutDownload(dl.dataset.cutoutDownload);
+  else if (rm) cutoutRemove(rm.dataset.cutoutRemove);
+});
+if (setCutoutImportEl) setCutoutImportEl.addEventListener('click', () => setCutoutImportFileEl.click());
+if (setCutoutImportFileEl) setCutoutImportFileEl.addEventListener('change', () => {
+  const file = setCutoutImportFileEl.files && setCutoutImportFileEl.files[0];
+  cutoutImportFile(file);
+  setCutoutImportFileEl.value = '';
+});

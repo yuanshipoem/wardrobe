@@ -8,6 +8,40 @@
 const LS_DB = 'wardrobe.db.v1';
 const LS_BACKUPS = 'wardrobe.backups.v1';
 const BACKUP_KEEP_BROWSER = 7;
+// OpenCode Go 等网关要求每个会话携带稳定的会话标识（x-opencode-session）；
+// 本次启动内保持不变，重启后换新，既满足路由与提示词缓存，也不持久化任何追踪信息。
+const AI_SESSION_ID = 'ses_wardrobe_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+// 浏览器端无法自定义 User-Agent（由浏览器统一发送），OpenCode 只看 x-opencode-session；
+// 桌面端 Rust 侧会附带 MaisonWardrobe/<版本> 作为客户端标识。
+
+function aiIsOpencode(url) {
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    return h === 'opencode.ai' || h.endsWith('.opencode.ai');
+  } catch (_) { return false; }
+}
+function aiChatUrl(baseUrl) {
+  const base = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (!base) throw new Error('未填写 AI 接口地址');
+  return /\/chat\/completions$/.test(base) ? base : base + '/chat/completions';
+}
+// 与 Rust models_url_from_base 保持一致：OpenCode Console 的 /openai/v1 只用于对话，模型列表在 /v1/models
+function aiModelsUrl(baseUrl) {
+  let base = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (!base) throw new Error('未填写 AI 接口地址');
+  base = base.replace(/\/chat\/completions$/, '').replace(/\/+$/, '');
+  if (/\/models$/.test(base)) return base;
+  if (/\/openai\/v1$/.test(base)) return base.replace(/\/openai\/v1$/, '/v1/models');
+  if (/\/inference(\/go)?$/.test(base)) return base + '/v1/models';
+  return base + '/models';
+}
+function aiHeaders(url, apiKey, json) {
+  const headers = {};
+  if (json) headers['Content-Type'] = 'application/json';
+  if (apiKey && apiKey.trim()) headers.Authorization = 'Bearer ' + apiKey.trim();
+  if (aiIsOpencode(url)) headers['x-opencode-session'] = AI_SESSION_ID;
+  return headers;
+}
 
 // 浏览器预览模式的备份队列（存于 localStorage，与桌面端同样保留最近 7 份）
 function readLsBackups() {
@@ -22,6 +56,13 @@ function writeLsBackups(list) {
 }
 function isDbShape(v) {
   return !!(v && typeof v === 'object' && Array.isArray(v.items) && Array.isArray(v.logs) && Array.isArray(v.looks) && v.settings && typeof v.settings === 'object');
+}
+// 备份副本里清空 AI 密钥：备份文件可能被导出、同步或分享，不应携带明文凭据
+function stripBackupSecrets(dbObj) {
+  try {
+    if (dbObj && dbObj.settings && dbObj.settings.ai && typeof dbObj.settings.ai === 'object') dbObj.settings.ai.apiKey = '';
+  } catch (_) { /* ignore */ }
+  return dbObj;
 }
 
 async function browserBootstrap() {
@@ -60,36 +101,50 @@ async function shrinkExtraDataUrl(dataUrl) {
 const api = IS_TAURI ? {
   bootstrap: () => TAURI.core.invoke('bootstrap'),
   saveDb: db => TAURI.core.invoke('save_db', { db }),
-  processPhoto: dataUrl => TAURI.core.invoke('process_photo', { dataB64: dataUrl }),
+  processPhoto: (dataUrl, mode) => TAURI.core.invoke('process_photo', { dataB64: dataUrl, mode: mode || null }),
+  saveCutout: (dataUrl, name) => TAURI.core.invoke('save_cutout', { dataB64: dataUrl, name }),
   saveExtra: dataUrl => TAURI.core.invoke('save_extra', { dataB64: dataUrl }),
   deleteMedia: names => TAURI.core.invoke('delete_media', { names }),
   revealData: () => TAURI.core.invoke('reveal_data'),
   backupDb: (stamp, opts) => TAURI.core.invoke('backup_db', { stamp }),
   listBackups: () => TAURI.core.invoke('list_backups'),
   restoreBackup: name => TAURI.core.invoke('restore_backup', { name }),
+  importDb: next => TAURI.core.invoke('import_db', { db: next }),
   appVersion: () => TAURI.core.invoke('app_version'),
   fetchWeather: city => TAURI.core.invoke('fetch_weather', { city }),
   aiRecommend: cfg => TAURI.core.invoke('ai_recommend', {
-    baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, context: cfg.context
+    baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, context: cfg.context, sessionId: AI_SESSION_ID
   }),
   aiCatalogue: cfg => TAURI.core.invoke('ai_catalogue', {
-    baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, image: cfg.image
-  })
+    baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, image: cfg.image, sessionId: AI_SESSION_ID
+  }),
+  aiModels: cfg => TAURI.core.invoke('ai_models', {
+    baseUrl: cfg.baseUrl, apiKey: cfg.apiKey
+  }),
+  cutoutModels: () => TAURI.core.invoke('cutout_models'),
+  cutoutDownloadModel: id => TAURI.core.invoke('cutout_download_model', { id }),
+  cutoutImportModel: (id, dataB64) => TAURI.core.invoke('cutout_import_model', { id, dataB64 }),
+  cutoutRemoveModel: id => TAURI.core.invoke('cutout_remove_model', { id })
 } : {
   bootstrap: browserBootstrap,
   async saveDb(db) { try { localStorage.setItem(LS_DB, JSON.stringify(db)); } catch (_) { /* ignore quota */ } },
   // 浏览器预览模式没有 Rust 抠图引擎：用预置示例成片走通完整交互，并在界面标注“预览模式”。
   // 主色不再写死：从上传的原片真实取平均色并命名，至少让“主色”与用户选的照片对应；
   // 仍有提示说明成片是示例，完整抠图请用桌面版。
-  async processPhoto(dataUrl) {
+  async processPhoto(dataUrl, mode) {
     const t0 = performance.now();
     await new Promise(r => setTimeout(r, reduceMotion ? 150 : 860));
     const { hex, name, width, height } = await previewAverageColor(dataUrl);
     return {
       origName: '', cutName: 'lab/camel-layer.webp', origUrl: dataUrl, cutUrl: 'media/lab/camel-layer.webp',
       colorHex: hex, colorName: name, width, height, srcWidth: width, srcHeight: height,
-      ms: Math.max(1, Math.round(performance.now() - t0)), preview: true
+      ms: Math.max(1, Math.round(performance.now() - t0)), preview: true, engine: 'preview', quality: null
     };
+  },
+  // 修边：浏览器预览没有媒体管线，直接把 canvas 导出的 data URL 返回，调用方更新 mediaMap
+  async saveCutout(dataUrl) {
+    if (typeof dataUrl !== 'string' || !/^data:image\/png/.test(dataUrl)) throw new Error('修边结果应为 PNG');
+    return { name: '', url: dataUrl, width: 0, height: 0, colorHex: '', colorName: '', changedPixels: 1, preview: true };
   },
   // 细节图（v0.3）：浏览器预览没有 Rust 媒体管线，压缩为 JPEG data URL 直接留在细节档案
   async saveExtra(dataUrl) {
@@ -99,7 +154,11 @@ const api = IS_TAURI ? {
   },
   async deleteMedia() { /* noop */ },
   async revealData() { return '浏览器预览模式：数据保存在 localStorage'; },
-  async appVersion() { return '0.3.0'; },
+  async appVersion() { return '0.4.0'; },
+  async cutoutModels() { return []; },
+  async cutoutDownloadModel() { throw new Error('预览模式不支持模型下载，请用桌面版'); },
+  async cutoutImportModel() { throw new Error('预览模式不支持模型导入，请用桌面版'); },
+  async cutoutRemoveModel() { throw new Error('预览模式不支持模型管理，请用桌面版'); },
   async fetchWeather(city) {
     const name = String(city || '').trim();
     if (!name) throw new Error('城市名为空');
@@ -110,13 +169,7 @@ const api = IS_TAURI ? {
     const wUrl = 'https://api.open-meteo.com/v1/forecast?latitude=' + first.latitude + '&longitude=' + first.longitude + '&current=temperature_2m,apparent_temperature,weather_code&timezone=auto';
     const w = await (await fetch(wUrl)).json();
     const cur = w.current || {};
-    const code = cur.weather_code;
-    let cond = '阴';
-    if (code === 0) cond = '晴';
-    else if (code === 1 || code === 2) cond = '多云';
-    else if ([3, 45, 48].includes(code)) cond = '阴';
-    else if ([71, 73, 75, 77, 85, 86].includes(code)) cond = '雪';
-    else if ([51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99].includes(code)) cond = '小雨';
+    const cond = wmoCondition(cur.weather_code);
     return {
       city: first.name || name,
       temperature: Math.round(cur.temperature_2m),
@@ -126,12 +179,9 @@ const api = IS_TAURI ? {
     };
   },
   async aiRecommend(cfg) {
-    const base = String(cfg.baseUrl || '').trim().replace(/\/+$/, '');
-    if (!base) throw new Error('未填写 AI 接口地址');
-    const url = /\/chat\/completions$/.test(base) ? base : base + '/chat/completions';
+    const url = aiChatUrl(cfg.baseUrl);
     const system = '你是资深私人衣橱造型师。只依据用户提供的衣橱单品与当天天气，从中挑出 3-4 件组成一套得体搭配。严格只输出一个 JSON 对象，不要任何解释文字或代码块标记，格式为：{"ids":["单品id1","单品id2"],"title":"一句诗意的中文标题","note":"60字以内的中文搭配说明"}。ids 必须全部来自用户给定的单品 id，不得编造；优先照顾体感温度与天气，避免重复品类。';
-    const headers = { 'Content-Type': 'application/json' };
-    if (cfg.apiKey && cfg.apiKey.trim()) headers.Authorization = 'Bearer ' + cfg.apiKey.trim();
+    const headers = aiHeaders(url, cfg.apiKey, true);
     let resp, text;
     try {
       resp = await fetch(url, {
@@ -159,12 +209,9 @@ const api = IS_TAURI ? {
     return out;
   },
   async aiCatalogue(cfg) {
-    const base = String(cfg.baseUrl || '').trim().replace(/\/+$/, '');
-    if (!base) throw new Error('未填写 AI 接口地址');
-    const url = /\/chat\/completions$/.test(base) ? base : base + '/chat/completions';
+    const url = aiChatUrl(cfg.baseUrl);
     const system = '你是资深服装编目师。请仔细观察图片里的这件衣物，只依据可见信息推断，不要编造看不出的品牌。严格只输出一个 JSON 对象，不要任何解释文字或代码块标记，格式为：{"name":"简洁中文名称","brand":"认不出则留空","cat":"外套/针织/上装/下装/连衣裙/鞋履/配饰 之一","material":"简短材质","materialDetail":"成分与工艺详细描述","color":"中文颜色名","hex":"#RRGGBB","price":数字估值,"seasons":"四季/春秋/秋冬/春夏 之一","en":"英文名可留空"}。cat 与 seasons 必须是给定选项之一；price 为纯数字。';
-    const headers = { 'Content-Type': 'application/json' };
-    if (cfg.apiKey && cfg.apiKey.trim()) headers.Authorization = 'Bearer ' + cfg.apiKey.trim();
+    const headers = aiHeaders(url, cfg.apiKey, true);
     let resp, text;
     try {
       resp = await fetch(url, {
@@ -204,11 +251,41 @@ const api = IS_TAURI ? {
       price: Math.max(0, Number(out.price) || 0), seasons: str('seasons'), en: str('en')
     };
   },
+  // 浏览器预览读模型列表：与桌面端同样推导地址；跨域被拦时给出可操作的提示
+  async aiModels(cfg) {
+    const url = aiModelsUrl(cfg.baseUrl);
+    let resp, text;
+    try {
+      resp = await fetch(url, { headers: aiHeaders(url, cfg.apiKey, false) });
+      text = await resp.text();
+    } catch (e) {
+      throw new Error('浏览器直接请求被跨域限制（CORS），请在桌面版获取模型列表，或手动填写模型名');
+    }
+    if (!resp.ok) throw new Error('AI 服务返回 ' + resp.status + '：' + text.slice(0, 180));
+    let j;
+    try { j = JSON.parse(text); } catch (_) { throw new Error('模型列表不是有效 JSON'); }
+    const arr = Array.isArray(j) ? j : (j && Array.isArray(j.data) ? j.data : []);
+    const models = [];
+    const seen = new Set();
+    for (const m of arr) {
+      if (!m || typeof m !== 'object') continue;
+      const id = String(m.id || '').trim();
+      if (!id || seen.has(id)) continue;
+      if (m.type && String(m.type).toLowerCase() !== 'chat') continue;
+      seen.add(id);
+      const name = m.name && m.name !== id ? String(m.name) : '';
+      const inputs = m.modalities && Array.isArray(m.modalities.input) ? m.modalities.input : null;
+      const vision = inputs ? inputs.some(x => String(x).startsWith('image/')) : (typeof m.vision === 'boolean' ? m.vision : null);
+      models.push({ id, name, vision });
+      if (models.length >= 600) break;
+    }
+    return { url, models };
+  },
   async backupDb(stamp, opts) {
     if (!db) throw new Error('衣橱数据尚未加载');
     const clean = String(stamp || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24) || String(Date.now());
     const name = `wardrobe-backup-${clean}.json`;
-    const dbCopy = JSON.parse(JSON.stringify(db));
+    const dbCopy = stripBackupSecrets(JSON.parse(JSON.stringify(db)));
     const list = readLsBackups().filter(b => b.name !== name);
     list.push({ name, at: Date.now(), db: dbCopy });
     list.sort((a, b) => (a.at || 0) - (b.at || 0));
@@ -248,6 +325,12 @@ const api = IS_TAURI ? {
     if (!isDbShape(b.db)) throw new Error('备份文件缺少必要字段（items/logs/looks/settings），已拒绝恢复');
     const copy = JSON.parse(JSON.stringify(b.db));
     try { localStorage.setItem(LS_DB, JSON.stringify(copy)); } catch (_) { /* ignore */ }
+    return copy;
+  },
+  async importDb(next) {
+    if (!isDbShape(next)) throw new Error('文件缺少必要字段（items/logs/looks/settings），已拒绝导入');
+    const copy = JSON.parse(JSON.stringify(next));
+    try { localStorage.setItem(LS_DB, JSON.stringify(copy)); } catch (_) { /* ignore quota */ }
     return copy;
   }
 };

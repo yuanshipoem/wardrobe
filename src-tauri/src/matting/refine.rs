@@ -1,0 +1,490 @@
+//! 精修链：概率图 → 高质量 alpha → RGBA 成片。
+//!
+//! 步骤：连通域清理 → trimap → guided filter → smoothstep → 前景色去污染 → 紧致裁切。
+//! 全部自写，不引入新依赖。
+
+use image::{imageops::FilterType, GrayImage, RgbImage, Rgba, RgbaImage};
+use std::collections::VecDeque;
+
+/// 精修参数。默认值严格保持既有行为；基准脚本可覆盖用于 A/B 实测。
+/// 生产调用 `refine()` 永远走 Default，不受实验参数影响。
+#[derive(Clone, Debug)]
+pub struct RefineConfig {
+    /// 连通域二值化阈值
+    pub bin_threshold: f32,
+    /// 次要域保留面积下限（占全图比例）
+    pub keep_area_ratio: f64,
+    /// 次要域保留平均概率下限
+    pub keep_prob: f64,
+    /// trimap 不确定带宽度（像素；0 = 按图片长边自动）
+    pub band: usize,
+    /// 导向滤波半径（像素；0 = 按图片长边自动）
+    pub radius: usize,
+    /// smoothstep 起点 / 终点
+    pub edge_lo: f32,
+    pub edge_hi: f32,
+    /// 边界处使用导向滤波结果；false 则直接用模型概率（避免过渡带被拉宽）
+    pub use_guided: bool,
+}
+
+impl Default for RefineConfig {
+    fn default() -> Self {
+        // 2026-12-20 实测调优（docs/ai-cutout-plan.md §17.7）：
+        // 二值阈值 0.5→0.65 抑制 ISNet 的背景噪点；trimap 带 1→2px、
+        // 导向半径 4→6px 让边缘过渡更贴合。合成样本 edgeMAE 0.1627→0.1438，
+        // IoU 0.9723→0.9915；真实照片 2/3 明显改善、1/3 持平。
+        Self {
+            bin_threshold: 0.65,
+            keep_area_ratio: 0.005,
+            keep_prob: 0.6,
+            band: 2,
+            radius: 6,
+            edge_lo: 0.06,
+            edge_hi: 0.94,
+            use_guided: true,
+        }
+    }
+}
+
+/// 精修结果
+pub struct Refined {
+    pub image: RgbaImage,
+    pub color: [u8; 3],
+    /// 模糊像素比例（0.35<p<0.65）
+    pub ambiguous: f32,
+    /// 主体覆盖率
+    pub coverage: f32,
+    /// 边界像素数（alpha 在 0.03..0.97 之间）
+    pub edge_px: u32,
+    /// 裁切框是否贴边
+    pub touches_edge: bool,
+    /// 裁切框在原图中的位置 (x0, y0, 宽, 高)，供基准脚本精确还原全尺寸 alpha
+    pub crop_box: (u32, u32, u32, u32),
+}
+
+/// 4 邻域连通域标记，返回标记数组与连通域数量。
+fn label_components(mask: &[bool], w: usize, h: usize) -> (Vec<u32>, usize) {
+    let n = w * h;
+    let mut labels = vec![0u32; n];
+    let mut next = 1u32;
+    let mut queue = VecDeque::new();
+    for i in 0..n {
+        if !mask[i] || labels[i] != 0 {
+            continue;
+        }
+        // BFS 标记
+        labels[i] = next;
+        queue.clear();
+        queue.push_back(i);
+        while let Some(p) = queue.pop_front() {
+            let (x, y) = (p % w, p / w);
+            let neighbors = [
+                (x > 0).then(|| p - 1),
+                (x + 1 < w).then(|| p + 1),
+                (y > 0).then(|| p - w),
+                (y + 1 < h).then(|| p + w),
+            ];
+            for nb in neighbors.into_iter().flatten() {
+                if mask[nb] && labels[nb] == 0 {
+                    labels[nb] = next;
+                    queue.push_back(nb);
+                }
+            }
+        }
+        next += 1;
+    }
+    (labels, (next - 1) as usize)
+}
+
+/// 二值化 + 连通域清理：保留最大域与足够大的次要域。
+fn clean_mask(p: &[f32], w: usize, h: usize, cfg: &RefineConfig) -> Vec<bool> {
+    let n = w * h;
+    let binary: Vec<bool> = p.iter().map(|&v| v > cfg.bin_threshold).collect();
+    let (labels, count) = label_components(&binary, w, h);
+    if count <= 1 {
+        return binary;
+    }
+    // 统计每个域的面积与平均概率
+    let mut areas = vec![0usize; count + 1];
+    let mut probs = vec![0f64; count + 1];
+    for i in 0..n {
+        if labels[i] > 0 {
+            areas[labels[i] as usize] += 1;
+            probs[labels[i] as usize] += p[i] as f64;
+        }
+    }
+    let total = n as f64;
+    let mut keep = vec![false; count + 1];
+    let mut max_area = 0usize;
+    let mut max_label = 0usize;
+    for (l, &area) in areas.iter().enumerate().skip(1) {
+        if area > max_area {
+            max_area = area;
+            max_label = l;
+        }
+    }
+    if max_label > 0 {
+        keep[max_label] = true;
+    }
+    for l in 1..=count {
+        if l == max_label {
+            continue;
+        }
+        let mean_p = if areas[l] > 0 { probs[l] / areas[l] as f64 } else { 0.0 };
+        if areas[l] as f64 >= total * cfg.keep_area_ratio && mean_p >= cfg.keep_prob {
+            keep[l] = true;
+        }
+    }
+    (0..n).map(|i| labels[i] > 0 && keep[labels[i] as usize]).collect()
+}
+
+/// 盒式模糊（半径 r），返回 f32 数组。前缀和实现，边缘自动收窄窗口。
+fn box_blur(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+    let mut tmp = vec![0f32; w * h];
+    // 水平：每行前缀和
+    for y in 0..h {
+        let mut prefix = vec![0f64; w + 1];
+        for x in 0..w {
+            prefix[x + 1] = prefix[x] + src[y * w + x] as f64;
+        }
+        for x in 0..w {
+            let x0 = x.saturating_sub(r);
+            let x1 = (x + r).min(w - 1);
+            tmp[y * w + x] = ((prefix[x1 + 1] - prefix[x0]) / ((x1 - x0 + 1) as f64)) as f32;
+        }
+    }
+    // 垂直：每列前缀和
+    let mut out = vec![0f32; w * h];
+    for x in 0..w {
+        let mut prefix = vec![0f64; h + 1];
+        for y in 0..h {
+            prefix[y + 1] = prefix[y] + tmp[y * w + x] as f64;
+        }
+        for y in 0..h {
+            let y0 = y.saturating_sub(r);
+            let y1 = (y + r).min(h - 1);
+            out[y * w + x] = ((prefix[y1 + 1] - prefix[y0]) / ((y1 - y0 + 1) as f64)) as f32;
+        }
+    }
+    out
+}
+
+/// Guided filter（He et al. 2010）：导向图 I（灰度 0..1），输入 p（0..1）。
+fn guided_filter(i: &[f32], p: &[f32], w: usize, h: usize, r: usize, eps: f32) -> Vec<f32> {
+    let mean_i = box_blur(i, w, h, r);
+    let mean_p = box_blur(p, w, h, r);
+    let mut ii = vec![0f32; w * h];
+    let mut ip = vec![0f32; w * h];
+    for k in 0..w * h {
+        ii[k] = i[k] * i[k];
+        ip[k] = i[k] * p[k];
+    }
+    let mean_ii = box_blur(&ii, w, h, r);
+    let mean_ip = box_blur(&ip, w, h, r);
+    let mut a = vec![0f32; w * h];
+    let mut b = vec![0f32; w * h];
+    for k in 0..w * h {
+        let var_i = mean_ii[k] - mean_i[k] * mean_i[k];
+        let cov_ip = mean_ip[k] - mean_i[k] * mean_p[k];
+        a[k] = cov_ip / (var_i + eps);
+        b[k] = mean_p[k] - a[k] * mean_i[k];
+    }
+    let mean_a = box_blur(&a, w, h, r);
+    let mean_b = box_blur(&b, w, h, r);
+    (0..w * h).map(|k| mean_a[k] * i[k] + mean_b[k]).collect()
+}
+
+fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// 主入口：概率图（input_size 大小）+ 原图 → 精修后的 RGBA（工作分辨率）。
+/// 生产调用固定使用默认参数；实验请用 `refine_with`。
+pub fn refine(prob_small: &GrayImage, src: &RgbImage) -> Refined {
+    refine_with(prob_small, src, &RefineConfig::default())
+}
+
+/// 带参数的精修入口，供基准脚本做 A/B 实测。
+pub fn refine_with(prob_small: &GrayImage, src: &RgbImage, cfg: &RefineConfig) -> Refined {
+    let (sw, sh) = src.dimensions();
+    let (w, h) = (sw as usize, sh as usize);
+    let n = w * h;
+
+    // 1. 概率图缩放到工作分辨率
+    let p_img = image::imageops::resize(prob_small, sw, sh, FilterType::Triangle);
+    let mut p = vec![0f32; n];
+    for (i, px) in p_img.pixels().enumerate() {
+        p[i] = px[0] as f32 / 255.0;
+    }
+
+    // 2. 连通域清理
+    let mask = clean_mask(&p, w, h, cfg);
+
+    // 3. 导向图 = 原图亮度
+    let mut guide = vec![0f32; n];
+    for (i, px) in src.pixels().enumerate() {
+        guide[i] = (0.299 * px[0] as f32 + 0.587 * px[1] as f32 + 0.114 * px[2] as f32) / 255.0;
+    }
+
+    // 4. trimap + guided filter
+    let long = sw.max(sh);
+    let band = if cfg.band > 0 { cfg.band } else { ((long as f32 / 700.0).round() as usize).clamp(1, 3) };
+    let radius = if cfg.radius > 0 { cfg.radius } else { ((long as f32 / 250.0).round() as usize).clamp(4, 10) };
+    let guided = guided_filter(&guide, &p, w, h, radius, 1e-3);
+
+    // 距离边界的近似：检查 band 范围内是否有相反标签
+    let mut alpha = vec![0f32; n];
+    let mut ambiguous = 0usize;
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            let is_fg = mask[i];
+            // 检查 band 邻域内标签是否混合
+            let mut mixed = false;
+            'outer: for dy in -(band as isize)..=(band as isize) {
+                for dx in -(band as isize)..=(band as isize) {
+                    let nx = x as isize + dx;
+                    let ny = y as isize + dy;
+                    if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize {
+                        continue;
+                    }
+                    if mask[(ny as usize) * w + (nx as usize)] != is_fg {
+                        mixed = true;
+                        break 'outer;
+                    }
+                }
+            }
+            let a = if !mixed {
+                if is_fg { 1.0 } else { 0.0 }
+            } else if cfg.use_guided {
+                guided[i].clamp(0.0, 1.0)
+            } else {
+                p[i].clamp(0.0, 1.0)
+            };
+            let a = smoothstep(cfg.edge_lo, cfg.edge_hi, a);
+            let a = if a < 0.03 { 0.0 } else if a > 0.97 { 1.0 } else { a };
+            if a > 0.35 && a < 0.65 {
+                ambiguous += 1;
+            }
+            alpha[i] = a;
+        }
+    }
+
+    // 5. 前景色去污染（半透明带）
+    // 以最近的实心前景像素（≤4px）按 1/d² 加权估计 F；用背景中位数作 B。
+    let mut bg_color = [0f64; 3];
+    let mut bg_cnt = 0usize;
+    for (i, px) in src.pixels().enumerate() {
+        if alpha[i] < 0.02 {
+            bg_color[0] += px[0] as f64;
+            bg_color[1] += px[1] as f64;
+            bg_color[2] += px[2] as f64;
+            bg_cnt += 1;
+        }
+    }
+    if bg_cnt > 0 {
+        for v in bg_color.iter_mut() {
+            *v /= bg_cnt as f64;
+        }
+    }
+
+    let mut rgba = RgbaImage::new(sw, sh);
+    let mut edge_px = 0u32;
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            let a = alpha[i];
+            let px = src.get_pixel(x as u32, y as u32);
+            let mut color = [px[0], px[1], px[2]];
+            if a > 0.02 && a < 0.98 {
+                edge_px += 1;
+                // 估计前景色：3×3 邻域内 alpha>0.98 的像素均值
+                let mut f = [0f64; 3];
+                let mut fc = 0usize;
+                for dy in -1isize..=1 {
+                    for dx in -1isize..=1 {
+                        let nx = x as isize + dx;
+                        let ny = y as isize + dy;
+                        if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize {
+                            continue;
+                        }
+                        let ni = (ny as usize) * w + (nx as usize);
+                        if alpha[ni] > 0.98 {
+                            let np = src.get_pixel(nx as u32, ny as u32);
+                            f[0] += np[0] as f64;
+                            f[1] += np[1] as f64;
+                            f[2] += np[2] as f64;
+                            fc += 1;
+                        }
+                    }
+                }
+                if fc > 0 {
+                    for v in f.iter_mut() {
+                        *v /= fc as f64;
+                    }
+                    // 反解前景：C = a·F + (1-a)·B → F' = (C - (1-a)·B)/a
+                    // 用邻域 F 作约束，若 |F-B| 太小则保持原色
+                    let diff = (f[0] - bg_color[0]).abs() + (f[1] - bg_color[1]).abs() + (f[2] - bg_color[2]).abs();
+                    if diff > 18.0 {
+                        for k in 0..3 {
+                            let c = px[k] as f64;
+                            let decontam = ((c - (1.0 - a as f64) * bg_color[k]) / a.max(0.42) as f64).clamp(0.0, 255.0);
+                            // 与邻域前景色按 alpha 置信度混合
+                            let mix = decontam * 0.6 + f[k] * 0.4;
+                            color[k] = mix.round().clamp(0.0, 255.0) as u8;
+                        }
+                    }
+                }
+            }
+            rgba.put_pixel(x as u32, y as u32, Rgba([color[0], color[1], color[2], (a * 255.0).round() as u8]));
+        }
+    }
+
+    // 6. 主色（alpha>0.92 区域中位数）
+    let mut ch: [Vec<u8>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    let mut cov = 0usize;
+    for (i, px) in src.pixels().enumerate() {
+        if alpha[i] > 0.92 {
+            ch[0].push(px[0]);
+            ch[1].push(px[1]);
+            ch[2].push(px[2]);
+        }
+        if alpha[i] > 0.03 {
+            cov += 1;
+        }
+    }
+    let color = if ch[0].is_empty() {
+        [bg_color[0] as u8, bg_color[1] as u8, bg_color[2] as u8]
+    } else {
+        let med = |v: &mut Vec<u8>| -> u8 {
+            v.sort_unstable();
+            v[v.len() / 2]
+        };
+        [med(&mut ch[0]), med(&mut ch[1]), med(&mut ch[2])]
+    };
+
+    // 7. 紧致裁切
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0usize, 0usize);
+    for y in 0..h {
+        for x in 0..w {
+            if alpha[y * w + x] > 0.03 {
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x);
+                y1 = y1.max(y);
+            }
+        }
+    }
+    let touches_edge = x0 <= 1 || y0 <= 1 || x1 + 2 >= w || y1 + 2 >= h;
+    let pad = ((long as f32 * 0.03).round() as usize).clamp(6, 26);
+    let cx0 = x0.saturating_sub(pad);
+    let cy0 = y0.saturating_sub(pad);
+    let cx1 = (x1 + pad).min(w - 1);
+    let cy1 = (y1 + pad).min(h - 1);
+    let cw = (cx1 - cx0 + 1) as u32;
+    let chh = (cy1 - cy0 + 1) as u32;
+    let mut cropped = RgbaImage::new(cw, chh);
+    for y in 0..chh as usize {
+        for x in 0..cw as usize {
+            cropped.put_pixel(x as u32, y as u32, *rgba.get_pixel((cx0 + x) as u32, (cy0 + y) as u32));
+        }
+    }
+
+    Refined {
+        image: cropped,
+        color,
+        ambiguous: ambiguous as f32 / n as f32,
+        coverage: cov as f32 / n as f32,
+        edge_px,
+        touches_edge,
+        crop_box: (cx0 as u32, cy0 as u32, cw, chh),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgb;
+
+    #[test]
+    fn smoothstep_bounds() {
+        assert_eq!(smoothstep(0.0, 1.0, -1.0), 0.0);
+        assert_eq!(smoothstep(0.0, 1.0, 2.0), 1.0);
+        assert!((smoothstep(0.0, 1.0, 0.5) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn box_blur_constant() {
+        let src = vec![0.5f32; 25];
+        let out = box_blur(&src, 5, 5, 1);
+        for v in out {
+            assert!((v - 0.5).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn label_components_two_regions() {
+        let w = 4usize;
+        let h = 3usize;
+        let mask = vec![
+            true, true, false, false,
+            true, false, false, false,
+            false, false, true, true,
+        ];
+        let (labels, count) = label_components(&mask, w, h);
+        assert_eq!(count, 2);
+        assert_eq!(labels[0], labels[1]);
+        assert_eq!(labels[0], labels[4]);
+        assert_eq!(labels[10], labels[11]);
+        assert_ne!(labels[0], labels[10]);
+    }
+
+    /// 回归：ISNet 在背景上常给出 0.5~0.6 的弱概率。旧阈值 0.5 会把噪点
+    /// 当成前景；实测调优后的 0.65 能抑制它而不伤主体（§17.7）。
+    #[test]
+    fn tuned_default_suppresses_weak_background_noise() {
+        let mut src = RgbImage::new(64, 64);
+        let mut prob = GrayImage::new(64, 64);
+        for y in 0..64u32 {
+            for x in 0..64u32 {
+                let inside = x > 16 && x < 48 && y > 16 && y < 48;
+                src.put_pixel(x, y, if inside { Rgb([200, 180, 160]) } else { Rgb([240, 238, 234]) });
+                prob.put_pixel(x, y, image::Luma([if inside { 210 } else { 140 }])); // 0.82 / 0.55
+            }
+        }
+        let old = RefineConfig {
+            bin_threshold: 0.5,
+            band: 1,
+            radius: 4,
+            ..RefineConfig::default()
+        };
+        let r_old = refine_with(&prob, &src, &old);
+        let r_new = refine_with(&prob, &src, &RefineConfig::default());
+        assert!(r_old.coverage > 0.8, "旧阈值误收背景: cov={}", r_old.coverage);
+        assert!(r_new.coverage < 0.4, "新阈值应只剩主体: cov={}", r_new.coverage);
+        // 裁切框应覆盖主体（16..48）并带 6px pad，落在图内。
+        let (x0, y0, cw, ch) = r_new.crop_box;
+        assert!(x0 <= 12 && y0 <= 12 && x0 + cw >= 50 && y0 + ch >= 50, "crop={:?}", r_new.crop_box);
+    }
+
+    #[test]
+    fn refine_produces_alpha() {
+        let mut src = RgbImage::new(64, 64);
+        for (x, y, p) in src.enumerate_pixels_mut() {
+            let inside = x > 16 && x < 48 && y > 16 && y < 48;
+            *p = if inside { Rgb([200, 180, 160]) } else { Rgb([240, 238, 234]) };
+        }
+        let mut prob = GrayImage::new(1024, 1024);
+        for (x, y, p) in prob.enumerate_pixels_mut() {
+            let nx = x as f32 / 1024.0;
+            let ny = y as f32 / 1024.0;
+            let inside = nx > 0.26 && nx < 0.74 && ny > 0.26 && ny < 0.74;
+            *p = image::Luma([if inside { 250 } else { 5 }]);
+        }
+        let r = refine(&prob, &src);
+        assert!(r.image.width() > 0 && r.image.height() > 0);
+        assert!(r.coverage > 0.15 && r.coverage < 0.5, "cov={}", r.coverage);
+        assert!(r.ambiguous < 0.2);
+    }
+}

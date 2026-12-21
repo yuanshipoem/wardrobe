@@ -13,6 +13,7 @@
 *.log
 .DS_Store
 Thumbs.db
+*.miora
 
 # Node 前端依赖（仅回归测试用）
 /app/node_modules/

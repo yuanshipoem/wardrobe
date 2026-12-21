@@ -9,6 +9,7 @@
 //! 所有数据都保存在本机应用数据目录，不上传云端。
 
 pub mod cutout;
+pub mod matting;
 
 use base64::Engine;
 use serde::Serialize;
@@ -59,6 +60,10 @@ struct Processed {
     ms: u64,
     /// 抠图质量提示（可空）
     warning: Option<String>,
+    /// 实际使用的引擎：ai:isnet-int8 / classic / alpha-passthrough
+    engine: String,
+    /// 质量统计（AI 引擎时提供）
+    quality: Option<matting::Quality>,
 }
 
 fn now_ms() -> u64 {
@@ -79,6 +84,108 @@ fn data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
 fn db_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(data_dir(app)?.join("wardrobe.json"))
+}
+
+/// 解码图片并按 EXIF 方向旋转（手机竖拍照片不再横倒）。
+fn decode_with_orientation(bytes: &[u8]) -> Result<image::DynamicImage, String> {
+    use image::ImageDecoder;
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|_| "无法识别这张图片，请使用 JPG / PNG / WebP 格式的照片".to_string())?;
+    // 先读方向，再解码（into_decoder 后 decoder 仍可用于 from_decoder）
+    let mut decoder = reader
+        .into_decoder()
+        .map_err(|_| "无法解码这张图片，请确认文件未损坏".to_string())?;
+    let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(decoder)
+        .map_err(|_| "无法解码这张图片，请确认文件未损坏".to_string())?;
+    img.apply_orientation(orientation);
+    Ok(img)
+}
+
+/// 判断是否为"已抠好的透明底 PNG"：四角透明，或 alpha<250 的像素 ≥2%。
+fn is_precut_alpha(rgba: &image::RgbaImage) -> bool {
+    let (w, h) = rgba.dimensions();
+    if w < 8 || h < 8 {
+        return false;
+    }
+    let corners = [
+        rgba.get_pixel(0, 0)[3],
+        rgba.get_pixel(w - 1, 0)[3],
+        rgba.get_pixel(0, h - 1)[3],
+        rgba.get_pixel(w - 1, h - 1)[3],
+    ];
+    if corners.iter().all(|&a| a < 10) {
+        return true;
+    }
+    let mut transparent = 0usize;
+    let step = ((w * h) as usize / 20000).max(1);
+    let mut count = 0usize;
+    for (i, p) in rgba.pixels().enumerate() {
+        if i % step == 0 {
+            count += 1;
+            if p[3] < 250 {
+                transparent += 1;
+            }
+        }
+    }
+    count > 0 && transparent as f64 / count as f64 >= 0.02
+}
+
+/// 从已透明的 RGBA 构造 Cutout（紧致裁切 + 主色），不重抠。
+fn cutout_from_rgba(rgba: &image::RgbaImage) -> cutout::Cutout {
+    let (w, h) = rgba.dimensions();
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0u32, 0u32);
+    let mut ch: [Vec<u8>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    for (x, y, p) in rgba.enumerate_pixels() {
+        if p[3] > 8 {
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+        if p[3] > 235 {
+            ch[0].push(p[0]);
+            ch[1].push(p[1]);
+            ch[2].push(p[2]);
+        }
+    }
+    let color = if ch[0].is_empty() {
+        [240, 238, 234]
+    } else {
+        let med = |v: &mut Vec<u8>| -> u8 {
+            v.sort_unstable();
+            v[v.len() / 2]
+        };
+        [med(&mut ch[0]), med(&mut ch[1]), med(&mut ch[2])]
+    };
+    let (color_name, _) = cutout::name_color(color);
+    if x0 > x1 {
+        x0 = 0;
+        y0 = 0;
+        x1 = w - 1;
+        y1 = h - 1;
+    }
+    let pad = (((w.max(h)) as f32 * 0.03).round() as usize).clamp(6, 26) as u32;
+    let cx0 = x0.saturating_sub(pad);
+    let cy0 = y0.saturating_sub(pad);
+    let cx1 = (x1 + pad).min(w - 1);
+    let cy1 = (y1 + pad).min(h - 1);
+    let mut cropped = image::RgbaImage::new(cx1 - cx0 + 1, cy1 - cy0 + 1);
+    for y in 0..cropped.height() {
+        for x in 0..cropped.width() {
+            cropped.put_pixel(x, y, *rgba.get_pixel(cx0 + x, cy0 + y));
+        }
+    }
+    cutout::Cutout {
+        image: cropped,
+        color,
+        color_hex: format!("#{:02X}{:02X}{:02X}", color[0], color[1], color[2]),
+        color_name: color_name.to_string(),
+        bg: [240, 238, 234],
+        work_size: (w, h),
+        warning: None,
+    }
 }
 
 fn mime_of(name: &str) -> &'static str {
@@ -171,15 +278,49 @@ fn save_db(app: tauri::AppHandle, db: serde_json::Value) -> Result<(), String> {
 }
 
 /// 存档室核心：解码照片 → 自动抠图 → 存原片与透明底成片 → 生成主色与预览。
+/// mode 可选：None/auto 走设置偏好，classic 强制经典，isnet 强制 AI。
 #[tauri::command]
-async fn process_photo(app: tauri::AppHandle, data_b64: String) -> Result<Processed, String> {
+async fn process_photo(
+    app: tauri::AppHandle,
+    data_b64: String,
+    mode: Option<String>,
+    state: tauri::State<'_, matting::ort_engine::ModelCache>,
+) -> Result<Processed, String> {
     let dir = data_dir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || process_photo_blocking(dir, data_b64))
-        .await
-        .map_err(|e| format!("抠图任务异常：{e}"))?
+    let builtin = resource_models_dir(&app);
+    let cache = state.inner().clone_ref();
+    tauri::async_runtime::spawn_blocking(move || {
+        process_photo_blocking(dir, data_b64, mode, builtin, &cache)
+    })
+    .await
+    .map_err(|e| format!("抠图任务异常：{e}"))?
 }
 
-fn process_photo_blocking(dir: PathBuf, data_b64: String) -> Result<Processed, String> {
+/// 定位安装资源里的 models 目录（存在才返回）。
+fn resource_models_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
+    #[cfg(feature = "custom-protocol")]
+    {
+        app.path()
+            .resource_dir()
+            .ok()
+            .map(|d| d.join("models"))
+            .filter(|p| p.is_dir())
+    }
+    #[cfg(not(feature = "custom-protocol"))]
+    {
+        // 开发模式：用源码目录里的内置模型，便于 `cargo run` 直接验证 AI 引擎
+        let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/models");
+        if dev.is_dir() { Some(dev) } else { let _ = app; None }
+    }
+}
+
+fn process_photo_blocking(
+    dir: PathBuf,
+    data_b64: String,
+    mode: Option<String>,
+    builtin_dir: Option<PathBuf>,
+    cache: &matting::ort_engine::ModelCache,
+) -> Result<Processed, String> {
     let started = Instant::now();
     let payload = match data_b64.find(";base64,") {
         Some(i) => &data_b64[i + 8..],
@@ -195,16 +336,37 @@ fn process_photo_blocking(dir: PathBuf, data_b64: String) -> Result<Processed, S
         return Err("照片超过 40MB，请先压缩后再试".into());
     }
 
-    let dynimg = image::load_from_memory(&bytes).map_err(|_| {
-        "无法识别这张图片，请使用 JPG / PNG / WebP 格式的照片".to_string()
-    })?;
+    let dynimg = decode_with_orientation(&bytes)?;
     let (src_w, src_h) = (dynimg.width(), dynimg.height());
-    let rgb = match &dynimg {
-        image::DynamicImage::ImageRgba8(rgba) => cutout::flatten_on_white(rgba),
-        other => other.to_rgb8(),
+
+    // 透明 PNG 直通：alpha<250 的像素 ≥2% 或四角透明 → 直接沿用原 alpha，不重抠
+    let passthrough = match &dynimg {
+        image::DynamicImage::ImageRgba8(rgba) => is_precut_alpha(rgba),
+        _ => false,
     };
 
-    let cut = cutout::remove_background(&rgb)?;
+    let (cut, info, rgb) = if passthrough {
+        // 原本就是透明底 PNG：沿用原 alpha，只做紧致裁切与主色提取
+        let rgba = dynimg.to_rgba8();
+        let rgb_origin = cutout::flatten_on_white(&rgba);
+        let c = cutout_from_rgba(&rgba);
+        (
+            c,
+            matting::MattingInfo {
+                engine: "alpha-passthrough".into(),
+                quality: None,
+            },
+            rgb_origin,
+        )
+    } else {
+        let rgb = match &dynimg {
+            image::DynamicImage::ImageRgba8(rgba) => cutout::flatten_on_white(rgba),
+            other => other.to_rgb8(),
+        };
+        let pref = matting::Pref::parse(mode.as_deref());
+        let (c, i) = matting::remove_background_auto(&rgb, &dir, builtin_dir.as_deref(), cache, &pref)?;
+        (c, i, rgb)
+    };
 
     // 原片存档：限制最长边，JPEG q86
     let orig_rgb = {
@@ -252,6 +414,8 @@ fn process_photo_blocking(dir: PathBuf, data_b64: String) -> Result<Processed, S
         src_height: src_h,
         ms: started.elapsed().as_millis() as u64,
         warning: cut.warning.clone(),
+        engine: info.engine,
+        quality: info.quality,
     })
 }
 
@@ -343,6 +507,130 @@ fn save_extra_blocking(dir: PathBuf, data_b64: String) -> Result<ExtraSaved, Str
         name,
         width: out.width(),
         height: out.height(),
+    })
+}
+
+/// 手动修边保存结果。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CutoutSaved {
+    name: String,
+    url: String,
+    width: u32,
+    height: u32,
+    color_hex: String,
+    color_name: String,
+    /// 与原成片相比 alpha 发生变化的像素数（供前端判断是否真的改动过）
+    changed_pixels: u32,
+}
+
+/// 校验成片文件名：只接受 u-<毫秒>-cut.png，杜绝路径穿越与任意文件覆盖。
+fn valid_cut_name(name: &str) -> bool {
+    const SUFFIX: &str = "-cut.png";
+    if !name.starts_with("u-") || !name.ends_with(SUFFIX) {
+        return false;
+    }
+    let mid = &name[2..name.len() - SUFFIX.len()];
+    !mid.is_empty() && mid.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// 存档室手动修边：接收前端 Canvas 直接改写 alpha 后的 RGBA PNG，原子覆盖写回原成片。
+/// 文件名不变（藏品的 img 引用不受影响），只改 alpha、不触碰原片；主色按新实心区域重算。
+#[tauri::command]
+async fn save_cutout(
+    app: tauri::AppHandle,
+    data_b64: String,
+    name: String,
+) -> Result<CutoutSaved, String> {
+    let dir = data_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || save_cutout_blocking(dir, data_b64, name))
+        .await
+        .map_err(|e| format!("修边保存异常：{e}"))?
+}
+
+fn save_cutout_blocking(
+    dir: PathBuf,
+    data_b64: String,
+    name: String,
+) -> Result<CutoutSaved, String> {
+    if !valid_cut_name(&name) {
+        return Err("成片文件名不合法，拒绝覆盖".into());
+    }
+    let media_dir = dir.join("media");
+    let path = media_dir.join(&name);
+    let old = fs::read(&path).map_err(|_| "找不到原成片，请重新抠图后再修边".to_string())?;
+    let old_img = image::load_from_memory(&old)
+        .map_err(|_| "原成片无法读取".to_string())?
+        .to_rgba8();
+    let (ow, oh) = old_img.dimensions();
+
+    let payload = match data_b64.find(";base64,") {
+        Some(i) => &data_b64[i + 8..],
+        None => data_b64.as_str(),
+    };
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(payload.trim())
+        .map_err(|e| format!("图片数据无法解码：{e}"))?;
+    if bytes.is_empty() {
+        return Err("没有收到修边结果".into());
+    }
+    if bytes.len() > MAX_UPLOAD_BYTES {
+        return Err("修边结果超过 40MB".into());
+    }
+    let rgba = image::load_from_memory(&bytes)
+        .map_err(|_| "修边结果无法识别，请导出 PNG 格式".to_string())?
+        .to_rgba8();
+    if rgba.dimensions() != (ow, oh) {
+        return Err(format!(
+            "修边后尺寸改变（{}×{} → {}×{}），请重新抠图",
+            ow,
+            oh,
+            rgba.width(),
+            rgba.height()
+        ));
+    }
+
+    // 护栏：结果必须仍是透明底成片（至少 0.5% 像素透明），并统计 alpha 改动量
+    let mut transparent = 0u64;
+    let mut changed = 0u32;
+    for (new_px, old_px) in rgba.pixels().zip(old_img.pixels()) {
+        if new_px[3] < 250 {
+            transparent += 1;
+        }
+        if new_px[3] != old_px[3] {
+            changed += 1;
+        }
+    }
+    let total = rgba.width() as u64 * rgba.height() as u64;
+    if transparent * 200 < total {
+        return Err("修边结果整张不透明，不像透明底成片".into());
+    }
+
+    // 先写临时文件再原子替换（Windows 上目标被短暂占用时退一步：移除后重命名）
+    let tmp = path.with_extension("png.tmp");
+    {
+        let file = fs::File::create(&tmp).map_err(|e| format!("无法写入修边结果：{e}"))?;
+        let mut w = std::io::BufWriter::new(file);
+        w.write_all(&bytes)
+            .map_err(|e| format!("修边结果写入失败：{e}"))?;
+        w.flush()
+            .map_err(|e| format!("修边结果写入失败：{e}"))?;
+    }
+    if fs::rename(&tmp, &path).is_err() {
+        let _ = fs::remove_file(&path);
+        fs::rename(&tmp, &path).map_err(|e| format!("修边结果保存失败：{e}"))?;
+    }
+
+    let saved = fs::read(&path).map_err(|e| format!("修边结果读取失败：{e}"))?;
+    let cut = cutout_from_rgba(&rgba);
+    Ok(CutoutSaved {
+        url: data_url(&name, &saved),
+        name,
+        width: rgba.width(),
+        height: rgba.height(),
+        color_hex: cut.color_hex,
+        color_name: cut.color_name,
+        changed_pixels: changed,
     })
 }
 
@@ -463,14 +751,38 @@ fn rotate_backups_in(dir: &std::path::Path, keep: usize) -> Vec<String> {
     removed
 }
 
-/// 复制当前 wardrobe.json 为带时间戳的备份，并轮转保留最近 `keep` 份。
+/// 备份副本中清空 AI 密钥（settings.ai.apiKey），避免备份被导出 / 分享时泄露明文凭据。
+fn redact_backup_secrets(db: &mut serde_json::Value) {
+    if let Some(ai) = db
+        .get_mut("settings")
+        .and_then(|s| s.get_mut("ai"))
+        .and_then(|a| a.as_object_mut())
+    {
+        if ai.contains_key("apiKey") {
+            ai.insert("apiKey".to_string(), serde_json::Value::String(String::new()));
+        }
+    }
+}
+
+/// 复制当前 wardrobe.json 为带时间戳的备份（清空 AI 密钥），并轮转保留最近 `keep` 份。
 fn backup_db_in(dir: &std::path::Path, stamp: &str, keep: usize) -> Result<String, String> {
     let src = dir.join("wardrobe.json");
     if !src.is_file() {
         return Err("还没有可备份的 wardrobe.json".into());
     }
     let path = dir.join(backup_name_from_stamp(stamp));
-    fs::copy(&src, &path).map_err(|e| format!("备份失败：{e}"))?;
+    let raw = fs::read_to_string(&src).map_err(|e| format!("备份失败：{e}"))?;
+    match serde_json::from_str::<serde_json::Value>(&raw) {
+        Ok(mut v) => {
+            redact_backup_secrets(&mut v);
+            let body = serde_json::to_vec_pretty(&v).map_err(|e| format!("备份失败：{e}"))?;
+            fs::write(&path, body).map_err(|e| format!("备份失败：{e}"))?;
+        }
+        // 主库本身损坏时仍然原样保留一份，便于人工抢救
+        Err(_) => {
+            fs::write(&path, raw.as_bytes()).map_err(|e| format!("备份失败：{e}"))?;
+        }
+    }
     rotate_backups_in(dir, keep);
     Ok(path.to_string_lossy().to_string())
 }
@@ -566,6 +878,15 @@ fn list_backups(app: tauri::AppHandle) -> Result<Vec<BackupInfo>, String> {
     Ok(list_backups_in(&dir))
 }
 
+/// 从外部文件导入数据库：校验结构与恢复备份一致，然后原子写回 wardrobe.json。
+/// 调用方（前端）已在导入前为当前数据留好安全备份。
+fn import_db_in(dir: &std::path::Path, db: &serde_json::Value) -> Result<(), String> {
+    if !is_valid_db(db) {
+        return Err("文件缺少必要字段（items/logs/looks/settings），已拒绝导入".into());
+    }
+    write_db_atomic(&dir.join("wardrobe.json"), db)
+}
+
 /// 一键恢复指定备份：校验文件名与 JSON 结构后原子写回，并同步关闭快照。
 #[tauri::command]
 fn restore_backup(app: tauri::AppHandle, name: String) -> Result<serde_json::Value, String> {
@@ -577,6 +898,56 @@ fn restore_backup(app: tauri::AppHandle, name: String) -> Result<serde_json::Val
         }
     }
     Ok(db)
+}
+
+/// 从外部 wardrobe.json 文件导入恢复：结构校验通过后原子写回，并同步关闭快照。
+#[tauri::command]
+fn import_db(app: tauri::AppHandle, db: serde_json::Value) -> Result<serde_json::Value, String> {
+    let dir = data_dir(&app)?;
+    import_db_in(&dir, &db)?;
+    if let Some(state) = app.try_state::<CloseSnapshot>() {
+        if let Ok(mut slot) = state.0.lock() {
+            *slot = Some(db.clone());
+        }
+    }
+    Ok(db)
+}
+
+/// 列出抠图模型状态（内置 / 可选下载 / 是否已安装）。
+#[tauri::command]
+fn cutout_models(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, matting::ort_engine::ModelCache>,
+) -> Result<Vec<matting::model::ModelStatus>, String> {
+    let dir = data_dir(&app)?;
+    let mut list = matting::model::list_status(&dir);
+    for s in &mut list {
+        s.loaded = state.is_loaded(&s.id);
+    }
+    Ok(list)
+}
+
+/// 下载可选模型（异步，主源失败自动换备用源）。
+#[tauri::command]
+async fn cutout_download_model(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let dir = data_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || matting::model::download_model(&dir, &id))
+        .await
+        .map_err(|e| format!("下载任务异常：{e}"))?
+}
+
+/// 从 base64 导入本地模型文件（严格按注册表 id + SHA-256 校验）。
+#[tauri::command]
+fn cutout_import_model(app: tauri::AppHandle, id: String, data_b64: String) -> Result<(), String> {
+    let dir = data_dir(&app)?;
+    matting::model::import_model(&dir, &id, &data_b64)
+}
+
+/// 移除可选模型（内置模型不可移除）。
+#[tauri::command]
+fn cutout_remove_model(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let dir = data_dir(&app)?;
+    matting::model::remove_model(&dir, &id)
 }
 
 /// 返回应用版本号（取自 Cargo.toml 的 package.version），供前端「关于」区显示。
@@ -597,15 +968,17 @@ struct WeatherInfo {
     source: String,
 }
 
-/// WMO天气码 → 界面词表（晴 / 多云 / 阴 / 小雨 / 雪）
+/// WMO天气码 → 界面词表（晴 / 多云 / 阴 / 小雨 / 中雨 / 大雨 / 雷阵雨 / 雪）
 fn wmo_condition(code: i64) -> &'static str {
     match code {
         0 => "晴",
         1 | 2 => "多云",
         3 | 45 | 48 => "阴",
-        51 | 53 | 55 | 56 | 57 | 61 | 63 | 65 | 66 | 67 | 80 | 81 | 82 => "小雨",
+        51 | 53 | 55 | 56 | 57 | 61 | 66 | 80 => "小雨",
+        63 | 81 => "中雨",
+        65 | 67 | 82 => "大雨",
         71 | 73 | 75 | 77 | 85 | 86 => "雪",
-        95 | 96 | 99 => "小雨",
+        95 | 96 | 99 => "雷阵雨",
         _ => "阴",
     }
 }
@@ -685,28 +1058,208 @@ fn urlencode(s: &str) -> String {
     out
 }
 
+/// 第三方 AI 接口的统一 User-Agent：OpenCode Go 等网关要求客户端表明身份，
+/// 而不是使用 HTTP 库默认 UA（如 reqwest/…）。
+const AI_UA: &str = concat!("MaisonWardrobe/", env!("CARGO_PKG_VERSION"));
+
+fn ai_is_opencode(url: &str) -> bool {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|u| {
+            u.host_str().map(|h| {
+                let h = h.to_ascii_lowercase();
+                h == "opencode.ai" || h.ends_with(".opencode.ai")
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// 会话标识只保留安全字符并限长，避免把换行等非法字符写进请求头。
+fn sanitize_session_id(raw: &str) -> String {
+    raw.trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        .take(64)
+        .collect()
+}
+
+/// 由接口地址推导 /chat/completions 完整地址：允许直接粘贴到 /chat/completions。
+fn chat_completions_url(base_url: &str) -> Result<String, String> {
+    let base = base_url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return Err("未填写 AI 接口地址".into());
+    }
+    if base.ends_with("/chat/completions") {
+        Ok(base.to_string())
+    } else {
+        Ok(format!("{base}/chat/completions"))
+    }
+}
+
+/// 由接口地址推导模型列表地址：
+/// - OpenAI 兼容：{base}/models
+/// - OpenCode Console 推理端点：.../openai/v1 → .../v1/models（Go 与按量共用同一规则）
+/// - 省略协议层后缀的 .../inference/go 或 .../inference → 对应 /v1/models
+fn models_url_from_base(base_url: &str) -> Result<String, String> {
+    let mut base = base_url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return Err("未填写 AI 接口地址".into());
+    }
+    if let Some(rest) = base.strip_suffix("/chat/completions") {
+        base = rest.trim_end_matches('/');
+    }
+    if base.ends_with("/models") {
+        return Ok(base.to_string());
+    }
+    if let Some(prefix) = base.strip_suffix("/openai/v1") {
+        return Ok(format!("{prefix}/v1/models"));
+    }
+    if base.ends_with("/inference/go") || base.ends_with("/inference") {
+        return Ok(format!("{base}/v1/models"));
+    }
+    Ok(format!("{base}/models"))
+}
+
+/// 从错误响应里尽量取出可读信息：优先 OpenAI 信封的 error.message，其次 message，
+/// 最后退回截断后的原始响应。
+fn ai_error_brief(raw: &str) -> String {
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) {
+        for ptr in ["/error/message", "/message", "/error"] {
+            if let Some(m) = v.pointer(ptr).and_then(|x| x.as_str()) {
+                let t = m.trim();
+                if !t.is_empty() {
+                    return t.chars().take(240).collect();
+                }
+            }
+        }
+    }
+    raw.trim().chars().take(240).collect()
+}
+
+/// 统一的鉴权与网关头：非空密钥走 Bearer；OpenCode 域名额外附带稳定的会话标识，
+/// Go 订阅要求每个会话带 x-opencode-session 以便路由与提示词缓存。
+fn apply_ai_headers(
+    mut req: reqwest::RequestBuilder,
+    url: &str,
+    api_key: &str,
+    session_id: Option<&str>,
+) -> reqwest::RequestBuilder {
+    let key = api_key.trim();
+    if !key.is_empty() {
+        req = req.bearer_auth(key);
+    }
+    if ai_is_opencode(url) {
+        if let Some(sid) = session_id.map(sanitize_session_id).filter(|s| !s.is_empty()) {
+            req = req.header("x-opencode-session", sid);
+        }
+    }
+    req
+}
+
+/// 解析模型列表响应，兼容三种形状：
+/// - OpenAI 兼容 `{ "data": [{ "id", "name"?, "type"?, "modalities"?: { "input": [...] } }] }`
+/// - 裸数组 `[{ "id" }]`
+/// - Console 列表 `{ "<provider>": { "models": { "<id>": {...} } } }`
+///
+/// 只保留对话模型（type 缺失时视为对话模型），并标注是否支持图片输入。
+fn parse_models_reply(raw: &str) -> Result<Vec<serde_json::Value>, String> {
+    let v: serde_json::Value =
+        serde_json::from_str(raw).map_err(|e| format!("模型列表不是有效 JSON：{e}"))?;
+    let mut entries: Vec<&serde_json::Value> = Vec::new();
+    if let Some(arr) = v.as_array() {
+        entries.extend(arr.iter());
+    } else if let Some(arr) = v.get("data").and_then(|x| x.as_array()) {
+        entries.extend(arr.iter());
+    } else if let Some(obj) = v.as_object() {
+        for prov in obj.values() {
+            if let Some(models) = prov.get("models").and_then(|x| x.as_object()) {
+                entries.extend(models.values());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for m in entries {
+        let id = match m.get("id").and_then(|x| x.as_str()) {
+            Some(s) if !s.trim().is_empty() => s.trim(),
+            _ => continue,
+        };
+        if let Some(t) = m.get("type").and_then(|x| x.as_str()) {
+            if !t.eq_ignore_ascii_case("chat") {
+                continue;
+            }
+        }
+        if !seen.insert(id.to_string()) {
+            continue;
+        }
+        let name = m
+            .get("name")
+            .and_then(|x| x.as_str())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty() && *s != id);
+        let vision = m
+            .get("modalities")
+            .and_then(|x| x.get("input"))
+            .and_then(|x| x.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str())
+                    .any(|s| s.starts_with("image/"))
+            })
+            .or_else(|| m.get("vision").and_then(|x| x.as_bool()));
+        out.push(serde_json::json!({ "id": id, "name": name, "vision": vision }));
+    }
+    if out.len() > 600 {
+        out.truncate(600);
+    }
+    Ok(out)
+}
+
+/// 读取第三方接口的模型列表（OpenAI 兼容 /models；OpenCode Go 走 /inference/go/v1/models）。
+/// 密钥可留空：OpenCode 公开目录与部分本地服务不需要鉴权。
+#[tauri::command]
+async fn ai_models(base_url: String, api_key: String) -> Result<serde_json::Value, String> {
+    let url = models_url_from_base(&base_url)?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .user_agent(AI_UA)
+        .build()
+        .map_err(|e| format!("网络客户端初始化失败：{e}"))?;
+    let resp = apply_ai_headers(client.get(&url), &url, &api_key, None)
+        .send()
+        .await
+        .map_err(|e| format!("无法连接 AI 服务：{e}"))?;
+    let status = resp.status();
+    let raw = resp
+        .text()
+        .await
+        .map_err(|e| format!("读取模型列表失败：{e}"))?;
+    if !status.is_success() {
+        return Err(format!(
+            "AI 服务返回 {}：{}",
+            status.as_u16(),
+            ai_error_brief(&raw)
+        ));
+    }
+    let models = parse_models_reply(&raw)?;
+    Ok(serde_json::json!({ "url": url, "models": models }))
+}
+
 /// AI 造型推荐：把衣橱摘要与天气交给 OpenAI 兼容的 Chat Completions 接口，
 /// 让模型从现有单品中挑出一套搭配。返回结构化的 { ids, title, note }。
-/// 兼容 OpenAI / DeepSeek / 通义 / 月之暗面 / 本地 Ollama 等任意 OpenAI 格式端点。
+/// 兼容 OpenAI / DeepSeek / 通义 / OpenCode Go 等任意 OpenAI 格式端点。
 #[tauri::command]
 async fn ai_recommend(
     base_url: String,
     api_key: String,
     model: String,
     context: serde_json::Value,
+    session_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let base = base_url.trim().trim_end_matches('/');
-    if base.is_empty() {
-        return Err("未填写 AI 接口地址".into());
-    }
     if model.trim().is_empty() {
         return Err("未填写模型名称".into());
     }
-    let url = if base.ends_with("/chat/completions") {
-        base.to_string()
-    } else {
-        format!("{base}/chat/completions")
-    };
+    let url = chat_completions_url(&base_url)?;
 
     let system = "你是资深私人衣橱造型师。只依据用户提供的衣橱单品与当天天气，从中挑出 3-4 件组成一套得体搭配。\
 严格只输出一个 JSON 对象，不要任何解释文字或代码块标记，格式为：\
@@ -723,16 +1276,17 @@ ids 必须全部来自用户给定的单品 id，不得编造；优先照顾体�
         "stream": false
     });
 
-    let mut req = reqwest::Client::builder()
+    let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(45))
+        .user_agent(AI_UA)
         .build()
-        .map_err(|e| format!("网络客户端初始化失败：{e}"))?
-        .post(&url)
-        .json(&payload);
-    let key = api_key.trim();
-    if !key.is_empty() {
-        req = req.bearer_auth(key);
-    }
+        .map_err(|e| format!("网络客户端初始化失败：{e}"))?;
+    let req = apply_ai_headers(
+        client.post(&url).json(&payload),
+        &url,
+        &api_key,
+        session_id.as_deref(),
+    );
     let resp = req
         .send()
         .await
@@ -743,8 +1297,11 @@ ids 必须全部来自用户给定的单品 id，不得编造；优先照顾体�
         .await
         .map_err(|e| format!("读取 AI 响应失败：{e}"))?;
     if !status.is_success() {
-        let brief: String = raw.chars().take(240).collect();
-        return Err(format!("AI 服务返回 {}：{brief}", status.as_u16()));
+        return Err(format!(
+            "AI 服务返回 {}：{}",
+            status.as_u16(),
+            ai_error_brief(&raw)
+        ));
     }
     parse_ai_reply(&raw)
 }
@@ -786,22 +1343,15 @@ async fn ai_catalogue(
     api_key: String,
     model: String,
     image: String,
+    session_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let base = base_url.trim().trim_end_matches('/');
-    if base.is_empty() {
-        return Err("未填写 AI 接口地址".into());
-    }
     if model.trim().is_empty() {
         return Err("未填写模型名称".into());
     }
     if !image.starts_with("data:image/") {
         return Err("缺少可识别的衣物照片，请先放入原片".into());
     }
-    let url = if base.ends_with("/chat/completions") {
-        base.to_string()
-    } else {
-        format!("{base}/chat/completions")
-    };
+    let url = chat_completions_url(&base_url)?;
 
     let system = "你是资深服装编目师。请仔细观察图片里的这件衣物，只依据可见信息推断，不要编造看不出的品牌。\
 严格只输出一个 JSON 对象，不要任何解释文字或代码块标记，格式为：\
@@ -821,16 +1371,17 @@ cat 与 seasons 必须是给定选项之一；price 为纯数字不要带货币�
         "stream": false
     });
 
-    let mut req = reqwest::Client::builder()
+    let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(60))
+        .user_agent(AI_UA)
         .build()
-        .map_err(|e| format!("网络客户端初始化失败：{e}"))?
-        .post(&url)
-        .json(&payload);
-    let key = api_key.trim();
-    if !key.is_empty() {
-        req = req.bearer_auth(key);
-    }
+        .map_err(|e| format!("网络客户端初始化失败：{e}"))?;
+    let req = apply_ai_headers(
+        client.post(&url).json(&payload),
+        &url,
+        &api_key,
+        session_id.as_deref(),
+    );
     let resp = req
         .send()
         .await
@@ -841,8 +1392,11 @@ cat 与 seasons 必须是给定选项之一；price 为纯数字不要带货币�
         .await
         .map_err(|e| format!("读取 AI 响应失败：{e}"))?;
     if !status.is_success() {
-        let brief: String = raw.chars().take(240).collect();
-        return Err(format!("AI 服务返回 {}：{brief}", status.as_u16()));
+        return Err(format!(
+            "AI 服务返回 {}：{}",
+            status.as_u16(),
+            ai_error_brief(&raw)
+        ));
     }
     // 兼容 OpenAI 信封与直接返回 JSON 的网关
     let mut content = raw.clone();
@@ -889,6 +1443,7 @@ cat 与 seasons 必须是给定选项之一；price 为纯数字不要带货币�
 pub fn run() {
     tauri::Builder::default()
         .manage(CloseSnapshot::default())
+        .manage(matting::ort_engine::ModelCache::new())
         // 关闭窗口前强制落盘：前端最后 180ms 内的改动可能仍在防抖队列里，
         // 这里把上次已知的数据库快照原子写入 wardrobe.json，再放行关闭。
         .on_window_event(|window, event| {
@@ -913,15 +1468,22 @@ pub fn run() {
             save_db,
             process_photo,
             save_extra,
+            save_cutout,
             delete_media,
             reveal_data,
             backup_db,
             list_backups,
             restore_backup,
+            import_db,
             app_version,
             fetch_weather,
             ai_recommend,
-            ai_catalogue
+            ai_catalogue,
+            ai_models,
+            cutout_models,
+            cutout_download_model,
+            cutout_import_model,
+            cutout_remove_model
         ])
         .run(tauri::generate_context!())
         .expect("error while running wardrobe");
@@ -930,6 +1492,12 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 测试用薄包装：强制经典引擎，保持既有断言不变。
+    fn process_photo_test(dir: PathBuf, data_b64: String) -> Result<Processed, String> {
+        let cache = matting::ort_engine::ModelCache::new();
+        process_photo_blocking(dir, data_b64, Some("classic".into()), None, &cache)
+    }
 
     #[test]
     fn seed_is_valid_json() {
@@ -948,7 +1516,7 @@ mod tests {
         let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
         let dir = std::env::temp_dir().join(format!("wardrobe-test-{}", now_ms()));
         fs::create_dir_all(dir.join("media")).unwrap();
-        let res = process_photo_blocking(dir.clone(), format!("data:image/jpeg;base64,{b64}")).expect("process");
+        let res = process_photo_test(dir.clone(), format!("data:image/jpeg;base64,{b64}")).expect("process");
         assert!(res.orig_url.starts_with("data:image/jpeg;base64,"));
         assert!(res.cut_url.starts_with("data:image/png;base64,"));
         assert!(res.width > 100 && res.height > 100, "cut {}x{}", res.width, res.height);
@@ -988,8 +1556,8 @@ mod tests {
     fn rejects_bad_input() {
         let dir = std::env::temp_dir().join(format!("wardrobe-test-bad-{}", now_ms()));
         fs::create_dir_all(dir.join("media")).unwrap();
-        assert!(process_photo_blocking(dir.clone(), "not-base64!!".into()).is_err());
-        assert!(process_photo_blocking(dir.clone(), "aGVsbG8=".into()).is_err());
+        assert!(process_photo_test(dir.clone(), "not-base64!!".into()).is_err());
+        assert!(process_photo_test(dir.clone(), "aGVsbG8=".into()).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1142,5 +1710,261 @@ mod tests {
         assert!(save_extra_blocking(dir.clone(), "aGVsbG8=".into()).is_err());
         assert!(save_extra_blocking(dir.clone(), "data:image/png;base64,".into()).is_err());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 生成一张测试用 RGBA PNG data URL：左侧实心、右侧透明。
+    fn rgba_png_url(w: u32, h: u32, erase_right: bool) -> String {
+        let mut img = image::RgbaImage::new(w, h);
+        for (x, _y, p) in img.enumerate_pixels_mut() {
+            let opaque = if erase_right { x < w / 2 } else { true };
+            *p = image::Rgba([180, 160, 140, if opaque { 255 } else { 0 }]);
+        }
+        let mut buf = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut buf, image::ImageFormat::Png)
+            .unwrap();
+        format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(buf.into_inner())
+        )
+    }
+
+    #[test]
+    fn cut_name_validation_rejects_path_traversal() {
+        assert!(valid_cut_name("u-1797757810481-cut.png"));
+        assert!(!valid_cut_name("u-abc-cut.png"));
+        assert!(!valid_cut_name("u-123.jpg"));
+        assert!(!valid_cut_name("../u-123-cut.png"));
+        assert!(!valid_cut_name("u-123-cut.png/evil"));
+        assert!(!valid_cut_name("u-1-cut.png.bak"));
+        assert!(!valid_cut_name("wardrobe.json"));
+    }
+
+    #[test]
+    fn save_cutout_overwrites_alpha_and_reports_changed_pixels() {
+        let dir = std::env::temp_dir().join(format!("wardrobe-test-cutout-{}", now_ms()));
+        fs::create_dir_all(dir.join("media")).unwrap();
+        let name = "u-1797757810481-cut.png";
+        // 原成片：整张不透明（模拟未修边，但需满足透明护栏 → 用右侧透明）
+        fs::write(
+            dir.join("media").join(name),
+            {
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(rgba_png_url(20, 20, true).split(",").nth(1).unwrap())
+                    .unwrap();
+                bytes
+            },
+        )
+        .unwrap();
+        // 修边后：擦掉更多（只保留左 1/4）
+        let mut img = image::RgbaImage::new(20, 20);
+        for (x, _y, p) in img.enumerate_pixels_mut() {
+            *p = image::Rgba([180, 160, 140, if x < 5 { 255 } else { 0 }]);
+        }
+        let mut buf = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut buf, image::ImageFormat::Png)
+            .unwrap();
+        let b64 = format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(buf.into_inner())
+        );
+        let res = save_cutout_blocking(dir.clone(), b64, name.to_string()).expect("save cutout");
+        assert_eq!(res.name, name);
+        assert_eq!(res.width, 20);
+        assert_eq!(res.height, 20);
+        assert!(res.url.starts_with("data:image/png;base64,"));
+        assert!(res.changed_pixels > 0, "alpha should change");
+        // 落盘内容确实是新图：解码后左 1/4 实心其余透明
+        let saved = fs::read(dir.join("media").join(name)).unwrap();
+        let back = image::load_from_memory(&saved).unwrap().to_rgba8();
+        assert_eq!(back.get_pixel(1, 1)[3], 255);
+        assert_eq!(back.get_pixel(15, 1)[3], 0);
+        assert!(!res.color_name.is_empty());
+        // 无临时文件残留
+        assert!(!dir.join("media").join("u-1797757810481-cut.png.tmp").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_cutout_rejects_bad_inputs() {
+        let dir = std::env::temp_dir().join(format!("wardrobe-test-cutout-bad-{}", now_ms()));
+        fs::create_dir_all(dir.join("media")).unwrap();
+        let name = "u-1797757810481-cut.png";
+        fs::write(dir.join("media").join(name), rgba_png_url(20, 20, true).split(",").nth(1).and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok()).unwrap()).unwrap();
+        // 非法文件名
+        assert!(save_cutout_blocking(dir.clone(), rgba_png_url(20, 20, true), "../evil.png".into()).is_err());
+        // 不存在的文件
+        assert!(save_cutout_blocking(dir.clone(), rgba_png_url(20, 20, true), "u-999-cut.png".into()).is_err());
+        // 坏 base64 / 非图片
+        assert!(save_cutout_blocking(dir.clone(), "not-base64!!".into(), name.into()).is_err());
+        assert!(save_cutout_blocking(dir.clone(), "aGVsbG8=".into(), name.into()).is_err());
+        // 尺寸改变
+        assert!(save_cutout_blocking(dir.clone(), rgba_png_url(40, 40, true), name.into()).is_err());
+        // 整张不透明（未抠底）
+        assert!(save_cutout_blocking(dir.clone(), rgba_png_url(20, 20, false), name.into()).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn maps_wmo_codes_to_conditions() {
+        assert_eq!(wmo_condition(0), "晴");
+        assert_eq!(wmo_condition(2), "多云");
+        assert_eq!(wmo_condition(3), "阴");
+        assert_eq!(wmo_condition(45), "阴");
+        assert_eq!(wmo_condition(61), "小雨");
+        assert_eq!(wmo_condition(80), "小雨");
+        assert_eq!(wmo_condition(63), "中雨");
+        assert_eq!(wmo_condition(81), "中雨");
+        assert_eq!(wmo_condition(65), "大雨");
+        assert_eq!(wmo_condition(67), "大雨");
+        assert_eq!(wmo_condition(82), "大雨");
+        assert_eq!(wmo_condition(75), "雪");
+        assert_eq!(wmo_condition(95), "雷阵雨");
+        assert_eq!(wmo_condition(96), "雷阵雨");
+        assert_eq!(wmo_condition(99), "雷阵雨");
+        assert_eq!(wmo_condition(12345), "阴");
+    }
+
+    #[test]
+    fn backups_strip_ai_key_and_import_round_trips() {
+        let dir = std::env::temp_dir().join(format!("wardrobe-test-import-{}", now_ms()));
+        fs::create_dir_all(&dir).unwrap();
+        let src = serde_json::json!({
+            "items": [{"id": "a"}],
+            "logs": [],
+            "looks": [],
+            "settings": { "ai": { "enabled": true, "baseUrl": "https://example.test/v1", "apiKey": "sk-secret", "model": "m" } }
+        });
+        fs::write(dir.join("wardrobe.json"), serde_json::to_vec(&src).unwrap()).unwrap();
+        backup_db_in(&dir, "20261220-1500", BACKUP_KEEP).expect("backup");
+        let raw = fs::read_to_string(dir.join("wardrobe-backup-20261220-1500.json")).unwrap();
+        assert!(!raw.contains("sk-secret"), "backup leaked api key: {raw}");
+        let b: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(b["settings"]["ai"]["apiKey"].as_str().unwrap(), "");
+        assert_eq!(b["settings"]["ai"]["model"].as_str().unwrap(), "m");
+        // 主库本身仍保留密钥，只是备份副本被清空
+        let cur: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(dir.join("wardrobe.json")).unwrap()).unwrap();
+        assert_eq!(cur["settings"]["ai"]["apiKey"].as_str().unwrap(), "sk-secret");
+
+        // 从外部文件导入合法数据
+        let imported = serde_json::json!({
+            "items": [{"id": "x"}, {"id": "y"}],
+            "logs": [{"d": "2026-12-19", "id": "x"}],
+            "looks": [],
+            "settings": {}
+        });
+        import_db_in(&dir, &imported).expect("import");
+        let after: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(dir.join("wardrobe.json")).unwrap()).unwrap();
+        assert_eq!(after["items"].as_array().unwrap().len(), 2);
+        assert_eq!(after["logs"][0]["id"].as_str().unwrap(), "x");
+        // 缺字段的文件必须拒绝且不动主库
+        let before = fs::read_to_string(dir.join("wardrobe.json")).unwrap();
+        assert!(import_db_in(&dir, &serde_json::json!({ "items": [] })).is_err());
+        assert_eq!(fs::read_to_string(dir.join("wardrobe.json")).unwrap(), before);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn derives_chat_and_models_urls() {
+        assert_eq!(
+            chat_completions_url("https://api.openai.com/v1").unwrap(),
+            "https://api.openai.com/v1/chat/completions"
+        );
+        assert_eq!(
+            chat_completions_url("https://example.test/v1/chat/completions/").unwrap(),
+            "https://example.test/v1/chat/completions"
+        );
+        assert!(chat_completions_url("  ").is_err());
+
+        assert_eq!(
+            models_url_from_base("https://api.openai.com/v1").unwrap(),
+            "https://api.openai.com/v1/models"
+        );
+        assert_eq!(
+            models_url_from_base("https://api.deepseek.com/v1/chat/completions").unwrap(),
+            "https://api.deepseek.com/v1/models"
+        );
+        // OpenCode Go 订阅与按量端点：/openai/v1 只用于对话，模型列表在 /v1/models
+        assert_eq!(
+            models_url_from_base("https://opencode.ai/inference/go/openai/v1").unwrap(),
+            "https://opencode.ai/inference/go/v1/models"
+        );
+        assert_eq!(
+            models_url_from_base("https://opencode.ai/inference/openai/v1").unwrap(),
+            "https://opencode.ai/inference/v1/models"
+        );
+        assert_eq!(
+            models_url_from_base("https://opencode.ai/zen/go/v1").unwrap(),
+            "https://opencode.ai/zen/go/v1/models"
+        );
+        assert_eq!(
+            models_url_from_base("https://example.test/v1/models").unwrap(),
+            "https://example.test/v1/models"
+        );
+    }
+
+    #[test]
+    fn parses_model_catalogs_and_filters_non_chat() {
+        // OpenAI 兼容的 data 数组：过滤 embedding / decision，标注可识图，去重
+        let raw = r#"{"object":"list","data":[
+            {"id":"glm-5.3-flash","type":"chat","name":"GLM-5.3-Flash","modalities":{"input":["text","image/png"]}},
+            {"id":"deepseek-v4-pro","type":"chat","name":"DeepSeek V4 Pro","modalities":{"input":["text"]}},
+            {"id":"jev-1.14","type":"decision"},
+            {"id":"text-embedding-3-small","type":"embedding"},
+            {"id":"glm-5.3-flash","type":"chat"},
+            {"object":"model","id":"gpt-4o-mini","owned_by":"openai"}
+        ]}"#;
+        let list = parse_models_reply(raw).unwrap();
+        let ids: Vec<&str> = list.iter().map(|m| m["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, vec!["glm-5.3-flash", "deepseek-v4-pro", "gpt-4o-mini"]);
+        assert_eq!(list[0]["vision"].as_bool(), Some(true));
+        assert_eq!(list[0]["name"].as_str(), Some("GLM-5.3-Flash"));
+        assert_eq!(list[1]["vision"].as_bool(), Some(false));
+
+        // 裸数组
+        let bare = parse_models_reply(r#"[{"id":"m1"},{"id":"m2","name":"m2"}]"#).unwrap();
+        assert_eq!(bare.len(), 2);
+        assert!(bare[1]["name"].is_null(), "名称与 id 相同时不重复展示");
+
+        // Console 列表（provider → models 对象）
+        let console = r#"{
+            "opencode-go": {"id":"opencode-go","models":{"kimi-k3":{"id":"kimi-k3","name":"Kimi K3","type":"chat"}}},
+            "opencode": {"models":{"claude-sonnet-5-5":{"id":"claude-sonnet-5-5","type":"chat"}}}
+        }"#;
+        let list2 = parse_models_reply(console).unwrap();
+        assert_eq!(list2.len(), 2);
+
+        assert!(parse_models_reply("not json").is_err());
+    }
+
+    #[test]
+    fn detects_opencode_hosts_and_sanitizes_session() {
+        assert!(ai_is_opencode(
+            "https://opencode.ai/inference/go/openai/v1/chat/completions"
+        ));
+        assert!(ai_is_opencode("https://api.opencode.ai/x"));
+        assert!(!ai_is_opencode("https://api.openai.com/v1/chat/completions"));
+        assert!(!ai_is_opencode("https://example.test/opencode.ai/v1"));
+        assert!(!ai_is_opencode("not a url"));
+
+        assert_eq!(sanitize_session_id("  ses_wardrobe-1.2  "), "ses_wardrobe-1.2");
+        assert_eq!(sanitize_session_id("bad\r\nheader"), "badheader");
+        assert_eq!(sanitize_session_id(""), "");
+        let long = "a".repeat(200);
+        assert_eq!(sanitize_session_id(&long).len(), 64);
+    }
+
+    #[test]
+    fn extracts_ai_error_messages() {
+        assert_eq!(
+            ai_error_brief(r#"{"error":{"message":"Invalid API key","type":"auth"}}"#),
+            "Invalid API key"
+        );
+        assert_eq!(ai_error_brief(r#"{"message":"MissingSessionID"}"#), "MissingSessionID");
+        assert_eq!(ai_error_brief("upstream timeout"), "upstream timeout");
+        assert_eq!(ai_error_brief(""), "");
     }
 }

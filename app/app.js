@@ -93,14 +93,43 @@ sortBtnEl.addEventListener('click', () => {
 
 btnRecordEl.addEventListener('click', recordLook);
 btnShuffleEl.addEventListener('click', shuffleLook);
-$('#brandHome').addEventListener('click', e => { e.preventDefault(); scrollStageTop(); });
+$('#brandHome').addEventListener('click', e => { e.preventDefault(); scrollStageTop(); setNavActive('look'); });
 $('#openLabTop').addEventListener('click', () => openLab());
+
+/* 顶部导航分区高亮：滚到哪个分区就点亮哪个入口；弹窗打开时不改导航状态 */
+function setNavActive(name) {
+  $$('.nav-btn').forEach(btn => {
+    const on = btn.dataset.nav === name;
+    btn.classList.toggle('is-active', on);
+    if (on) btn.setAttribute('aria-current', 'location'); else btn.removeAttribute('aria-current');
+  });
+}
+function navForScroll() {
+  const coll = $('#collection');
+  if (!coll) return 'look';
+  const scrollingStage = stageEl.scrollHeight > stageEl.clientHeight + 4;
+  const viewTop = scrollingStage ? stageEl.getBoundingClientRect().top : 0;
+  return coll.getBoundingClientRect().top <= viewTop + 120 ? 'hall' : 'look';
+}
+let navSpyRaf = 0;
+function syncNavSpy() {
+  if (navSpyRaf) return;
+  navSpyRaf = requestAnimationFrame(() => {
+    navSpyRaf = 0;
+    if (topModal()) return;
+    setNavActive(navForScroll());
+  });
+}
+stageEl.addEventListener('scroll', syncNavSpy, { passive: true });
+window.addEventListener('scroll', syncNavSpy, { passive: true });
+window.addEventListener('resize', syncNavSpy);
 
 $$('.nav-btn').forEach(btn => {
   btn.addEventListener('click', () => {
     const nav = btn.dataset.nav;
-    if (nav === 'hall') scrollStageTop();
-    else if (nav === 'look') { shuffleLook(); scrollStageTop(); }
+    // 展厅 = 馆藏墙；今日着装 = 回到今日提案。换一套只由「更替一套」触发，避免误触 AI 请求。
+    if (nav === 'hall') { scrollToCollection(); setNavActive('hall'); }
+    else if (nav === 'look') { scrollStageTop(); setNavActive('look'); }
     else if (nav === 'lab') openLab();
     else if (nav === 'archive') openArchive();
   });
@@ -180,6 +209,31 @@ async function maybeAutoBackup() {
     return true;
   } catch (_) { return false; }
 }
+/* 运行期节律：跨天刷新日期与今日状态；天气在过期或回到前台时静默更新 */
+const WEATHER_TTL_MS = 30 * 60 * 1000;
+function weatherIsStale() {
+  if (!db || db.settings.weatherAuto === false) return false;
+  const at = Date.parse(db.settings.weatherAt || '');
+  return !Number.isFinite(at) || (Date.now() - at) > WEATHER_TTL_MS;
+}
+function checkDayRollover() {
+  if (!db || !rolloverDayIfNeeded(new Date())) return false;
+  // 日期变了：今日着装记录、穿着志的“今日”与展签的“已穿”判定都以新的一天为准
+  renderAll();
+  syncNavSpy();
+  if (db.settings.weatherAuto !== false) refreshWeather(db.settings.city || '上海', { silent: true });
+  return true;
+}
+function maybeRefreshWeather() {
+  if (!weatherIsStale()) return;
+  refreshWeather(db.settings.city || '上海', { silent: true });
+}
+function startDayClock() {
+  const tick = () => { checkDayRollover(); maybeRefreshWeather(); };
+  setInterval(tick, 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tick(); });
+  window.addEventListener('focus', tick);
+}
 async function init() {
   initWindowChrome();
   fillSelect(labRoomEl, ROOMS[0]);
@@ -189,13 +243,15 @@ async function init() {
     const boot = await api.bootstrap();
     applyBoot(boot);
     renderAll();
+    syncNavSpy();
     // 版本号（Tauri 读 Cargo.toml，浏览器用常量）
-    try { state.appVersion = await api.appVersion(); } catch (_) { state.appVersion = '0.3.0'; }
+    try { state.appVersion = await api.appVersion(); } catch (_) { state.appVersion = '0.4.0'; }
     applyVersion();
     // 天气自动获取：静默拉取，失败则保留手填值，不打扰启动
     if (db.settings.weatherAuto !== false) {
       setTimeout(() => { refreshWeather(db.settings.city || '上海', { silent: true }); }, 350);
     }
+    startDayClock();
     await maybeAutoBackup();
     if (boot.firstRun) {
       toast(`已为你布置好一间示例衣橱 · <b>${db.items.length}</b> 件藏品，点任意一件翻开展签`);

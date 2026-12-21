@@ -18,7 +18,8 @@ const archState = { tab: 'overview', calYM: TODAY_ISO.slice(0, 7), wishCat: '外
 
 function archTabBtn(tab, label, en) {
   const on = archState.tab === tab;
-  return `<button type="button" class="arch-tab${on ? ' is-active' : ''}" role="tab" aria-selected="${on}" data-arch-tab="${tab}">${label}<em>${en}</em></button>`;
+  // 漫游 tabindex：只有当前页签可 Tab 进入，其余用左右方向键切换
+  return `<button type="button" class="arch-tab${on ? ' is-active' : ''}" id="arch-tab-${tab}" role="tab" aria-selected="${on}" aria-controls="archBody" tabindex="${on ? '0' : '-1'}" data-arch-tab="${tab}">${label}<em>${en}</em></button>`;
 }
 function renderArchTabs() {
   archTabsEl.innerHTML = ARCH_TABS.map(([k, cn, en]) => archTabBtn(k, cn, en)).join('');
@@ -31,6 +32,7 @@ function setArchTab(tab) {
 function renderArchive() {
   if (!db) return;
   renderArchTabs();
+  archBodyEl.setAttribute('aria-labelledby', 'arch-tab-' + archState.tab);
   if (archState.tab === 'calendar') renderArchCalendar();
   else if (archState.tab === 'flow') renderArchFlow();
   else if (archState.tab === 'care') renderArchCare();
@@ -509,6 +511,23 @@ function convertWishToLab(id) {
 archTabsEl.addEventListener('click', e => {
   const b = e.target.closest('[data-arch-tab]');
   if (b) setArchTab(b.dataset.archTab);
+});
+archTabsEl.addEventListener('keydown', e => {
+  const cur = e.target.closest('[data-arch-tab]');
+  if (!cur) return;
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+  e.preventDefault();
+  const idx = Math.max(0, ARCH_TABS.findIndex(t => t[0] === archState.tab));
+  let next = idx;
+  if (e.key === 'ArrowRight') next = (idx + 1) % ARCH_TABS.length;
+  else if (e.key === 'ArrowLeft') next = (idx - 1 + ARCH_TABS.length) % ARCH_TABS.length;
+  else if (e.key === 'Home') next = 0;
+  else if (e.key === 'End') next = ARCH_TABS.length - 1;
+  const tab = ARCH_TABS[next][0];
+  archState.tab = tab;
+  renderArchive();
+  const el = $('#arch-tab-' + tab, archTabsEl);
+  if (el) el.focus();
 });
 archBodyEl.addEventListener('click', e => {
   const day = e.target.closest('[data-cal-day]');

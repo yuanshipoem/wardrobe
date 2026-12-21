@@ -52,21 +52,35 @@ function toast(html) {
   toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3000);
 }
 
-let lastFocus = null;
+// 每个弹窗各自记住打开前的焦点元素：嵌套弹窗（档案馆 → 穿着志 → 编辑某天）
+// 逐层关闭时焦点回到上一层，而不是被最后一个打开者覆盖后掉到 <body>。
+const modalFocus = new Map();
+function focusInto(modal) {
+  if (!modal) return;
+  const target = modal.querySelector('[data-autofocus]') || modal.querySelector('.modal-x');
+  if (target) setTimeout(() => { try { target.focus({ preventScroll: true }); } catch (_) {} }, 40);
+}
 function openModal(modal) {
-  lastFocus = document.activeElement;
+  if (!modal) return;
+  if (!modal.classList.contains('is-open')) modalFocus.set(modal, document.activeElement);
   modal.classList.add('is-open');
   modal.setAttribute('aria-hidden', 'false');
   document.body.classList.add('modal-open');
-  const target = modal.querySelector('[data-autofocus]') || modal.querySelector('.modal-x');
-  if (target) setTimeout(() => { try { target.focus({ preventScroll: true }); } catch (_) {} }, 40);
+  focusInto(modal);
 }
 function closeModal(modal) {
   if (!modal || !modal.classList.contains('is-open')) return;
   modal.classList.remove('is-open');
   modal.setAttribute('aria-hidden', 'true');
   if (!$('.modal.is-open')) document.body.classList.remove('modal-open');
-  if (lastFocus && typeof lastFocus.focus === 'function') { try { lastFocus.focus({ preventScroll: true }); } catch (_) {} }
+  const back = modalFocus.get(modal);
+  modalFocus.delete(modal);
+  if (back && back.isConnected && typeof back.focus === 'function') {
+    try { back.focus({ preventScroll: true }); return; } catch (_) {}
+  }
+  // 打开弹窗的控件已随上层弹窗关闭时，把焦点交还给仍在打开的最上层弹窗
+  const top = topModal();
+  if (top) focusInto(top);
 }
 $$('.modal').forEach(modal => {
   modal.addEventListener('click', e => {
@@ -150,6 +164,7 @@ function normalizeDb() {
   if (!SORT_ORDER.includes(s.prefs.sort)) s.prefs.sort = 'curated';
   if (s.weatherAuto == null) s.weatherAuto = true;
   if (s.autoBackup == null) s.autoBackup = true;
+  if (s.cutoutMode !== 'classic' && s.cutoutMode !== 'auto') s.cutoutMode = 'auto';
   if (!s.ai || typeof s.ai !== 'object') s.ai = {};
   if (s.ai.enabled == null) s.ai.enabled = false;
   if (s.ai.baseUrl == null) s.ai.baseUrl = '';

@@ -13,7 +13,12 @@ const suites = [
   { file: 'regress.js', needsBrowser: true, port: 8772 },
   { file: 'v02.js', needsBrowser: true, port: 8774 },
   { file: 'v03.js', needsBrowser: true, port: 8775 },
-  { file: 'a11y.js', needsBrowser: true, port: 8773 }
+  { file: 'a11y.js', needsBrowser: true, port: 8773 },
+  { file: 'p1.js', needsBrowser: true, port: 8776 },
+  { file: 'p2.js', needsBrowser: true, port: 8777 },
+  { file: 'p3.js', needsBrowser: true, port: 8778 },
+  { file: 'p4.js', needsBrowser: true, port: 8779 },
+  { file: 'p5.js', needsBrowser: true, port: 8780 }
 ];
 let failed = 0;
 const hasDeps = (() => { try { require.resolve('playwright-core'); return true; } catch (_) { return false; } })();

@@ -95,6 +95,15 @@ function lookPieces(look) {
   if (!look) return [];
   return (look.pieces || []).map(getItem).filter(it => it && !isOut(it)).slice(0, 4);
 }
+// 标题进入 innerHTML 前的唯一出口：预设搭配保留手写排版（<br>/<span class="mark">），
+// AI 提案与自定搭配一律转义为纯文本（换行再还原为 <br>），避免把外部文本当 HTML 执行。
+const CUSTOM_TITLE_DEFAULT = '今天，<br>穿自己<span class="mark">搭的</span><span class="red">这一套。</span>';
+function lookTitleHtml(look) {
+  if (!look) return '';
+  if (look.ai) return esc(String(look.title || '')).replace(/\r?\n/g, '<br>');
+  if (look.custom) return look.label ? esc(String(look.label)) : CUSTOM_TITLE_DEFAULT;
+  return String(look.title || '');
+}
 function scrollStageTop() {
   if (stageEl.scrollHeight > stageEl.clientHeight + 4) stageEl.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
   else window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
@@ -104,7 +113,7 @@ function renderHero(animate) {
   const pieces = lookPieces(look);
   const hasLook = !!(look && pieces.length);
   if (hasLook) {
-    heroTitleEl.innerHTML = look.title;
+    heroTitleEl.innerHTML = lookTitleHtml(look);
     heroNoteEl.textContent = look.note || '';
     heroPiecesEl.innerHTML = pieces.map((it, i) => `<span><b>${pad(i + 1)}</b>${esc(it.short)}</span>`).join('');
   } else {

@@ -120,6 +120,7 @@ const SCAN = function () {
     await visit('#openLabTop', 'lab');
     await visit('.nav-btn[data-nav="archive"]', 'archive');
     await visit('#openJournalHero', 'journal');
+    await visit('#openLooksHero', 'looks');
     await visit('#btnCustom', 'style');
     await page.waitForTimeout(200);
     await page.locator('.wall .tile').first().click();
@@ -227,6 +228,16 @@ const SCAN = function () {
       await page.waitForTimeout(320);
     }
     await scan('settings-backups');
+    // 从文件恢复确认条（仅读取文件展示确认条，不执行恢复）
+    await page.evaluate(async () => {
+      const snap = JSON.parse(JSON.stringify(window.__wardrobe.db));
+      snap.settings.city = '苏州';
+      await handleImportFile(new File([JSON.stringify(snap)], 'my-wardrobe.json', { type: 'application/json' }));
+    });
+    await page.waitForTimeout(360);
+    await scan('settings-import-arm');
+    await page.locator('#importCancel').click();
+    await page.waitForTimeout(260);
     await page.keyboard.press('Escape');
     await page.waitForTimeout(450);
 

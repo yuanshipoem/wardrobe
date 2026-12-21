@@ -5,7 +5,20 @@
 'use strict';
 
 /* ================= 7. 流动的环境信息 ================= */
-const COND_OPTIONS = ['晴', '多云', '阴', '小雨', '雪'];
+const COND_OPTIONS = ['晴', '多云', '阴', '小雨', '中雨', '大雨', '雷阵雨', '雪'];
+// WMO 天气码 → 界面词表（与 Rust 端 wmo_condition 保持一致）
+function wmoCondition(code) {
+  const c = Number(code);
+  if (c === 0) return '晴';
+  if (c === 1 || c === 2) return '多云';
+  if ([3, 45, 48].includes(c)) return '阴';
+  if ([51, 53, 55, 56, 57, 61, 66, 80].includes(c)) return '小雨';
+  if ([63, 81].includes(c)) return '中雨';
+  if ([65, 67, 82].includes(c)) return '大雨';
+  if ([71, 73, 75, 77, 85, 86].includes(c)) return '雪';
+  if ([95, 96, 99].includes(c)) return '雷阵雨';
+  return '阴';
+}
 function ambientSummary(t) {
   const v = Number(t) || 0;
   if (v >= 28) return '适合：真丝 · 亚麻 · 凉鞋';
@@ -30,7 +43,7 @@ function renderAmbient() {
 
 /* ================= 7b. 版本号与天气自动拉取 ================= */
 function applyVersion() {
-  const v = String(state.appVersion || '0.3.0').replace(/^v/, '');
+  const v = String(state.appVersion || '0.4.0').replace(/^v/, '');
   const fv = $('#footVer'), av = $('#aboutVer');
   if (fv) fv.textContent = `· v${v}`;
   if (av) av.textContent = `v${v} · Tauri 2`;

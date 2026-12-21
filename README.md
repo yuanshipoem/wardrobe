@@ -3,7 +3,7 @@
 > 把衣橱挂成一场私展的本地优先桌面软件。
 > **自动抠图 → 统一影调 → 编目收藏（品牌 / 材质 / 价格 / 多图档案）→ 洗护流转 → 今日着装（内置推荐 / AI 推荐 / 自定）→ 可编辑的穿着志 → 档案馆（编年 / 流转 / 洗护 / 预算与愿望清单）**，带独立设置页。
 
-![version](https://img.shields.io/badge/version-0.3.0-96764B)
+![version](https://img.shields.io/badge/version-0.4.0-96764B)
 ![platform](https://img.shields.io/badge/platform-Windows-191510)
 ![stack](https://img.shields.io/badge/stack-Tauri%202%20%2B%20Rust%20%2B%20vanilla%20JS-5E2027)
 ![license](https://img.shields.io/badge/license-MIT-857B6C)
@@ -31,23 +31,23 @@
 
 ## 1. 它是什么
 
-**衣橱 · MAISON WARDROBE**（`v0.3.0`）是一个 **Tauri 2 + Rust + 原生前端** 的 Windows 桌面软件，帮个人打理每天穿什么，并把衣橱当成一座私人博物馆来经营：
+**衣橱 · MAISON WARDROBE**（`v0.4.0`）是一个 **Tauri 2 + Rust + 原生前端** 的 Windows 桌面软件，帮个人打理每天穿什么，并把衣橱当成一座私人博物馆来经营：
 
 - **本地优先**：无账号、无遥测，数据只落在本机 `%APPDATA%\cn.atelier.wardrobe\`。
-- **离线抠图**：内置纯 Rust、基于颜色与边缘的透明底抠图引擎，不下载任何模型。
-- **AI 可选**：可接入任意 OpenAI 兼容接口（OpenAI / DeepSeek / 通义 / 本地 Ollama），用于衣橱问答式穿搭推荐与照片识图编目；不配置也能完整使用全部核心流程。
+- **端侧 AI 抠图**：默认内置 ISNet-general-use（int8，Apache-2.0）分割模型，纯离线推理、照片不上传；概率图经引导滤波 + 前景色去污染精修，按原图分辨率成片。模型缺失 / 损坏时自动回退到内置纯 Rust 经典引擎；设置页可切换档位、下载 fp32、导入 / 移除模型。原本就是透明底的 PNG 直接沿用原 alpha。
+- **AI 可选**：可接入任意 OpenAI 兼容的第三方接口，内置 OpenCode Go 订阅 / OpenCode Models 按量、OpenAI、DeepSeek、通义、Kimi、智谱、硅基流动、OpenRouter、Ollama、LM Studio 等预设，也可用「自定义」填中转网关或自建服务；设置页可一键「获取模型」从接口拉取列表（标注是否可识图）。用于衣橱穿搭推荐与照片识图编目；不配置也能完整使用全部核心流程。
 - **天气自动**：经 Open-Meteo 拉取实时天气与城市地理编码，失败时自动降级为手填。
 
-### 当前状态（v0.3.0）
+### 当前状态（v0.4.0）
 
 | 项 | 状态 |
 |---|---|
 | 核心功能 | 展厅 / 展签（细节缩略条 + 灯箱）/ 今日着装 / 自定着装 / 存档室 / 编目（多图档案 + 洗护流程）/ 出藏流转 / 穿着志 / 编年日历 / 档案馆五分区（含洗护 / 入藏）/ 愿望清单与预算 / 备份恢复 / 设置 全部可用 |
 | 数据落盘 | 原子写入（临时文件 + 替换）+ 180ms 防抖；关闭窗口前 Rust 侧 `CloseRequested` 强制落盘 |
 | 备份 | 手动 / 每日首次启动自动备份，保留最近 7 份；备份列表一键恢复（结构校验 + 二次确认 + 恢复前自动留一份） |
-| 发布版 | [v0.3.0 `wardrobe.exe`](https://github.com/yuanshipoem/wardrobe/releases/download/v0.3.0/wardrobe.exe)（Windows x64 单文件 16,712,704 字节，LTO + strip；也可按 3.3 节本地构建） |
-| 测试 | Rust `cargo test --lib` 15/15；前端 `cd app && npm test`（单元 + 冒烟 + 回归 + v0.2 + v0.3 藏品深度 + 可访问性 + 静态自检） |
-| 安装包 | 已配置 NSIS 目标，需自行执行 `cargo tauri build` 生成 |
+| 发布版 | [v0.4.0 `wardrobe-v0.4.0-win-x64.zip`](https://github.com/yuanshipoem/wardrobe/releases/download/v0.4.0/wardrobe-v0.4.0-win-x64.zip)（Windows x64 免安装压缩包 60,684,660 字节，含 exe + 内置 ISNet int8 模型 + DirectML.dll；也可按 3.3 节本地构建） |
+| 测试 | Rust `cargo test --lib` 37/37；前端 `cd app && npm test`（单元 + 冒烟 + 回归 + v0.2 + v0.3 藏品深度 + 可访问性 + P1 / P2 / P3 / P4 / P5 守护 + 静态自检） |
+| 安装包 | 发布版为免安装 zip（解压即用，保持 `models/` 与 exe 同目录）；仓库已配置 NSIS 目标，需自行执行 `cargo tauri build` 生成 |
 | 已知边界 | 见 [第 10 节](#10-说明与边界) |
 
 ---
@@ -83,21 +83,26 @@ git clone https://github.com/yuanshipoem/wardrobe.git
 cd wardrobe
 ```
 
-仓库已用 `.gitignore` 排除 `src-tauri/target/`（约 12 GB 构建缓存）与 `.workbuddy/`（本地工作记录）。发布版 exe 可直接从 [v0.3.0 Release](https://github.com/yuanshipoem/wardrobe/releases/tag/v0.3.0) 下载，或按 3.3 节从源码构建。
+仓库已用 `.gitignore` 排除 `src-tauri/target/`（约 12 GB 构建缓存）与 `.workbuddy/`（本地工作记录）。最新版为 [v0.4.0 Release](https://github.com/yuanshipoem/wardrobe/releases/tag/v0.4.0)（免安装 zip，解压即用）；历史版本见 [Releases](https://github.com/yuanshipoem/wardrobe/releases)。
 
 ### 3.3 从源码构建
 
 ```powershell
 cd src-tauri
 
-# 调试版（内嵌前端资源，可直接运行）
+# 调试版（内嵌前端资源，可直接运行；开发态自动用 ../resources/models 的内置模型）
 cargo build --features custom-protocol
 .\target\debug\wardrobe.exe
 
-# 发布版（LTO + 体积优化，推荐）
+# 发布版（LTO + 体积优化）
 cargo build --release --features custom-protocol
+# 发布态会把模型资源定位到 exe 同目录的 models\，需复制内置模型：
+mkdir -p target\release\models
+copy resources\models\isnet-general-use-int8.onnx target\release\models\
 .\target\release\wardrobe.exe
 ```
+
+直接下载 Release 的 zip 则已包含以上全部文件，解压后双击 `wardrobe.exe` 即可。
 
 ### 3.4 浏览器预览模式（无需 Rust）
 
@@ -132,9 +137,9 @@ cargo tauri build
 | **展签（右侧面板）** | 品牌、材质与成分（里料 / 克重 / 洗护）、颜色、位置、入藏时间与购入地、**价格与单次穿着成本**、近 9 周穿着柱状图、备注；**细节档案缩略条**（最多 4 个缩略图 + 「+N 更多」，点击进入灯箱）；**洗护状态条**（待洗提示 / 送洗中显示送出日与预计取回日）；操作：今日着此件 / 送洗养护（按状态在「送洗中 · 标记送出 → 已归位 · 完成取回」间推进）/ 影调切换 / 编目 |
 | **细节图灯箱** | 点击展签细节缩略图打开灯箱：把「展签主图 + 全部细节图」编成同一条胶片，显示编号 · 名称、张数（`2 / 3`）与说明（类型 · 文件名 · 藏品细节档案）；支持左右按钮与 `← / →` 键切换、点背景 / × / `Esc` 关闭；**`Esc` 只关灯箱并留在展签**，不关闭下层展签或编辑弹窗 |
 | **多图细节档案** | 每件藏品可挂最多若干张细节图，分为 **细节 / 洗标 / 小票** 三类（`extras[]`：`{ id, kind, img, name }`）。在编目或存档室都可一次多选追加入库：桌面端由 Rust `save_extra` 等比缩至最长边 1400px、JPEG q84 写入 `media/u-<时间戳>-x<n>.jpg`（不覆盖同毫秒文件），并返回缩略预览；浏览器预览模式压缩为 1280px JPEG data URL 存于 `localStorage`。移除单张或删除藏品时同步清理对应文件 |
-| **今日着装** | 4 套推荐搭配轮换展示（拱形影棚 + 四件单品），含天气与穿衣建议；「今日着此套」写入今日穿着日志并落圆形印章「已着 · MM.DD」（同一天同一件不重复计数），「更替一套」轮换提案或调用 AI 推荐，**「自定搭配」打开造型板**；启用 AI 后提案标注 `AI ATELIER`，「今日着此套」会把 AI 搭配固化为正式 look；顶部「穿着志」入口直达可编辑的每日穿着日志 |
+| **今日着装** | 4 套推荐搭配轮换展示（拱形影棚 + 四件单品），含天气与穿衣建议；「今日着此套」写入今日穿着日志并落圆形印章「已着 · MM.DD」（同一天同一件不重复计数），「更替一套」轮换提案或调用 AI 推荐，**「自定搭配」打开造型板**；启用 AI 后提案标注 `AI ATELIER`，「今日着此套」会把 AI 搭配固化为正式 look；顶部「搭配管理」可查看全部搭配并为自定 / AI 搭配改名或两步确认删除（预设只读），顶部「穿着志」入口直达可编辑的每日穿着日志 |
 | **自定着装** | 左侧 2×2 造型板 + 右侧馆藏选片（类别筛选、已选古铜序号、最多 4 件）：可从当前搭配出发增删单品、给这套起名（选填）；「今日着此套」把自定搭配存入 `looks[]`（`custom: true`，同组合自动去重），加入「更替一套」轮换并写入今日穿着志 |
-| **存档室** | 拖入或选择衣物照片（JPG/PNG/WebP ≤ 40MB）→ 自动抠图、统一底光、自动识别主色 → 选影调（原色/暖阳/冷雾/黑白，默认取设置里的影调）、衬底颜色 → 补齐名称、**品牌、材质、价格、详细成分、购买渠道、洗护、备注** → 可顺手追加细节图（细节 / 洗标 / 小票，可一次多选）→ 挂上展墙（入藏后与编目一致地落入全部字段；英文副题自动生成 `Acquisition · N° <编号> · <年份>`，AI 识别到英文名时优先采用）。原片与透明底成片都会落盘。**「AI 辅助识别编目」**：配置 AI 接口且载入原片后按钮亮起，点一下把原片交给视觉模型识别，自动回填名称 / 英文名 / 品牌 / 类别 / 材质 / 价格 / 季节等字段（结果仍可手动修改，未配置时按钮禁用并提示去设置） |
+| **存档室** | 拖入或选择衣物照片（JPG/PNG/WebP ≤ 40MB）→ 自动抠图、统一底光、自动识别主色 → 选影调（原色/暖阳/冷雾/黑白，默认取设置里的影调）、衬底颜色 → 补齐名称、**品牌、材质、价格、详细成分、购买渠道、洗护、备注** → 可顺手追加细节图（细节 / 洗标 / 小票，可一次多选）→ 挂上展墙（入藏后与编目一致地落入全部字段；英文副题自动生成 `Acquisition · N° <编号> · <年份>`，AI 识别到英文名时优先采用）。原片与透明底成片都会落盘。**「手动修边」**：抠图完成后可在成片上进入修边模式——**擦除 / 恢复**笔刷直接改写透明底 alpha（6–120px 大小、软 / 硬边），支持**撤销 / 重置**，可一键「应用修边」经 `save_cutout` 原子覆盖原成片并重算主色；全程只改 alpha、不触碰原片，藏品引用文件名不变。浏览器预览模式修边只改内存中的成片、不落盘。**「AI 辅助识别编目」**：配置 AI 接口且载入原片后按钮亮起，点一下把原片交给视觉模型识别，自动回填名称 / 英文名 / 品牌 / 类别 / 材质 / 价格 / 季节等字段（结果仍可手动修改，未配置时按钮禁用并提示去设置） |
 | **编目（编辑档案）** | 修改任意藏品的全部字段；**洗护流程**：在藏 / 待洗 / 送洗中三态切换，送洗中可填送出日与预计取回日，随时追加护理备注（写入护理日志，最多保留 40 条）；**细节档案**：选择类型后一次多选追加细节图、逐张移除；**流转与出藏**：填写出藏日期、原因（出售 / 转赠 / 捐赠 / 淘汰 / 其他）、去向、回血金额与备注，两步确认后出藏（不删除档案、原片、日志与搭配引用，只是从展厅 / 推荐 / 统计中隐藏）；已出藏藏品可在编目里直接重新入藏。删除仍为两步确认的物理删除，同时清理媒体文件（含细节图）、穿着日志与搭配引用 |
 | **穿着志** | 从今日着装顶部或档案馆「穿着志 ↗」进入：**按日期倒序**列出每天穿过的单品（缩略图 + 名称 + 件数 + 距今），每条可「编辑」；支持**补记一天**、改日期、增删单品、删除整天；每次改动都从 `logs[]` 重建每件单品的 `wears / lastFull`，统计始终一致，今天无记录时自动撤下「已着」印章 |
 | **档案馆** | 弹窗内分五个分区（不新增顶栏导航）：**典藏概览**（藏品数、总穿着次数、洗护中件数、30 天内上新占比；衣橱价值条：收藏总值、平均单价、中位数、最贵一件、单次成本最低；最常穿 Top 5；类别分布；色彩分布；价格带分布；四条整理建议，全部只统计在藏藏品）；**编年**；**流转**；**洗护**；**入藏** |
@@ -142,8 +147,8 @@ cargo tauri build
 | **流转档案** | 在藏 / 已出藏 / 累计回血 / 回血率四项统计；列出已出藏藏品的缩略图、品牌、出藏日期、原因与去向、曾穿次数、原价与回血金额、备注，每件可一键「重新入藏」回到展厅；空状态给出从编目出藏的入口说明 |
 | **洗护分区** | 统计待洗 / 送洗中 / 已到取回日 / 护理记录；列出全部洗护中藏品（缩略图、名称、品牌、状态徽标、送出日、预计取回日、**逾期标记「已逾期 N 天」**、最近一条护理记录），送洗中展品按「已到取回日」高亮；每行可一键推进（待洗 → 标记送洗中，送洗中 → 已归位 · 完成取回），并在下方汇总最近 8 条护理时间线（送洗中 / 在藏 / 护理） |
 | **入藏分区** | **预算**：读取设置里的月度 / 年度入藏预算，按入藏年月（`acquired`，缺省用 `addedAt`）汇总本月与本年已入藏金额、剩余与进度条（超支时卡片标红）；**缺口分析**：按本地规则比较在藏藏品的类别与颜色，列出缺少的类别（如果愿望清单里记了该类，会标注「愿望已记」）与缺少的色系；**愿望清单**：填写想买的单品（名称、品牌、类别、预算、场合、理由）加入清单，按预算降序展示，可逐条移除，或点「买下 · 转入藏」一键带入存档室（预填名称 / 品牌 / 类别 / 价格 / 备注；入藏成功后自动从清单移出） |
-| **备份与恢复** | 设置页「数据与备份」：**自动备份**默认开启（每日首次启动静默留一份，可关闭）、手动「备份一份 wardrobe.json」、**最近备份列表**（时间、藏品 / 日志数、大小、文件名与有效性）；Rust `backup_db` 每次备份后自动轮转**只保留最近 7 份**；恢复为两步确认，恢复前校验文件名与 JSON 结构（坏备份标为不可恢复并拒绝），并先把当前数据自动留一份安全备份；恢复后整库（含 `settings`）回到备份时状态并刷新界面 |
-| **设置** | 顶栏齿轮进入：**环境手记**（自动 / 手动天气来源切换、城市、天气、气温、体感，自动模式经 Open-Meteo 联网拉取并标注来源与时间，实时预览穿衣提示；「立即获取天气」随时刷新）、入藏默认（默认影调、馆藏默认排序）、**入藏预算**（月度 / 年度预算金额，下方实时显示本月与本年已入藏金额）、**智能造型**（启用开关、接口地址、API Key、模型，兼容 OpenAI / DeepSeek / 通义 / 本地 Ollama 等任意 OpenAI 格式端点，「测试连接」验证；配置后「更替一套」由 AI 读取衣橱与天气给出搭配）、**数据与备份**（数据目录、打开文件夹、自动备份开关、备份 / 导出、最近备份列表与恢复）、关于（**动态版本号**、离线字体致谢）；全部写入 `settings` 并持久化。版本号取自 `Cargo.toml`，同时显示在页脚、关于区与设置按钮悬停提示 |
+| **备份与恢复** | 设置页「数据与备份」：**自动备份**默认开启（每日首次启动静默留一份，可关闭）、手动「备份一份 wardrobe.json」、**从文件恢复…**（选任意外部 wardrobe.json，校验 `items / logs / looks / settings` 结构，读取后在页内展示确认条，二次确认才写回，坏文件 / 缺字段文件直接拒绝）、**最近备份列表**（时间、藏品 / 日志数、大小、文件名与有效性）；Rust `backup_db` 每次备份后自动轮转**只保留最近 7 份**，并在备份副本中**清空 `settings.ai.apiKey`**（主库密钥不变，备份可安全导出 / 分享）；恢复备份或从文件导入前都会先把当前数据落盘并自动留一份安全备份；恢复后整库回到备份时状态并刷新界面，若本机原先配置过 AI 密钥而备份中为空则自动沿用本机密钥 |
+| **设置** | 顶栏齿轮进入：**环境手记**（自动 / 手动天气来源切换、城市、天气、气温、体感，自动模式经 Open-Meteo 联网拉取并标注来源与时间，实时预览穿衣提示；「立即获取天气」随时刷新）、入藏默认（默认影调、馆藏默认排序）、**入藏预算**（月度 / 年度预算金额，下方实时显示本月与本年已入藏金额）、**智能造型**（启用开关、**服务商预设**：自定义 / OpenCode Go 订阅 / OpenCode Models 按量 / OpenRouter / 硅基流动 / OpenAI / DeepSeek / 通义千问 / Kimi / 智谱 GLM / Ollama / LM Studio，切换即回填接口地址与默认模型，手动粘贴地址也会自动识别服务商、接口地址、API Key、模型；**获取模型**按钮拉取接口的 `/models` 列表并下拉选择，视觉模型标注「可识图」；「测试连接」验证，输入框留空时沿用已保存密钥；配置后「更替一套」与存档室 AI 编目共用这套配置）、**抠图精度**（端侧 AI / 基础引擎档位切换，模型状态列表显示内置 / 已就绪 / 未安装与许可，可选模型下载、本地 `.onnx` 导入校验、移除；模型只存本机、不进备份）、**数据与备份**（数据目录、打开文件夹、自动备份开关、备份 / 导出、从文件恢复、最近备份列表与恢复）、关于（**动态版本号**、离线字体致谢）；全部写入 `settings` 并持久化。版本号取自 `Cargo.toml`，同时显示在页脚、关于区与设置按钮悬停提示 |
 | **顶栏** | 自绘无边框标题栏（拖拽移动、最小化、最大化、关闭）；品牌标记（拱形壁龛 + 衣架线描）与「衣橱 / MAISON WARDROBE」字标；四栏导航、城市天气、设置齿轮与「＋ 入藏一件」；应用图标与 favicon 为同一标记的纸底墨线版本 |
 
 **快捷键**：`/` 聚焦搜索，`Esc` 关闭弹窗并清除搜索。
@@ -159,9 +164,25 @@ cargo tauri build
 
 ## 5. 自动抠图与统一影调
 
-### 5.1 Rust 本机抠图引擎（`src-tauri/src/cutout.rs`）
+### 5.1 端侧 AI 抠图引擎（`src-tauri/src/matting/`）
 
-纯 Rust、离线运行、只依赖 `image` crate，不下载任何模型。处理流程：
+默认引擎。用内置 ISNet-general-use（int8，Apache-2.0）分割模型给出前景概率图，再经精修链贴回原图边缘——**判别式模型只决定每个像素保留与否，成片像素全部来自原片，不会生成原片里没有的衣物细节**。管线：
+
+1. 解码并按 EXIF 方向旋转（手机竖拍不再横倒）；已是透明底的 PNG 直接沿用原 alpha，不重抠。
+2. 工作边长 ≤2000px，等比缩放后拉方到模型输入 1024²，`v/255−0.5` 归一化；ONNX Runtime 本地 CPU 推理（进程内会话缓存，每个模型只加载一次）。
+3. 概率图缩放回工作尺寸 → 连通域清理（保留主体与足够大的配件）→ 以原图亮度为引导的 guided filter + trimap 生成亚像素 alpha → 半透明带前景色去污染（去米色/灰边）。
+4. 按工作分辨率合成 RGBA、紧致裁切、主色取实心区域中位色并用 41 色 CIELAB 色板命名；返回 `engine`（`ai:isnet-int8` 等）与 `quality`（质量分 / 覆盖率 / 模糊比例）。
+5. 模型缺失、校验失败、输出异常（NaN / 近乎恒定）时**自动回退基础引擎**并在成片下给出提示，不中断入藏。
+
+内置模型放 `src-tauri/resources/models/isnet-general-use-int8.onnx`（约 44 MB，随安装包分发，首启拷到 `%APPDATA%\cn.atelier.wardrobe\models\` 并做 SHA-256 校验）；可选下载 fp32（176 MB）。设置页「抠图精度」可切换端侧 AI / 基础引擎、下载 / 导入 / 移除模型；仅接受注册表里列出的 id 与哈希，不加载任意 ONNX。
+
+**命令行试验**：`cargo run --example matting_check -- "你的照片.jpg" ".\out"`（输出 AI 精修成片与多底对照）。
+
+**量化基准**：`cargo run --example gen_cutout_fixtures -- ".\fixtures"` 生成 5 张带精确 GT 的困难样本（褶皱床单 / 提手镂空 / 白衣白墙 / 深色大衣 / 细肩带），`cargo run --example cutout_bench -- ".\fixtures" ".\out" classic` 与 `... isnet <model.onnx>` 评分（MAE / 边界带 MAE / IoU / 覆盖率）。实测（release）：经典引擎边界带 MAE 约 0.42；ISNet 原始概率约 0.19，**经精修链与新默认（阈值 0.65 / trimap 2px / 导向半径 6px）后降到 0.1438，IoU 0.9915**。`cardigan-raw.jpg` 上经典引擎几乎不可用，ISNet 可完整分离。注意合成样本的柔和投影被 ISNet 视作衣物一部分，会使其整体 MAE 偏高，判断以边界带 MAE 与真实照片目视为准。BiRefNet-lite 768 / 512 两条导出路线已实测：精度或内存各有硬伤，未纳入注册表（详见 `docs/ai-cutout-plan.md` §17.5–§17.6）。
+
+### 5.2 基础引擎（`src-tauri/src/cutout.rs`，回退路径）
+
+纯 Rust、离线运行、只依赖 `image` crate，不依赖模型。处理流程：
 
 1. 解码照片，RGBA 先在白底压平；计算 4× 后工作尺寸（约 800–1100px 长边）提速并轻度平滑。
 2. 取四条边各约 3px 的边带作为背景样本：逐通道中位数得背景色，同时统计边带方差得到 `complexity`。
@@ -190,7 +211,7 @@ cargo run --example cutout_preview -- "你的照片.jpg" ".\demo_out"
 # 输出 cut.png（透明底成片）与 preview.png（原图 / 成片 / 合成三栏对照），并打印主色、耗时与 warning
 ```
 
-### 5.2 统一「入藏影调」
+### 5.3 统一「入藏影调」
 
 存档室与展签提供 4 种 CSS 滤镜预设（`fx-none / fx-warm / fx-cool / fx-mono`）和 6 种衬底色，让来源各异的衣物照片在展墙上保持统一观感；影调随藏品保存。
 
@@ -231,12 +252,12 @@ cargo run --example cutout_preview -- "你的照片.jpg" ".\demo_out"
 - **`looks[]`**：搭配列表。4 套推荐 + 用户自定（`custom: true`、`label` 名称、`pieces` 单品 id、`madeAt`；同组合自动去重）+ AI 提案被记录后固化（`ai: true`）。出藏不会删掉 `looks` 里的引用，但已出藏单品不会出现在今日推荐与展签里。
 - **`logs[]`**：穿着日志（日期 `d` + 单品 `id`）。穿着志对其增删改后统一重建单品统计；出藏与删除藏品行为独立：出藏保留日志，物理删除才清理日志与搭配引用。
 - **`wishlist[]`**：愿望清单：`{ id, name, brand, cat, price, scene, reason, createdAt }`。`price` 为预算（元）；从清单「买下 · 转入藏」后，入藏成功会按 `wishId` 自动从清单移出。
-- **`settings`**：城市天气（`city / condition / temperature / feelsLike / summary`、天气来源 `weatherSource` 与拉取时间 `weatherAt`）、天气自动获取开关 `weatherAuto`、自动备份开关 `autoBackup`（默认 `true`）、入藏预算 `budget { month, year }`（默认 0，即不设限）、AI 配置 `ai { enabled, baseUrl, apiKey, model }`、每日已记录搭配索引 `recorded[YYYY-MM-DD]` 与偏好 `prefs { tone, sort }`。
+- **`settings`**：城市天气（`city / condition / temperature / feelsLike / summary`、天气来源 `weatherSource` 与拉取时间 `weatherAt`）、天气自动获取开关 `weatherAuto`、自动备份开关 `autoBackup`（默认 `true`）、入藏预算 `budget { month, year }`（默认 0，即不设限）、AI 配置 `ai { enabled, provider, baseUrl, apiKey, model }`（`provider` 为预设 id，旧数据缺失时按 `baseUrl` 推断）、每日已记录搭配索引 `recorded[YYYY-MM-DD]`、抠图引擎档位 `cutoutMode`（`auto` / `classic`，默认 `auto`）与偏好 `prefs { tone, sort }`。
 
 ### 6.3 备份
 
-- **桌面端**：备份文件位于数据目录 `%APPDATA%\cn.atelier.wardrobe\wardrobe-backup-<stamp>.json`（不覆盖主库）。`backup_db(stamp)` 写完备份后自动轮转，**只保留最近 7 份**（按时间戳文件名升序删除最旧的）。`list_backups()` 返回名称、大小、修改时间、藏品 / 日志 / 搭配数与 `valid`（JSON 可解析且含 `items / logs / looks / settings` 结构）；`restore_backup(name)` 只接受 `wardrobe-backup-*.json` 纯文件名（拒绝路径分隔符与 `..`），解析并校验结构后原子写回 `wardrobe.json` 并同步关闭快照。
-- **触发时机**：手动点「备份一份」；开启自动备份时，每天首次启动若当天还没有备份则静默备份一次（`init` 里 `maybeAutoBackup` 检查当天前缀后调用 `backup_db`，不弹出下载 / 提示）；设置页恢复备份前，会先把当前数据落盘并留一份带秒时间戳的安全备份。
+- **桌面端**：备份文件位于数据目录 `%APPDATA%\cn.atelier.wardrobe\wardrobe-backup-<stamp>.json`（不覆盖主库）。`backup_db(stamp)` 写备份时会把副本里的 `settings.ai.apiKey` 清空（主库不变；主库 JSON 损坏时退化为原样复制以便抢救），写完自动轮转，**只保留最近 7 份**（按时间戳文件名升序删除最旧的）。`list_backups()` 返回名称、大小、修改时间、藏品 / 日志 / 搭配数与 `valid`（JSON 可解析且含 `items / logs / looks / settings` 结构）；`restore_backup(name)` 只接受 `wardrobe-backup-*.json` 纯文件名（拒绝路径分隔符与 `..`），解析并校验结构后原子写回 `wardrobe.json` 并同步关闭快照。`import_db(db)` 用于设置页「从文件恢复…」：同样校验结构后原子写回并更新关闭快照，前端在调用前已自动留好安全备份。
+- **触发时机**：手动点「备份一份」；开启自动备份时，每天首次启动若当天还没有备份则静默备份一次（`init` 里 `maybeAutoBackup` 检查当天前缀后调用 `backup_db`，不弹出下载 / 提示）；设置页恢复备份或从文件导入前，都会先把当前数据落盘并留一份带秒时间戳的安全备份。
 - **恢复**：设置页备份列表点「恢复」→ 按钮变为「再点一次，确认恢复」（3.6 秒未确认自动复位）→ 确认后写回并重新装载整库与媒体，界面立即刷新；坏文件显示「不可恢复」且按钮禁用。
 - **浏览器预览模式**：没有数据目录，备份保存在 `localStorage` 的 `wardrobe.backups.v1` 队列（同样保留最近 7 份）；手动备份会另外导出一份 JSON 文件，自动备份与恢复前安全备份只留在队列里不触发下载；恢复行为与桌面端一致（含两步确认、安全备份与结构校验）。
 
@@ -279,9 +300,9 @@ wardrobe/
 │  ├─ js/style.js                自定今日着装
 │  ├─ js/settings.js             设置（含入藏预算）
 │  ├─ app.js                     主入口：全局渲染 / 事件绑定 / 启动（各模块共享全局词法作用域，按 index.html 顺序 defer 加载）
-│  ├─ package.json               前端脚本：serve / test / test:unit / test:a11y / test:regress / test:v02 / test:v03
+│  ├─ package.json               前端脚本：serve / test / test:unit / test:a11y / test:regress / test:v02 / test:v03 / test:p1 / test:p2 / test:p3 / test:p4 / test:p5
 │  ├─ tests/                     零框架测试：serve.js 静态服务、harness.js 启动器、color.test.js 单元、smoke.js 冒烟、
-│  │                             regress.js 回归、v02.js（编年 / 流转 / 备份恢复）、v03.js（多图 / 洗护 / 预算愿望）、a11y.js 可访问性门禁、run-all.js 一键全跑
+│  │                             regress.js 回归、v02.js（编年 / 流转 / 备份恢复）、v03.js（多图 / 洗护 / 预算愿望）、a11y.js 可访问性门禁、p1 / p2 / p3 / p4 / p5.js（P1-P5 守护：导航 / 弹窗 / AI 接口 / 抠图精度 / 手动修边）、fixtures/cutout（抠图基准样本）、run-all.js 一键全跑
 │  ├─ fonts/                     离线字体（Noto Serif SC 300/400/600、Cormorant Garamond、Archivo、Noto Sans SC 500）
 │  ├─ media/                     18 件种子藏品透明底成片 + lab/ 示例原片
 │  └─ seed.json                  种子数据（浏览器模式直读）
@@ -291,11 +312,18 @@ wardrobe/
    ├─ capabilities/default.json  窗口权限：minimize / toggle-maximize / is-maximized / close / start-dragging
    ├─ icons/                     应用图标（纸底拱形衣架标记：32 / 128 / 256 / 512 PNG 与多尺寸 ICO）
    ├─ seed/seed.json             种子数据（首次运行写入本机）
-   ├─ examples/cutout_preview.rs 抠图命令行试验工具
+   ├─ resources/models/          内置 ISNet int8 ONNX（随安装包分发，SHA-256 校验）
+   ├─ examples/
+   │  ├─ cutout_preview.rs       经典引擎命令行试验
+   │  ├─ isnet_probe.rs          ONNX 推理探针（模型契约实测）
+   │  ├─ gen_cutout_fixtures.rs  生成带 GT 的抠图基准样本
+   │  ├─ cutout_bench.rs         抠图量化基准（classic / isnet）
+   │  └─ matting_check.rs        AI 抠图端到端验证
    └─ src/
       ├─ main.rs
-      ├─ lib.rs                  bootstrap / save_db / process_photo / save_extra / delete_media / reveal_data / backup_db / list_backups / restore_backup + 关闭前落盘 + 测试
-      └─ cutout.rs               抠图、主色命名（41 色 CIELAB 色板）、质量自检 + 单元测试
+      ├─ lib.rs                  bootstrap / save_db / process_photo / save_cutout / save_extra / delete_media / reveal_data / backup_db / list_backups / restore_backup / import_db / 四个 cutout_* 模型命令 + 关闭前落盘 + 测试
+      ├─ cutout.rs               经典抠图、主色命名（41 色 CIELAB 色板）、质量自检 + 单元测试
+      └─ matting/                端侧 AI 抠图：mod.rs（路由 / 回退 / warning）、model.rs（注册表 / 校验 / 下载导入）、ort_engine.rs（会话缓存 / 推理）、refine.rs（精修链） + 单元测试
 ```
 
 ---
@@ -306,17 +334,24 @@ wardrobe/
 |---|---|
 | `bootstrap()` | 首次写入种子库；读取 `wardrobe.json`；把用户成片转 data URL 供前端显示 |
 | `save_db(db)` | 原子写盘（前端 180ms 防抖；Rust 侧保存最近快照，窗口关闭请求时再强制写一次，确保最后改动不丢） |
-| `process_photo(dataB64)` | 后台线程抠图 → 写原片与成片 → 返回主色、尺寸、耗时、warning 与预览 data URL |
+| `process_photo(dataB64, mode?)` | 后台线程抠图（`mode`：`auto` 走设置档位 / `classic` / `isnet`，可缺省）→ 写原片与成片 → 返回主色、尺寸、耗时、warning、`engine` 与 `quality` 及预览 data URL |
 | `save_extra(dataB64)` | 保存一张细节档案图：解码校验（非图片或超 40MB 拒绝）→ 等比缩至最长边 1400px → JPEG q84 写入 `media/u-<时间戳>-x<n>.jpg`（`create_new` 防覆盖）→ 返回 `{ name, url, width, height }` |
+| `save_cutout(dataB64, name)` | 手动修边落盘：接收前端 Canvas 直接改写 alpha 后的 RGBA PNG，仅接受 `u-<毫秒>-cut.png` 文件名白名单（拒绝路径穿越），校验原成片存在、尺寸不变、结果仍为透明底（≥0.5% 透明像素），先写临时文件再原子覆盖原成片（藏品 `img` 引用不变、原片不动），按新实心区域重算主色，返回 `{ name, url, width, height, colorHex, colorName, changedPixels }` |
 | `delete_media(names)` | 删除指定媒体文件（拒绝任何路径分隔符与 `..`） |
 | `reveal_data()` | 在资源管理器中打开数据目录 |
-| `backup_db(stamp)` | 复制当前 `wardrobe.json` 为 `wardrobe-backup-<stamp>.json`，返回备份路径；每次备份后自动轮转，保留最近 7 份 |
+| `backup_db(stamp)` | 生成 `wardrobe-backup-<stamp>.json` 备份（副本中清空 `settings.ai.apiKey`），返回备份路径；每次备份后自动轮转，保留最近 7 份 |
 | `list_backups()` | 列出数据目录中的备份（最新在前）：`{ name, size, modifiedMs, items, logs, looks, valid }`，损坏备份标记 `valid=false` |
 | `restore_backup(name)` | 只接受 `wardrobe-backup-*.json` 纯文件名；校验 JSON 结构后原子写回 `wardrobe.json`，更新关闭快照并返回恢复后的数据库 |
+| `import_db(db)` | 从外部 wardrobe.json 导入恢复：校验 `items / logs / looks / settings` 结构后原子写回 `wardrobe.json`，更新关闭快照并返回数据库；缺字段直接拒绝 |
 | `app_version()` | 返回 `Cargo.toml` 中的 `package.version`，供界面显示版本号 |
 | `fetch_weather(city)` | 经 Open-Meteo 地理编码 + 当前天气接口，返回 `{ city, temperature, feelsLike, condition, source }`；WMO 天气码映射为中文天气；无需 API Key，失败由前端降级到手填 |
-| `ai_recommend(baseUrl, apiKey, model, context)` | 把衣橱单品摘要与天气交给 OpenAI 兼容的 `/chat/completions`，稳健解析 `choices[0].message.content`（含代码块围栏），返回 `{ ids, title, note }`；兼容 OpenAI / DeepSeek / 通义 / Ollama 等 |
-| `ai_catalogue(baseUrl, apiKey, model, image)` | 把存档室原片（data URL）以多模态 `image_url` 交给视觉模型识别，返回归一化的 `{ name, brand, cat, material, materialDetail, color, hex, price, seasons, en }` 供表单回填；沿用同一套 AI 配置，需模型支持视觉输入，失败由前端提示并保留手填 |
+| `ai_recommend(baseUrl, apiKey, model, context, sessionId?)` | 把衣橱单品摘要与天气交给 OpenAI 兼容的 `/chat/completions`（地址可直达 `/chat/completions` 或只填前缀；OpenCode 域名自动附带 `x-opencode-session`，客户端标识为 `MaisonWardrobe/<版本>`），稳健解析 `choices[0].message.content`（含代码块围栏），返回 `{ ids, title, note }`；错误时优先提取 `error.message` |
+| `ai_catalogue(baseUrl, apiKey, model, image, sessionId?)` | 把存档室原片（data URL）以多模态 `image_url` 交给视觉模型识别，返回归一化的 `{ name, brand, cat, material, materialDetail, color, hex, price, seasons, en }` 供表单回填；沿用同一套 AI 配置，需模型支持视觉输入，失败由前端提示并保留手填 |
+| `ai_models(baseUrl, apiKey)` | 读取第三方接口的模型列表：普通 OpenAI 兼容端点 `{base}/models`；OpenCode 的 `…/openai/v1` 自动改写为 `…/v1/models`（Go 订阅为 `https://opencode.ai/inference/go/v1/models`，按量为 `https://opencode.ai/inference/v1/models`）。兼容 `data[]`、裸数组与 Console 的 `provider → models` 结构，过滤非对话模型、去重、标注是否支持图片输入，最多 600 个 |
+| `cutout_models()` | 返回抠图模型状态列表 `{ id, label, bytes, present, builtin, license, source, loaded }`；内置 int8 与可选 fp32，含是否已安装 / 已加载 |
+| `cutout_download_model(id)` | 后台下载可选模型：主源失败自动换备用源，按大小 + SHA-256 校验后原子落位，失败清理 `.part` 并给出可导入提示 |
+| `cutout_import_model(id, dataB64)` | 从本地 `.onnx`（base64）导入：仅接受注册表 id 与精确 SHA-256，校验通过才落位，拒绝任意模型文件 |
+| `cutout_remove_model(id)` | 移除可选模型；内置模型不可移除 |
 
 前端通过 `window.__TAURI__` 检测运行环境：Tauri 下调用上述命令；浏览器下退回 `localStorage`、示例抠图、直接 `fetch` 的天气 / AI 请求（AI 受浏览器跨域限制，完整功能请用桌面版），备份命令退回 `localStorage` 备份队列（同样保留 7 份，接口与桌面端一致）。天气与 AI 走 Rust 后端是因为 CSP 禁止前端连接外部域名。
 
@@ -335,7 +370,7 @@ font-src 'self' data:; script-src 'self'; connect-src 'self' ipc: http://ipc.loc
 
 ```powershell
 cd src-tauri
-cargo test --lib            # 15 项：抠图 4 项、种子数据、AI/JSON 解析、坏输入拒绝、原子写入往返、关闭快照、示例抠图落盘、细节图缩放 / 防覆盖 / 坏输入拒绝、备份轮转 7 份、备份列表与恢复往返、坏文件名 / 坏备份拒绝
+cargo test --lib            # 37 项：经典抠图 2 项、matting 13 项（模型注册表 / SHA-256 / 回退 / 精修链 / 连通域 / 新默认抑制弱背景噪点回归）、种子数据、AI/JSON 解析、坏输入拒绝、原子写入往返、关闭快照、示例抠图落盘、细节图缩放 / 防覆盖 / 坏输入拒绝、修边落盘（文件名白名单 / alpha 覆盖 / 坏输入拒绝）3 项、备份轮转 7 份、备份列表与恢复往返、坏文件名 / 坏备份拒绝、WMO 天气码映射、备份脱敏密钥与导入往返、对话 / 模型地址推导、模型目录解析、OpenCode 域名识别与会话头清洗、错误摘要提取
 cargo clippy --all-targets  # 静态检查
 ```
 
@@ -344,10 +379,15 @@ cargo clippy --all-targets  # 静态检查
 ```powershell
 cd app
 npm install         # 仅需 playwright-core；不装也能跑纯 Node 的单元测试
-npm test            # 单元测试 + 冒烟 + 回归 + v0.2 编年流转备份 + v0.3 藏品深度 + 可访问性 + 静态自检（串行）
+npm test            # 单元测试 + 冒烟 + 回归 + v0.2 编年流转备份 + v0.3 藏品深度 + 可访问性 + P1 / P2 / P3 / P4 守护 + 静态自检（串行）
 npm run test:unit   # 只跑 color.test.js（不需要浏览器与依赖）
 npm run test:v02    # 只跑 v0.2 编年 / 流转 / 备份恢复回归
 npm run test:v03    # 只跑 v0.3 多图档案 / 洗护流程 / 预算与愿望清单回归
+npm run test:p1     # 只跑 P1 守护（首屏馆藏、导航语义、跨天、标题转义）
+npm run test:p2     # 只跑 P2 守护（焦点栈、搭配管理、导入恢复、脱敏、天气码、ARIA、触控目标）
+npm run test:p3     # 只跑 P3 守护（第三方 AI 接口预设与 OpenCode Go 订阅）
+npm run test:p4     # 只跑 P4 守护（抠图精度档位与模型管理）
+npm run test:p5     # 只跑 P5 守护（手动修边：擦除/恢复/撤销/重置/应用）
 npm run serve       # 起静态服务器（与 python -m http.server 8765 等价）
 ```
 
@@ -358,12 +398,17 @@ npm run serve       # 起静态服务器（与 python -m http.server 8765 等价
 | `tests/regress.js` | 筛选不偷换展签（P1）、清除筛选提示条消失、主色取自原片非写死驼色（P2）、入藏回填购买渠道 / 洗护 / 备注 / 价格 / 英文副题并可被搜索命中（P3） |
 | `tests/v02.js` | v0.2：档案馆基础三分区（前三个分区按序存在）、编年日历渲染与点击编辑 / 补记 / 月切换 / 年度编年；两步确认出藏且保留日志与搭配引用、展厅隐藏、流转列表与统计、重新入藏；设置页备份列表、启动自动备份、手动备份、两步确认恢复、恢复前安全备份、7 份轮转 |
 | `tests/v03.js` | v0.3：旧数据迁移（`wash:true` → 待洗，补齐 `extras / careLog / wishlist / budget`）；编目一次追加多张细节图（洗标 / 小票）、展签缩略条、灯箱张数与 `← / →` / `Esc` 只关灯箱、移除单张、存档室入藏带入细节图；待洗 → 送洗中（送洗日 / 预计取回 / 日志）→ 已归位；编目设置送洗日期（含逾期）与记护理、保存生效；档案馆洗护分区统计 / 逾期标记 / 护理时间线 / 一键归位；预算卡与进度条、缺口分析、愿望清单增删与「买下 · 转入藏」自动移出并计入预算；刷新后全部持久化 |
-| `tests/a11y.js` | 逐一打开 6 个视图弹窗 + 档案馆编年 / 流转 / 洗护 / 入藏分区（含愿望清单条目）+ 编目洗护日期与细节图缩略 + 灯箱 + 存档室细节候选区 + 设置页预算 / 备份列表与恢复确认态 + 筛选提示条，校验全部可见文字对比度 ≥ WCAG AA、无 <10px 字号、弹窗可滚动区控件不被裁切（P3 / v0.2 / v0.3） |
+| `tests/a11y.js` | 逐一打开 7 个视图弹窗（含搭配管理）+ 档案馆编年 / 流转 / 洗护 / 入藏分区（含愿望清单条目）+ 编目洗护日期与细节图缩略 + 灯箱 + 存档室细节候选区 + 设置页预算 / 备份列表 / 恢复确认态 / 从文件恢复确认条 + 筛选提示条，校验全部可见文字对比度 ≥ WCAG AA、无 <10px 字号、弹窗可滚动区控件不被裁切（P3 / v0.2 / v0.3 / P2） |
+| `tests/p1.js` | P1 守护：1480×930 首屏可见馆藏卡片（至少一列图片完整露出）；顶部「今日着装」只回顶部不换套、不触发 AI，「展厅」滚到馆藏墙并高亮，滚动高亮跟随；模拟跨天时 `TODAY_ISO` 刷新并重绘 hero / “今日着此套”；AI 与自定搭配标题转义（不生成节点、不执行脚本），预设搭配保留 `<br>` / `.mark` 排版 |
+| `tests/p2.js` | P2 守护：嵌套弹窗逐层 Esc 后焦点回到下层弹窗 / 触发按钮（不掉到 body）；档案馆页签 `aria-controls`、`aria-labelledby`、漫游 tabindex 与 `← / → / Home / End` 切换；搭配管理列出全部搭配、自定 / AI 改名（按钮与回车）、两步确认删除、预设只读、删除后 `recorded` / `state.outfit` 重映射；备份副本不含明文 AI 密钥；从文件恢复的确认条、坏文件 / 缺字段拒绝、安全备份、沿用本机密钥；WMO 码细化映射与浏览器端 `fetchWeather`；390px 下首页 / 设置 / 搭配管理按钮触控高度 ≥ 32px |
+| `tests/p3.js` | P3 守护（第三方 AI 接口 / OpenCode Go 订阅）：服务商预设选项与分组、切换回填地址 / 模型 / 密钥占位 / 说明；粘贴 OpenCode Go（含 `/chat/completions`）与按量地址自动识别服务商且不改写已填模型；获取模型列表（请求参数、下拉选项与「可识图」标注、选择回填、失败提示与按钮恢复）；保存与重开设置恢复 `provider / baseUrl / model / apiKey`；旧数据无 `provider` 时按地址推断；测试连接留空沿用已保存密钥；对话 / 模型列表地址推导；OpenCode 请求头（`x-opencode-session`、Bearer 且不附带多余自定义头）；`aiRecommend` / `aiCatalogue` / `aiModels` 的请求头与响应解析 |
+| `tests/p4.js` | P4 守护（抠图精度）：设置页「抠图精度」区块与引擎档位存在、端侧 AI / 基础引擎切换与 `aria-pressed`、保存后 `cutoutMode` 持久化与重开回填、预览模式模型状态提示桌面版可用、`engineLabel` 覆盖各引擎、预览 `processPhoto` 返回 `engine:preview` |
+| `tests/p5.js` | P5 守护（手动修边）：修边工具栏初始禁用、抠图后开放、进入修边后画布载入成片像素与 baseline、擦除降低 alpha / 恢复混回 baseline / 撤销回退 / 重置还原、笔刷模式与软硬边及大小切换与 `aria-pressed`、应用后调用 `saveCutout` 更新成片引用并退出修边 |
 | `run-all.js` 静态自检 | `styles.css` 圆括号 / 花括号配平、`index.html` 引用的脚本与样式存在、`app.js` 与各 `js/` 模块用到的全部 id 都存在于页面 DOM |
 
-环境变量：`CHROME_PATH` 指定 Chrome / Edge 可执行文件（默认自动探测 Windows / macOS / Linux 常见路径）；`TEST_PORT` 改测试端口（单独运行某测试时默认 8765，`npm test` 全跑时为各套件分配 8771 / 8772 / 8774 / 8775 / 8773 避免端口冲突）。
+环境变量：`CHROME_PATH` 指定 Chrome / Edge 可执行文件（默认自动探测 Windows / macOS / Linux 常见路径）；`TEST_PORT` 改测试端口（单独运行某测试时默认 8765，`npm test` 全跑时为各套件分配 8771 / 8772 / 8774 / 8775 / 8773 / 8776 / 8777 / 8778 / 8779 / 8780 避免端口冲突）。
 
-> 桌面端可直接下载 [v0.3.0 `wardrobe.exe`](https://github.com/yuanshipoem/wardrobe/releases/download/v0.3.0/wardrobe.exe)（Windows x64，16,712,704 字节，SHA-256 `2e217e969315aeb2c61f23f54a09721fe082ea5d1f8db218086adee5a7c88101`），双击运行，数据全部保存在本机。全部历史版本见 [Releases](https://github.com/yuanshipoem/wardrobe/releases)。
+> 桌面端可从 [v0.4.0 Release](https://github.com/yuanshipoem/wardrobe/releases/tag/v0.4.0) 下载 `wardrobe-v0.4.0-win-x64.zip`（Windows x64，解压即用，内置 ISNet int8 模型）；也可按 3.3 节从源码构建。双击运行，数据全部保存在本机。
 
 > 这些是浏览器预览模式下的回归，覆盖渲染与交互逻辑；桌面专属能力（真实抠图引擎、无边框窗口、Tauri 命令）由 `cargo test` 与打包后的手动冒烟覆盖。
 
@@ -371,11 +416,12 @@ npm run serve       # 起静态服务器（与 python -m http.server 8765 等价
 
 ## 10. 说明与边界
 
-- **完全本地**：无账号、无网络请求（天气与 AI 需你主动开启 / 配置）、无遥测；删除 `%APPDATA%\cn.atelier.wardrobe` 即恢复出厂状态。
+- **完全本地**：无账号、无遥测；除「自动获取天气」（`weatherAuto` 默认开启，经 Open-Meteo 拉取当前天气，可在设置里改为手动填写）与主动配置的 AI 接口外不发任何网络请求；删除 `%APPDATA%\cn.atelier.wardrobe` 即恢复出厂状态。
+- **第三方 AI 接口边界**：AI 密钥只保存在本机 `wardrobe.json`（备份副本不含），仅在你点击「测试连接」「更替一套」或「AI 辅助编目」时随请求发送给你在设置里填写的接口地址；中间网关、订阅服务（如 OpenCode Go）会按其自身条款处理请求，本软件不做额外转发或遥测。请求会在桌面端附带 `User-Agent: MaisonWardrobe/<版本>`，对 `opencode.ai` 域名额外附带本次启动内稳定的 `x-opencode-session`。浏览器的跨域策略通常会拦截对第三方接口的直接请求，「获取模型」与 AI 调用请以桌面版为准。
 - **抠图是经典算法而非 AI 分割**：对纯色 / 高反差背景效果好；低反差或复杂纹理背景会给出质量警告。后续若引入 ONNX 分割模型，只需替换 `cutout::remove_background` 的实现，命令与前端无需改动。
 - **浏览器预览模式与桌面端数据不互通**：前者 `localStorage`，后者 `wardrobe.json`。
 - **浏览器预览模式的主色口径**：没有 Rust 引擎，成片固定用 `media/lab/camel-layer.webp` 示例；但主色与十六进制取自上传原片的真实平均色，并按与 Rust 端相同的 41 色 CIELAB 色板命名——所以预览里主色会随照片变化。色名由色板决定，可能和肉眼叫法不同（例如纯蓝 `#2040A0` 最近色是「紫」），这是与桌面端一致的行为。
-- **应用关闭时落盘**：前端 `saveDb` 有 180ms 防抖，`beforeunload` 仅在浏览器模式下兜底；桌面端由 Rust 侧 `on_window_event(CloseRequested)` 把最近一次快照原子写入 `wardrobe.json` 后再放行关闭（快照由 `save_db` 每次成功后更新，`bootstrap` / `restore_backup` 也会同步）。
+- **应用关闭时落盘**：前端 `saveDb` 有 180ms 防抖，`beforeunload` 仅在浏览器模式下兜底；桌面端由 Rust 侧 `on_window_event(CloseRequested)` 把最近一次快照原子写入 `wardrobe.json` 后再放行关闭（快照由 `save_db` 每次成功后更新，`bootstrap` / `restore_backup` / `import_db` 也会同步）。
 - **出藏与删除的区别**：出藏是档案流转（`status: 'out'`），保留原片 / 成片、档案字段、穿着日志与搭配引用，只从展厅 / 搜索 / 推荐 / 在藏统计中隐藏，可随时重新入藏；编目里的「删除这件藏品」才是物理删除，会同步清理该藏品的用户媒体文件、穿着日志与搭配引用，不可恢复。
 - **编年与历史口径**：编年日历与年度编年来自 `logs[]`，包含已出藏藏品在出藏前的历史穿着；出藏不会改写历史，也不会抹去单品的 `wears / lastFull`（这些统计保留，重新入藏后沿用）。
 - **备份与恢复边界**：桌面端备份位于数据目录（`wardrobe-backup-*.json`），只备份 `wardrobe.json`（不含 `media/` 图片文件——图片本身在原位，恢复只替换数据库）；自动备份在当天已有任意备份时不会重复生成；轮转保留最近 7 份，恢复前的安全备份也占一个名额。损坏或结构不完整的备份会在列表中标记且禁止恢复。浏览器预览模式的备份队列只存在当前浏览器的 `localStorage`，清理浏览器数据会一并清除。
@@ -393,7 +439,7 @@ npm run serve       # 起静态服务器（与 python -m http.server 8765 等价
 ```bash
 # 1. 改前端（app/）后重跑浏览器预览与前端测试
 cd app && npm run serve          # 或 python -m http.server 8765
-npm test                         # 单元测试 + 冒烟 + 回归 + v0.2 + v0.3 + 可访问性 + 静态自检
+npm test                         # 单元测试 + 冒烟 + 回归 + v0.2 + v0.3 + 可访问性 + P1 / P2 / P3 守护 + 静态自检
 
 # 2. 改 Rust 后重建与测试
 cd src-tauri && cargo test --lib && cargo clippy --all-targets
@@ -407,7 +453,7 @@ git push origin main
 
 ### 提交前自检清单
 
-- [ ] `cargo test --lib` 通过（15 项）
+- [ ] `cargo test --lib` 通过（37 项）
 - [ ] `cargo clippy --all-targets` 无新增警告
 - [ ] `cd app && npm test` 通过（至少 `npm run test:unit` + `npm run test:a11y`）
 - [ ] 新增可见文字 / 改配色后重跑 `npm run test:a11y`，对比度与字号门禁不倒退
