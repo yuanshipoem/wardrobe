@@ -3,7 +3,7 @@
 > 把衣橱挂成一场私展的本地优先桌面软件。
 > **自动抠图 → 统一影调 → 编目收藏（品牌 / 材质 / 价格 / 多图档案）→ 洗护流转 → 今日着装（内置推荐 / AI 推荐 / 自定）→ 可编辑的穿着志 → 档案馆（编年 / 流转 / 洗护 / 预算与愿望清单）**，带独立设置页。
 
-![version](https://img.shields.io/badge/version-0.4.0-96764B)
+![version](https://img.shields.io/badge/version-0.5.0-96764B)
 ![platform](https://img.shields.io/badge/platform-Windows-191510)
 ![stack](https://img.shields.io/badge/stack-Tauri%202%20%2B%20Rust%20%2B%20vanilla%20JS-5E2027)
 ![license](https://img.shields.io/badge/license-MIT-857B6C)
@@ -31,22 +31,22 @@
 
 ## 1. 它是什么
 
-**衣橱 · MAISON WARDROBE**（`v0.4.0`）是一个 **Tauri 2 + Rust + 原生前端** 的 Windows 桌面软件，帮个人打理每天穿什么，并把衣橱当成一座私人博物馆来经营：
+**衣橱 · MAISON WARDROBE**（`v0.5.0`）是一个 **Tauri 2 + Rust + 原生前端** 的 Windows 桌面软件，帮个人打理每天穿什么，并把衣橱当成一座私人博物馆来经营：
 
 - **本地优先**：无账号、无遥测，数据只落在本机 `%APPDATA%\cn.atelier.wardrobe\`。
 - **端侧 AI 抠图**：默认内置 ISNet-general-use（int8，Apache-2.0）分割模型，纯离线推理、照片不上传；概率图经引导滤波 + 前景色去污染精修，按原图分辨率成片。模型缺失 / 损坏时自动回退到内置纯 Rust 经典引擎；设置页可切换档位、下载 fp32、导入 / 移除模型。原本就是透明底的 PNG 直接沿用原 alpha。
 - **AI 可选**：可接入任意 OpenAI 兼容的第三方接口，内置 OpenCode Go 订阅 / OpenCode Models 按量、OpenAI、DeepSeek、通义、Kimi、智谱、硅基流动、OpenRouter、Ollama、LM Studio 等预设，也可用「自定义」填中转网关或自建服务；设置页可一键「获取模型」从接口拉取列表（标注是否可识图）。用于衣橱穿搭推荐与照片识图编目；不配置也能完整使用全部核心流程。
 - **天气自动**：经 Open-Meteo 拉取实时天气与城市地理编码，失败时自动降级为手填。
 
-### 当前状态（v0.4.0）
+### 当前状态（v0.5.0）
 
 | 项 | 状态 |
 |---|---|
 | 核心功能 | 展厅 / 展签（细节缩略条 + 灯箱）/ 今日着装 / 自定着装 / 存档室 / 编目（多图档案 + 洗护流程）/ 出藏流转 / 穿着志 / 编年日历 / 档案馆五分区（含洗护 / 入藏）/ 愿望清单与预算 / 备份恢复 / 设置 全部可用 |
 | 数据落盘 | 原子写入（临时文件 + 替换）+ 180ms 防抖；关闭窗口前 Rust 侧 `CloseRequested` 强制落盘 |
 | 备份 | 手动 / 每日首次启动自动备份，保留最近 7 份；备份列表一键恢复（结构校验 + 二次确认 + 恢复前自动留一份） |
-| 发布版 | [v0.4.0 `wardrobe-v0.4.0-win-x64.zip`](https://github.com/yuanshipoem/wardrobe/releases/download/v0.4.0/wardrobe-v0.4.0-win-x64.zip)（Windows x64 免安装压缩包 60,684,660 字节，含 exe + 内置 ISNet int8 模型 + DirectML.dll；也可按 3.3 节本地构建） |
-| 测试 | Rust `cargo test --lib` 37/37；前端 `cd app && npm test`（单元 + 冒烟 + 回归 + v0.2 + v0.3 藏品深度 + 可访问性 + P1 / P2 / P3 / P4 / P5 守护 + 静态自检） |
+| 发布版 | [v0.5.0 `wardrobe-v0.5.0-win-x64.zip`](https://github.com/yuanshipoem/wardrobe/releases/download/v0.5.0/wardrobe-v0.5.0-win-x64.zip)（Windows x64 免安装压缩包 60,697,878 字节，SHA-256 `df4300b7b9cd2583b3aab6195667d6958af6d50ed999ae651c0f2b0b0f7935b3`，含 exe + 内置 ISNet int8 模型 + DirectML.dll；也可按 3.3 节本地构建） |
+| 测试 | Rust `cargo test --lib` 44/44；前端 `cd app && npm test`（单元 + 冒烟 + 回归 + v0.2 + v0.3 藏品深度 + 可访问性 + P1 / P2 / P3 / P4 / P5 / P6 守护 + 静态自检） |
 | 安装包 | 发布版为免安装 zip（解压即用，保持 `models/` 与 exe 同目录）；仓库已配置 NSIS 目标，需自行执行 `cargo tauri build` 生成 |
 | 已知边界 | 见 [第 10 节](#10-说明与边界) |
 
@@ -83,7 +83,7 @@ git clone https://github.com/yuanshipoem/wardrobe.git
 cd wardrobe
 ```
 
-仓库已用 `.gitignore` 排除 `src-tauri/target/`（约 12 GB 构建缓存）与 `.workbuddy/`（本地工作记录）。最新版为 [v0.4.0 Release](https://github.com/yuanshipoem/wardrobe/releases/tag/v0.4.0)（免安装 zip，解压即用）；历史版本见 [Releases](https://github.com/yuanshipoem/wardrobe/releases)。
+仓库已用 `.gitignore` 排除 `src-tauri/target/`（约 12 GB 构建缓存）与 `.workbuddy/`（本地工作记录）。最新版为 [v0.5.0 Release](https://github.com/yuanshipoem/wardrobe/releases/tag/v0.5.0)（免安装 zip，解压即用）；历史版本见 [Releases](https://github.com/yuanshipoem/wardrobe/releases)。
 
 ### 3.3 从源码构建
 
@@ -148,7 +148,7 @@ cargo tauri build
 | **洗护分区** | 统计待洗 / 送洗中 / 已到取回日 / 护理记录；列出全部洗护中藏品（缩略图、名称、品牌、状态徽标、送出日、预计取回日、**逾期标记「已逾期 N 天」**、最近一条护理记录），送洗中展品按「已到取回日」高亮；每行可一键推进（待洗 → 标记送洗中，送洗中 → 已归位 · 完成取回），并在下方汇总最近 8 条护理时间线（送洗中 / 在藏 / 护理） |
 | **入藏分区** | **预算**：读取设置里的月度 / 年度入藏预算，按入藏年月（`acquired`，缺省用 `addedAt`）汇总本月与本年已入藏金额、剩余与进度条（超支时卡片标红）；**缺口分析**：按本地规则比较在藏藏品的类别与颜色，列出缺少的类别（如果愿望清单里记了该类，会标注「愿望已记」）与缺少的色系；**愿望清单**：填写想买的单品（名称、品牌、类别、预算、场合、理由）加入清单，按预算降序展示，可逐条移除，或点「买下 · 转入藏」一键带入存档室（预填名称 / 品牌 / 类别 / 价格 / 备注；入藏成功后自动从清单移出） |
 | **备份与恢复** | 设置页「数据与备份」：**自动备份**默认开启（每日首次启动静默留一份，可关闭）、手动「备份一份 wardrobe.json」、**从文件恢复…**（选任意外部 wardrobe.json，校验 `items / logs / looks / settings` 结构，读取后在页内展示确认条，二次确认才写回，坏文件 / 缺字段文件直接拒绝）、**最近备份列表**（时间、藏品 / 日志数、大小、文件名与有效性）；Rust `backup_db` 每次备份后自动轮转**只保留最近 7 份**，并在备份副本中**清空 `settings.ai.apiKey`**（主库密钥不变，备份可安全导出 / 分享）；恢复备份或从文件导入前都会先把当前数据落盘并自动留一份安全备份；恢复后整库回到备份时状态并刷新界面，若本机原先配置过 AI 密钥而备份中为空则自动沿用本机密钥 |
-| **设置** | 顶栏齿轮进入：**环境手记**（自动 / 手动天气来源切换、城市、天气、气温、体感，自动模式经 Open-Meteo 联网拉取并标注来源与时间，实时预览穿衣提示；「立即获取天气」随时刷新）、入藏默认（默认影调、馆藏默认排序）、**入藏预算**（月度 / 年度预算金额，下方实时显示本月与本年已入藏金额）、**智能造型**（启用开关、**服务商预设**：自定义 / OpenCode Go 订阅 / OpenCode Models 按量 / OpenRouter / 硅基流动 / OpenAI / DeepSeek / 通义千问 / Kimi / 智谱 GLM / Ollama / LM Studio，切换即回填接口地址与默认模型，手动粘贴地址也会自动识别服务商、接口地址、API Key、模型；**获取模型**按钮拉取接口的 `/models` 列表并下拉选择，视觉模型标注「可识图」；「测试连接」验证，输入框留空时沿用已保存密钥；配置后「更替一套」与存档室 AI 编目共用这套配置）、**抠图精度**（端侧 AI / 基础引擎档位切换，模型状态列表显示内置 / 已就绪 / 未安装与许可，可选模型下载、本地 `.onnx` 导入校验、移除；模型只存本机、不进备份）、**数据与备份**（数据目录、打开文件夹、自动备份开关、备份 / 导出、从文件恢复、最近备份列表与恢复）、关于（**动态版本号**、离线字体致谢）；全部写入 `settings` 并持久化。版本号取自 `Cargo.toml`，同时显示在页脚、关于区与设置按钮悬停提示 |
+| **设置** | 顶栏齿轮进入：**环境手记**（自动 / 手动天气来源切换、城市、天气、气温、体感，自动模式经 Open-Meteo 联网拉取并标注来源与时间，实时预览穿衣提示；「立即获取天气」随时刷新）、入藏默认（默认影调、馆藏默认排序）、**入藏预算**（月度 / 年度预算金额，下方实时显示本月与本年已入藏金额）、**智能造型**（启用开关、**服务商预设**：自定义 / OpenCode Go 订阅 / OpenCode Models 按量 / OpenRouter / 硅基流动 / OpenAI / DeepSeek / 通义千问 / Kimi / 智谱 GLM / Ollama / LM Studio，切换即回填接口地址与默认模型，手动粘贴地址也会自动识别服务商、接口地址、API Key、模型；**获取模型**按钮拉取接口的 `/models` 列表并下拉选择，视觉模型标注「可识图」；「测试连接」验证，输入框留空时沿用已保存密钥；配置后「更替一套」与存档室 AI 编目共用这套配置）、**抠图精度**（端侧 AI / 基础引擎档位切换，**细节档位**标准 / 精细翻转复核两档，模型状态列表显示内置 / 已就绪 / 未安装与许可，可选模型下载、本地 `.onnx` 导入校验、移除；模型只存本机、不进备份）、**数据与备份**（数据目录、打开文件夹、自动备份开关、备份 / 导出、从文件恢复、最近备份列表与恢复）、关于（**动态版本号**、离线字体致谢）；全部写入 `settings` 并持久化。版本号取自 `Cargo.toml`，同时显示在页脚、关于区与设置按钮悬停提示 |
 | **顶栏** | 自绘无边框标题栏（拖拽移动、最小化、最大化、关闭）；品牌标记（拱形壁龛 + 衣架线描）与「衣橱 / MAISON WARDROBE」字标；四栏导航、城市天气、设置齿轮与「＋ 入藏一件」；应用图标与 favicon 为同一标记的纸底墨线版本 |
 
 **快捷键**：`/` 聚焦搜索，`Esc` 关闭弹窗并清除搜索。
@@ -174,11 +174,11 @@ cargo tauri build
 4. 按工作分辨率合成 RGBA、紧致裁切、主色取实心区域中位色并用 41 色 CIELAB 色板命名；返回 `engine`（`ai:isnet-int8` 等）与 `quality`（质量分 / 覆盖率 / 模糊比例）。
 5. 模型缺失、校验失败、输出异常（NaN / 近乎恒定）时**自动回退基础引擎**并在成片下给出提示，不中断入藏。
 
-内置模型放 `src-tauri/resources/models/isnet-general-use-int8.onnx`（约 44 MB，随安装包分发，首启拷到 `%APPDATA%\cn.atelier.wardrobe\models\` 并做 SHA-256 校验）；可选下载 fp32（176 MB）。设置页「抠图精度」可切换端侧 AI / 基础引擎、下载 / 导入 / 移除模型；仅接受注册表里列出的 id 与哈希，不加载任意 ONNX。
+内置模型放 `src-tauri/resources/models/isnet-general-use-int8.onnx`（约 44 MB，随安装包分发，首启拷到 `%APPDATA%\cn.atelier.wardrobe\models\` 并做 SHA-256 校验）；可选下载 fp32（176 MB）。设置页「抠图精度」可切换端侧 AI / 基础引擎、下载 / 导入 / 移除模型；仅接受注册表里列出的 id 与哈希，不加载任意 ONNX。「细节档位」可选标准（单遍）或精细（水平翻转 TTA，两张概率平均，约 2 倍耗时，边缘更干净、同色纹理背景残留更少）。
 
 **命令行试验**：`cargo run --example matting_check -- "你的照片.jpg" ".\out"`（输出 AI 精修成片与多底对照）。
 
-**量化基准**：`cargo run --example gen_cutout_fixtures -- ".\fixtures"` 生成 5 张带精确 GT 的困难样本（褶皱床单 / 提手镂空 / 白衣白墙 / 深色大衣 / 细肩带），`cargo run --example cutout_bench -- ".\fixtures" ".\out" classic` 与 `... isnet <model.onnx>` 评分（MAE / 边界带 MAE / IoU / 覆盖率）。实测（release）：经典引擎边界带 MAE 约 0.42；ISNet 原始概率约 0.19，**经精修链与新默认（阈值 0.65 / trimap 2px / 导向半径 6px）后降到 0.1438，IoU 0.9915**。`cardigan-raw.jpg` 上经典引擎几乎不可用，ISNet 可完整分离。注意合成样本的柔和投影被 ISNet 视作衣物一部分，会使其整体 MAE 偏高，判断以边界带 MAE 与真实照片目视为准。BiRefNet-lite 768 / 512 两条导出路线已实测：精度或内存各有硬伤，未纳入注册表（详见 `docs/ai-cutout-plan.md` §17.5–§17.6）。
+**量化基准**：`cargo run --example gen_cutout_fixtures -- ".\fixtures"` 生成 5 张带精确 GT 的困难样本（褶皱床单 / 提手镂空 / 白衣白墙 / 深色大衣 / 细肩带），`cargo run --example cutout_bench -- ".\fixtures" ".\out" classic` 与 `... isnet <model.onnx>` 评分（MAE / 边界带 MAE / IoU / 覆盖率）。实测（release）：经典引擎边界带 MAE 约 0.42；ISNet 原始概率约 0.19，**经精修链（阈值 0.80 / 边界带 2px / 导向半径 6px / 颜色线 matting + 局部 F/B 去污染）后降到 0.1226，IoU 0.9957**。`cardigan-raw.jpg` 上经典引擎几乎不可用，ISNet 可完整分离。注意合成样本的柔和投影被 ISNet 视作衣物一部分，会使其整体 MAE 偏高，判断以边界带 MAE 与真实照片目视为准。BiRefNet-lite 768 / 512 两条导出路线已实测：精度或内存各有硬伤，未纳入注册表（详见 `docs/ai-cutout-plan.md` §17.5–§17.6）。2026-12-21 第二轮精修优化（阈值 0.80、配件域收紧、小空洞回填、边界颜色线 matting、局部 F/B 去污染、空掩膜保护）已合入默认：合成边界带 MAE 降至 **0.1226**、IoU **0.9957**，驼色大衣背景残留清除，详见 §18。后续实测（§19）：主体框 ROI 二遍与 letterbox 填充均无稳定收益，未接入；可选「精细档 · 翻转 TTA」把边界带 MAE 再降到 **0.1193**（IoU 0.9961，推理耗时约 2.15×），开衫袖口外侧的床单残留窄带消失，可在设置页按需开启。
 
 ### 5.2 基础引擎（`src-tauri/src/cutout.rs`，回退路径）
 
@@ -302,7 +302,7 @@ wardrobe/
 │  ├─ app.js                     主入口：全局渲染 / 事件绑定 / 启动（各模块共享全局词法作用域，按 index.html 顺序 defer 加载）
 │  ├─ package.json               前端脚本：serve / test / test:unit / test:a11y / test:regress / test:v02 / test:v03 / test:p1 / test:p2 / test:p3 / test:p4 / test:p5
 │  ├─ tests/                     零框架测试：serve.js 静态服务、harness.js 启动器、color.test.js 单元、smoke.js 冒烟、
-│  │                             regress.js 回归、v02.js（编年 / 流转 / 备份恢复）、v03.js（多图 / 洗护 / 预算愿望）、a11y.js 可访问性门禁、p1 / p2 / p3 / p4 / p5.js（P1-P5 守护：导航 / 弹窗 / AI 接口 / 抠图精度 / 手动修边）、fixtures/cutout（抠图基准样本）、run-all.js 一键全跑
+│  │                             regress.js 回归、v02.js（编年 / 流转 / 备份恢复）、v03.js（多图 / 洗护 / 预算愿望）、a11y.js 可访问性门禁、p1 / p2 / p3 / p4 / p5 / p6.js（P1-P6 守护：导航 / 弹窗 / AI 接口 / 抠图精度 / 手动修边 / 细节档位）、fixtures/cutout（抠图基准样本）、run-all.js 一键全跑
 │  ├─ fonts/                     离线字体（Noto Serif SC 300/400/600、Cormorant Garamond、Archivo、Noto Sans SC 500）
 │  ├─ media/                     18 件种子藏品透明底成片 + lab/ 示例原片
 │  └─ seed.json                  种子数据（浏览器模式直读）
@@ -370,7 +370,7 @@ font-src 'self' data:; script-src 'self'; connect-src 'self' ipc: http://ipc.loc
 
 ```powershell
 cd src-tauri
-cargo test --lib            # 37 项：经典抠图 2 项、matting 13 项（模型注册表 / SHA-256 / 回退 / 精修链 / 连通域 / 新默认抑制弱背景噪点回归）、种子数据、AI/JSON 解析、坏输入拒绝、原子写入往返、关闭快照、示例抠图落盘、细节图缩放 / 防覆盖 / 坏输入拒绝、修边落盘（文件名白名单 / alpha 覆盖 / 坏输入拒绝）3 项、备份轮转 7 份、备份列表与恢复往返、坏文件名 / 坏备份拒绝、WMO 天气码映射、备份脱敏密钥与导入往返、对话 / 模型地址推导、模型目录解析、OpenCode 域名识别与会话头清洗、错误摘要提取
+cargo test --lib            # 44 项：经典抠图 2 项、matting 20 项（模型注册表 / SHA-256 / 回退 / 精修链 / 连通域 / 噪点块剔除 / 空洞回填 / 空掩膜保护 / 细节档位解析 / 细节二遍 ROI 触发与融合）、种子数据、AI/JSON 解析、坏输入拒绝、原子写入往返、关闭快照、示例抠图落盘、细节图缩放 / 防覆盖 / 坏输入拒绝、修边落盘（文件名白名单 / alpha 覆盖 / 坏输入拒绝）3 项、备份轮转 7 份、备份列表与恢复往返、坏文件名 / 坏备份拒绝、WMO 天气码映射、备份脱敏密钥与导入往返、对话 / 模型地址推导、模型目录解析、OpenCode 域名识别与会话头清洗、错误摘要提取
 cargo clippy --all-targets  # 静态检查
 ```
 
@@ -388,6 +388,7 @@ npm run test:p2     # 只跑 P2 守护（焦点栈、搭配管理、导入恢复
 npm run test:p3     # 只跑 P3 守护（第三方 AI 接口预设与 OpenCode Go 订阅）
 npm run test:p4     # 只跑 P4 守护（抠图精度档位与模型管理）
 npm run test:p5     # 只跑 P5 守护（手动修边：擦除/恢复/撤销/重置/应用）
+npm run test:p6     # 只跑 P6 守护（细节档位：标准/精细切换、持久化、传参与清洗）
 npm run serve       # 起静态服务器（与 python -m http.server 8765 等价）
 ```
 
@@ -404,11 +405,12 @@ npm run serve       # 起静态服务器（与 python -m http.server 8765 等价
 | `tests/p3.js` | P3 守护（第三方 AI 接口 / OpenCode Go 订阅）：服务商预设选项与分组、切换回填地址 / 模型 / 密钥占位 / 说明；粘贴 OpenCode Go（含 `/chat/completions`）与按量地址自动识别服务商且不改写已填模型；获取模型列表（请求参数、下拉选项与「可识图」标注、选择回填、失败提示与按钮恢复）；保存与重开设置恢复 `provider / baseUrl / model / apiKey`；旧数据无 `provider` 时按地址推断；测试连接留空沿用已保存密钥；对话 / 模型列表地址推导；OpenCode 请求头（`x-opencode-session`、Bearer 且不附带多余自定义头）；`aiRecommend` / `aiCatalogue` / `aiModels` 的请求头与响应解析 |
 | `tests/p4.js` | P4 守护（抠图精度）：设置页「抠图精度」区块与引擎档位存在、端侧 AI / 基础引擎切换与 `aria-pressed`、保存后 `cutoutMode` 持久化与重开回填、预览模式模型状态提示桌面版可用、`engineLabel` 覆盖各引擎、预览 `processPhoto` 返回 `engine:preview` |
 | `tests/p5.js` | P5 守护（手动修边）：修边工具栏初始禁用、抠图后开放、进入修边后画布载入成片像素与 baseline、擦除降低 alpha / 恢复混回 baseline / 撤销回退 / 重置还原、笔刷模式与软硬边及大小切换与 `aria-pressed`、应用后调用 `saveCutout` 更新成片引用并退出修边 |
+| `tests/p6.js` | P6 守护（细节档位）：设置页「细节档位」标准 / 精细两档与默认值、切换后 `aria-pressed` 与提示文案（精细档约 2 倍耗时）、保存后 `cutoutQuality` 持久化与重开回填、`runLab` 把 `cutoutQuality` 传入 `processPhoto`、预览模式 `processPhoto` 兼容第三参数、非法值清洗为 `standard` |
 | `run-all.js` 静态自检 | `styles.css` 圆括号 / 花括号配平、`index.html` 引用的脚本与样式存在、`app.js` 与各 `js/` 模块用到的全部 id 都存在于页面 DOM |
 
-环境变量：`CHROME_PATH` 指定 Chrome / Edge 可执行文件（默认自动探测 Windows / macOS / Linux 常见路径）；`TEST_PORT` 改测试端口（单独运行某测试时默认 8765，`npm test` 全跑时为各套件分配 8771 / 8772 / 8774 / 8775 / 8773 / 8776 / 8777 / 8778 / 8779 / 8780 避免端口冲突）。
+环境变量：`CHROME_PATH` 指定 Chrome / Edge 可执行文件（默认自动探测 Windows / macOS / Linux 常见路径）；`TEST_PORT` 改测试端口（单独运行某测试时默认 8765，`npm test` 全跑时为各套件分配 8771 / 8772 / 8774 / 8775 / 8773 / 8776 / 8777 / 8778 / 8779 / 8780 / 8781 避免端口冲突）。
 
-> 桌面端可从 [v0.4.0 Release](https://github.com/yuanshipoem/wardrobe/releases/tag/v0.4.0) 下载 `wardrobe-v0.4.0-win-x64.zip`（Windows x64，解压即用，内置 ISNet int8 模型）；也可按 3.3 节从源码构建。双击运行，数据全部保存在本机。
+> 桌面端可从 [v0.5.0 Release](https://github.com/yuanshipoem/wardrobe/releases/tag/v0.5.0) 下载 `wardrobe-v0.5.0-win-x64.zip`（Windows x64，解压即用，内置 ISNet int8 模型）；也可按 3.3 节从源码构建。双击运行，数据全部保存在本机。
 
 > 这些是浏览器预览模式下的回归，覆盖渲染与交互逻辑；桌面专属能力（真实抠图引擎、无边框窗口、Tauri 命令）由 `cargo test` 与打包后的手动冒烟覆盖。
 
@@ -453,7 +455,7 @@ git push origin main
 
 ### 提交前自检清单
 
-- [ ] `cargo test --lib` 通过（37 项）
+- [ ] `cargo test --lib` 通过（44 项）
 - [ ] `cargo clippy --all-targets` 无新增警告
 - [ ] `cd app && npm test` 通过（至少 `npm run test:unit` + `npm run test:a11y`）
 - [ ] 新增可见文字 / 改配色后重跑 `npm run test:a11y`，对比度与字号门禁不倒退

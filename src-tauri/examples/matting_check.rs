@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let src = image::open(image_path)?.to_rgb8();
     let cache = ModelCache::new();
     let t0 = std::time::Instant::now();
-    let (cut, info) = matting::remove_background_auto(&src, &app_data, None, &cache, &Pref::Auto)?;
+    let (cut, info) = matting::remove_background_auto(&src, &app_data, None, &cache, &Pref::Auto, matting::Detail::Standard)?;
     let ms = t0.elapsed().as_millis();
 
     println!(

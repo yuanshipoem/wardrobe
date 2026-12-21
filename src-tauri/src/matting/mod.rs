@@ -3,6 +3,7 @@
 //! 对上层只暴露 `remove_background_auto`，返回与经典引擎相同的 `Cutout` 结构，
 //! 额外附引擎名与质量信息；任何异常都回退到经典引擎，不中断入藏流程。
 
+pub mod detail;
 pub mod model;
 pub mod ort_engine;
 pub mod refine;
@@ -49,6 +50,23 @@ impl Pref {
     }
 }
 
+/// 细节档位：standard = 单遍推理；fine = 水平翻转 TTA（原图与翻转图概率平均，
+/// 约 2 倍耗时，边缘更干净、背景残留更少；见 docs/ai-cutout-plan.md §19）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Detail {
+    Standard,
+    Fine,
+}
+
+impl Detail {
+    pub fn parse(s: Option<&str>) -> Self {
+        match s.map(|x| x.trim().to_ascii_lowercase()).unwrap_or_default().as_str() {
+            "fine" | "high" | "precise" | "tta" => Detail::Fine,
+            _ => Detail::Standard,
+        }
+    }
+}
+
 /// 自动抠图：优先按偏好走 AI，失败回退经典。
 ///
 /// - `app_data`：应用数据目录（模型在 `models/` 下）
@@ -61,6 +79,7 @@ pub fn remove_background_auto(
     builtin_dir: Option<&Path>,
     cache: &ModelCache,
     pref: &Pref,
+    detail: Detail,
 ) -> Result<(Cutout, MattingInfo), String> {
     // 透明 PNG 直通：alpha<250 的像素 ≥2% → 直接沿用原 alpha
     // （调用方已在压白前判断；此处保留接口供上层传入原始 alpha）
@@ -72,7 +91,7 @@ pub fn remove_background_auto(
     };
 
     if let Some(id) = requested {
-        if let Ok((cut, info)) = try_model(src, app_data, builtin_dir, cache, &id) {
+        if let Ok((cut, info)) = try_model(src, app_data, builtin_dir, cache, &id, detail) {
             return Ok((cut, info));
         }
         // AI 失败 → 回退经典，warning 说明
@@ -97,6 +116,7 @@ fn try_model(
     builtin_dir: Option<&Path>,
     cache: &ModelCache,
     id: &str,
+    detail: Detail,
 ) -> Result<(Cutout, MattingInfo), String> {
     let spec = model::spec(id).ok_or_else(|| format!("未知模型：{id}"))?;
     let mut path = model::model_path(app_data, spec);
@@ -130,7 +150,8 @@ fn try_model(
         src.clone()
     };
 
-    let prob = if spec.tta {
+    // 精细档或模型声明 tta 时启用翻转 TTA（两遍推理平均）；否则单遍。
+    let prob = if spec.tta || detail == Detail::Fine {
         ort_engine::infer_tta(cache, spec, &path, &work)?
     } else {
         cache.infer(spec, &path, &work)?
@@ -200,6 +221,17 @@ mod tests {
     }
 
     #[test]
+    fn detail_parse() {
+        assert_eq!(Detail::parse(None), Detail::Standard);
+        assert_eq!(Detail::parse(Some("standard")), Detail::Standard);
+        assert_eq!(Detail::parse(Some("")), Detail::Standard);
+        assert_eq!(Detail::parse(Some("fine")), Detail::Fine);
+        assert_eq!(Detail::parse(Some(" FINE ")), Detail::Fine);
+        assert_eq!(Detail::parse(Some("high")), Detail::Fine);
+        assert_eq!(Detail::parse(Some("weird")), Detail::Standard);
+    }
+
+    #[test]
     fn fallback_to_classic_without_model() {
         let mut src = RgbImage::new(80, 80);
         for (x, y, p) in src.enumerate_pixels_mut() {
@@ -213,7 +245,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("wardrobe-matting-empty-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let cache = ModelCache::new();
-        let (cut, info) = remove_background_auto(&src, &dir, None, &cache, &Pref::Auto).unwrap();
+        let (cut, info) = remove_background_auto(&src, &dir, None, &cache, &Pref::Auto, Detail::Standard).unwrap();
         assert_eq!(info.engine, "classic");
         assert!(cut.warning.unwrap().contains("基础引擎"));
         assert!(cut.image.width() > 0);
@@ -234,7 +266,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("wardrobe-matting-classic-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let cache = ModelCache::new();
-        let (_, info) = remove_background_auto(&src, &dir, None, &cache, &Pref::Classic).unwrap();
+        let (_, info) = remove_background_auto(&src, &dir, None, &cache, &Pref::Classic, Detail::Standard).unwrap();
         assert_eq!(info.engine, "");
         let _ = std::fs::remove_dir_all(&dir);
     }

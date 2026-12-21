@@ -15,9 +15,9 @@ const setBackupAutoEl = $('#setBackupAuto'), setBackupListEl = $('#setBackupList
 const setBudgetMonthEl = $('#setBudgetMonth'), setBudgetYearEl = $('#setBudgetYear'), setBudgetHintEl = $('#setBudgetHint');
 const setAiEnabledEl = $('#setAiEnabled'), setAiBaseEl = $('#setAiBase'), setAiKeyEl = $('#setAiKey'), setAiModelEl = $('#setAiModel'), setAiTestEl = $('#setAiTest'), setAiHintEl = $('#setAiHint');
 const setAiProviderEl = $('#setAiProvider'), setAiModelsEl = $('#setAiModels'), setAiModelPickWrapEl = $('#setAiModelPickWrap'), setAiModelPickEl = $('#setAiModelPick'), setAiKeyHintEl = $('#setAiKeyHint');
-const setCutoutModeEl = $('#setCutoutMode'), setCutoutModelsEl = $('#setCutoutModels'), setCutoutModelCountEl = $('#setCutoutModelCount'), setCutoutHintEl = $('#setCutoutHint');
+const setCutoutModeEl = $('#setCutoutMode'), setCutoutQualityEl = $('#setCutoutQuality'), setCutoutModelsEl = $('#setCutoutModels'), setCutoutModelCountEl = $('#setCutoutModelCount'), setCutoutHintEl = $('#setCutoutHint');
 const setCutoutImportEl = $('#setCutoutImport'), setCutoutImportFileEl = $('#setCutoutImportFile');
-const setDraft = { tone: 'none', sort: 'curated', weatherAuto: true, aiEnabled: false, aiProvider: 'custom', autoBackup: true, budgetMonth: 0, budgetYear: 0, cutoutMode: 'auto' };
+const setDraft = { tone: 'none', sort: 'curated', weatherAuto: true, aiEnabled: false, aiProvider: 'custom', autoBackup: true, budgetMonth: 0, budgetYear: 0, cutoutMode: 'auto', cutoutQuality: 'standard' };
 
 /* ---- 智能造型：第三方接口预设（baseUrl / model 只是默认值，保存后仍可手改） ---- */
 const AI_PRESETS = {
@@ -252,6 +252,8 @@ function openSettings() {
   setDraft.autoBackup = s.autoBackup !== false;
   setDraft.cutoutMode = s.cutoutMode === 'classic' ? 'classic' : 'auto';
   chipSet(setCutoutModeEl, 'data-cut', setDraft.cutoutMode);
+  setDraft.cutoutQuality = s.cutoutQuality === 'fine' ? 'fine' : 'standard';
+  chipSet(setCutoutQualityEl, 'data-cq', setDraft.cutoutQuality);
   loadCutoutModels();
   const bg = s.budget || {};
   setDraft.budgetMonth = Math.max(0, Number(bg.month) || 0);
@@ -297,6 +299,7 @@ function saveSettings() {
   s.weatherAuto = setDraft.weatherAuto;
   s.autoBackup = setDraft.autoBackup;
   s.cutoutMode = setDraft.cutoutMode;
+  s.cutoutQuality = setDraft.cutoutQuality === 'fine' ? 'fine' : 'standard';
   const bmRaw = parseFloat(setBudgetMonthEl.value), byRaw = parseFloat(setBudgetYearEl.value);
   const bm = setBudgetMonthEl.value.trim() === '' ? 0 : bmRaw, by = setBudgetYearEl.value.trim() === '' ? 0 : byRaw;
   if (!Number.isFinite(bm) || bm < 0) { setBudgetMonthEl.focus(); toast('月度预算请填不小于 0 的数字'); return; }
@@ -327,17 +330,20 @@ function fmtBytes(n) {
   const m = (Number(n) || 0) / 1024 / 1024;
   return m >= 1 ? m.toFixed(1) + ' MB' : Math.max(1, Math.round(m * 1024)) + ' KB';
 }
+/** 抠图精度区块提示：按当前档位（AI / 基础 · 标准 / 精细）生成 */
+function cutoutModeHint() {
+  const fineNote = setDraft.cutoutQuality === 'fine' ? ' 当前为精细档：翻转复核已开启，耗时约 2 倍。' : '';
+  return (setDraft.cutoutMode === 'auto'
+    ? '端侧 AI 已设为默认：入库时优先用 ISNet，模型缺失会退回基础引擎并在成片下给出提示。'
+    : '当前使用基础引擎：适合纯色棚拍；复杂背景建议切回端侧 AI。') + fineNote;
+}
 async function loadCutoutModels() {
   if (!setCutoutModelsEl) return;
   let list = [];
   try {
     if (IS_TAURI && api.cutoutModels) list = (await api.cutoutModels()) || [];
   } catch (e) { list = []; }
-  if (setCutoutHintEl) {
-    setCutoutHintEl.textContent = setDraft.cutoutMode === 'auto'
-      ? '端侧 AI 已设为默认：入库时优先用 ISNet，模型缺失会退回基础引擎并在成片下给出提示。'
-      : '当前使用基础引擎：适合纯色棚拍；复杂背景建议切回端侧 AI。';
-  }
+  if (setCutoutHintEl) setCutoutHintEl.textContent = cutoutModeHint();
   if (!list.length) {
     setCutoutModelsEl.innerHTML = '<p class="set-preview">当前为浏览器预览模式，模型管理仅桌面版可用。</p>';
     if (setCutoutModelCountEl) setCutoutModelCountEl.textContent = '桌面版可用';
@@ -361,12 +367,7 @@ async function loadCutoutModels() {
       <div class="cutout-model-act">${actions}</div>
     </div>`;
   }).join('');
-  if (setCutoutHintEl) {
-    const auto = setDraft.cutoutMode === 'auto';
-    setCutoutHintEl.textContent = auto
-      ? '端侧 AI 已设为默认：入库时优先用 ISNet，模型缺失会退回基础引擎并在成片下给出提示。'
-      : '当前使用基础引擎：适合纯色棚拍；复杂背景建议切回端侧 AI。';
-  }
+  if (setCutoutHintEl) setCutoutHintEl.textContent = cutoutModeHint();
 }
 async function cutoutDownload(id) {
   if (!IS_TAURI) { toast('模型下载仅桌面版可用'); return; }
@@ -727,6 +728,12 @@ if (setCutoutModeEl) setCutoutModeEl.addEventListener('click', e => {
   setDraft.cutoutMode = b.dataset.cut === 'classic' ? 'classic' : 'auto';
   chipSet(setCutoutModeEl, 'data-cut', setDraft.cutoutMode);
   loadCutoutModels();
+});
+if (setCutoutQualityEl) setCutoutQualityEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-cq]'); if (!b) return;
+  setDraft.cutoutQuality = b.dataset.cq === 'fine' ? 'fine' : 'standard';
+  chipSet(setCutoutQualityEl, 'data-cq', setDraft.cutoutQuality);
+  if (setCutoutHintEl && setCutoutHintEl.textContent !== '—') setCutoutHintEl.textContent = cutoutModeHint();
 });
 if (setCutoutModelsEl) setCutoutModelsEl.addEventListener('click', e => {
   const dl = e.target.closest('[data-cutout-download]');

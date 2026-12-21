@@ -101,7 +101,7 @@ async function shrinkExtraDataUrl(dataUrl) {
 const api = IS_TAURI ? {
   bootstrap: () => TAURI.core.invoke('bootstrap'),
   saveDb: db => TAURI.core.invoke('save_db', { db }),
-  processPhoto: (dataUrl, mode) => TAURI.core.invoke('process_photo', { dataB64: dataUrl, mode: mode || null }),
+  processPhoto: (dataUrl, mode, quality) => TAURI.core.invoke('process_photo', { dataB64: dataUrl, mode: mode || null, quality: quality || null }),
   saveCutout: (dataUrl, name) => TAURI.core.invoke('save_cutout', { dataB64: dataUrl, name }),
   saveExtra: dataUrl => TAURI.core.invoke('save_extra', { dataB64: dataUrl }),
   deleteMedia: names => TAURI.core.invoke('delete_media', { names }),
@@ -131,7 +131,7 @@ const api = IS_TAURI ? {
   // 浏览器预览模式没有 Rust 抠图引擎：用预置示例成片走通完整交互，并在界面标注“预览模式”。
   // 主色不再写死：从上传的原片真实取平均色并命名，至少让“主色”与用户选的照片对应；
   // 仍有提示说明成片是示例，完整抠图请用桌面版。
-  async processPhoto(dataUrl, mode) {
+  async processPhoto(dataUrl, mode, quality) {
     const t0 = performance.now();
     await new Promise(r => setTimeout(r, reduceMotion ? 150 : 860));
     const { hex, name, width, height } = await previewAverageColor(dataUrl);
@@ -154,7 +154,7 @@ const api = IS_TAURI ? {
   },
   async deleteMedia() { /* noop */ },
   async revealData() { return '浏览器预览模式：数据保存在 localStorage'; },
-  async appVersion() { return '0.4.0'; },
+  async appVersion() { return '0.5.0'; },
   async cutoutModels() { return []; },
   async cutoutDownloadModel() { throw new Error('预览模式不支持模型下载，请用桌面版'); },
   async cutoutImportModel() { throw new Error('预览模式不支持模型导入，请用桌面版'); },

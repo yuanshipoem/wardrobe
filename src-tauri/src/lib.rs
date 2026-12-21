@@ -284,13 +284,14 @@ async fn process_photo(
     app: tauri::AppHandle,
     data_b64: String,
     mode: Option<String>,
+    quality: Option<String>,
     state: tauri::State<'_, matting::ort_engine::ModelCache>,
 ) -> Result<Processed, String> {
     let dir = data_dir(&app)?;
     let builtin = resource_models_dir(&app);
     let cache = state.inner().clone_ref();
     tauri::async_runtime::spawn_blocking(move || {
-        process_photo_blocking(dir, data_b64, mode, builtin, &cache)
+        process_photo_blocking(dir, data_b64, mode, quality, builtin, &cache)
     })
     .await
     .map_err(|e| format!("抠图任务异常：{e}"))?
@@ -318,6 +319,7 @@ fn process_photo_blocking(
     dir: PathBuf,
     data_b64: String,
     mode: Option<String>,
+    quality: Option<String>,
     builtin_dir: Option<PathBuf>,
     cache: &matting::ort_engine::ModelCache,
 ) -> Result<Processed, String> {
@@ -364,7 +366,8 @@ fn process_photo_blocking(
             other => other.to_rgb8(),
         };
         let pref = matting::Pref::parse(mode.as_deref());
-        let (c, i) = matting::remove_background_auto(&rgb, &dir, builtin_dir.as_deref(), cache, &pref)?;
+        let detail = matting::Detail::parse(quality.as_deref());
+        let (c, i) = matting::remove_background_auto(&rgb, &dir, builtin_dir.as_deref(), cache, &pref, detail)?;
         (c, i, rgb)
     };
 
@@ -1496,7 +1499,7 @@ mod tests {
     /// 测试用薄包装：强制经典引擎，保持既有断言不变。
     fn process_photo_test(dir: PathBuf, data_b64: String) -> Result<Processed, String> {
         let cache = matting::ort_engine::ModelCache::new();
-        process_photo_blocking(dir, data_b64, Some("classic".into()), None, &cache)
+        process_photo_blocking(dir, data_b64, Some("classic".into()), None, None, &cache)
     }
 
     #[test]

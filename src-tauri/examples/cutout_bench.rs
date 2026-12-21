@@ -14,6 +14,7 @@ use ort::session::{builder::GraphOptimizationLevel, Session};
 use ort::value::Tensor;
 use std::path::PathBuf;
 use wardrobe_lib::cutout;
+use wardrobe_lib::matting::detail::{self, DetailConfig};
 use wardrobe_lib::matting::refine::{self, RefineConfig};
 
 const S: u32 = 1024;
@@ -73,11 +74,56 @@ fn birefnet_alpha(session: &mut Session, src: &RgbImage) -> Result<GrayImage, Bo
 }
 
 /// 用 ISNet 模型推理，返回与原图同尺寸的 alpha 灰度图。
+/// BENCH_LETTERBOX 未设置：直接拉伸到 1024²；=gray / edge：等比缩放 + 填充到 1024²，推理后裁回。
 fn isnet_alpha(session: &mut Session, src: &RgbImage) -> Result<GrayImage, Box<dyn std::error::Error>> {
     let (sw, sh) = src.dimensions();
-    let small = image::imageops::resize(src, S, S, FilterType::Triangle);
+    let lb = std::env::var("BENCH_LETTERBOX").unwrap_or_default();
     let n = (S * S) as usize;
     let mut data = vec![0f32; 3 * n];
+    if lb == "gray" || lb == "edge" {
+        let scale = S as f32 / sw.max(sh) as f32;
+        let nw = ((sw as f32 * scale).round() as u32).clamp(1, S);
+        let nh = ((sh as f32 * scale).round() as u32).clamp(1, S);
+        let small = image::imageops::resize(src, nw, nh, FilterType::Triangle);
+        let pad_x = (S - nw) / 2;
+        let pad_y = (S - nh) / 2;
+        for y in 0..S {
+            for x in 0..S {
+                let idx = (y * S + x) as usize;
+                let (sx, sy) = match (x.checked_sub(pad_x), y.checked_sub(pad_y)) {
+                    (Some(sx), Some(sy)) if sx < nw && sy < nh => (sx, sy),
+                    _ => {
+                        if lb == "edge" {
+                            let ex = x.saturating_sub(pad_x).min(nw - 1);
+                            let ey = y.saturating_sub(pad_y).min(nh - 1);
+                            (ex, ey)
+                        } else {
+                            // 均匀灰底：归一化后为 0
+                            continue;
+                        }
+                    }
+                };
+                let p = small.get_pixel(sx, sy);
+                data[idx] = p[0] as f32 / 255.0 - 0.5;
+                data[n + idx] = p[1] as f32 / 255.0 - 0.5;
+                data[2 * n + idx] = p[2] as f32 / 255.0 - 0.5;
+            }
+        }
+        let input = Tensor::from_array(([1usize, 3, S as usize, S as usize], data))?;
+        let in_name = session.inputs()[0].name().to_string();
+        let outputs = session.run(ort::inputs! { in_name.as_str() => input })?;
+        let (_, raw) = outputs[0].try_extract_tensor::<f32>()?;
+        let mut small_a = GrayImage::new(nw, nh);
+        for y in 0..nh {
+            for x in 0..nw {
+                let i = ((y + pad_y) * S + (x + pad_x)) as usize;
+                let a = raw[i].clamp(0.0, 1.0);
+                small_a.put_pixel(x, y, image::Luma([(a * 255.0).round() as u8]));
+            }
+        }
+        return Ok(image::imageops::resize(&small_a, sw, sh, FilterType::Triangle));
+    }
+    let small = image::imageops::resize(src, S, S, FilterType::Triangle);
     for (i, p) in small.pixels().enumerate() {
         data[i] = p[0] as f32 / 255.0 - 0.5;
         data[n + i] = p[1] as f32 / 255.0 - 0.5;
@@ -114,11 +160,16 @@ fn refined_alpha(pred: &GrayImage, raw: &RgbImage, gt: &GrayImage, cfg: &RefineC
     (out, info)
 }
 
+fn envf(k: &str, d: f32) -> f32 {
+    std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
+}
+fn envi(k: &str, d: usize) -> usize {
+    std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
+}
+
 /// 从环境变量读取实验参数；未设置时全部回落到生产默认值。
 fn refine_cfg_from_env() -> (RefineConfig, String) {
     let mut c = RefineConfig::default();
-    let envf = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
-    let envi = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
     c.bin_threshold = envf("REF_THR", c.bin_threshold);
     c.keep_area_ratio = envf("REF_KEEP_AREA", c.keep_area_ratio as f32) as f64;
     c.keep_prob = envf("REF_KEEP_PROB", c.keep_prob as f32) as f64;
@@ -127,6 +178,11 @@ fn refine_cfg_from_env() -> (RefineConfig, String) {
     c.edge_lo = envf("REF_EDGE_LO", c.edge_lo);
     c.edge_hi = envf("REF_EDGE_HI", c.edge_hi);
     c.use_guided = std::env::var("REF_GUIDED").map(|v| v == "1").unwrap_or(c.use_guided);
+    c.hole_fill_ratio = envf("REF_HOLE", c.hole_fill_ratio as f32) as f64;
+    c.use_color_matte = std::env::var("REF_CMATTE").map(|v| v == "1").unwrap_or(c.use_color_matte);
+    c.matte_blend = envf("REF_MATTE_BLEND", c.matte_blend);
+    c.matte_radius = envi("REF_MATTE_RADIUS", c.matte_radius);
+    c.max_accessories = envi("REF_MAX_ACC", c.max_accessories);
     let tag = std::env::var("REF_TAG").unwrap_or_else(|_| "default".into());
     (c, tag)
 }
@@ -372,7 +428,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "isnet" => {
                 let sess = onnx_session.as_mut().ok_or("isnet session 未初始化")?;
-                isnet_alpha(sess, &raw)?
+                let a = isnet_alpha(sess, &raw)?;
+                if std::env::var("BENCH_TTA").map(|v| v == "1").unwrap_or(false) {
+                    let flipped = image::imageops::flip_horizontal(&raw);
+                    let b = image::imageops::flip_horizontal(&isnet_alpha(sess, &flipped)?);
+                    let (w, h) = a.dimensions();
+                    let mut out = GrayImage::new(w, h);
+                    for y in 0..h {
+                        for x in 0..w {
+                            let v = (a.get_pixel(x, y)[0] as u16 + b.get_pixel(x, y)[0] as u16) / 2;
+                            out.put_pixel(x, y, image::Luma([v as u8]));
+                        }
+                    }
+                    out
+                } else {
+                    a
+                }
             }
             "birefnet" => {
                 let sess = onnx_session.as_mut().ok_or("birefnet session 未初始化")?;
@@ -387,14 +458,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         total_ms += ms;
         let s = Score::from_alpha(&pred, &gt);
         println!("{}", s.line(&name, ms));
+        let mut pred = pred;
+        // ROI 细节二遍实验（M2）：首遍概率 → 主体框 ROI 二次推理 → 融合，再按常规流程评分/精修
+        if with_refine && engine != "classic" && std::env::var("ROI_PASS").map(|v| v == "1").unwrap_or(false) {
+            let mut dc = DetailConfig::default();
+            dc.lo = envf("ROI_LO", dc.lo);
+            dc.margin = envf("ROI_MARGIN", dc.margin);
+            dc.margin_min = envi("ROI_MARGIN_MIN", dc.margin_min as usize) as u32;
+            dc.blend = envf("ROI_BLEND", dc.blend);
+            dc.max_roi_ratio = envf("ROI_MAX_RATIO", dc.max_roi_ratio);
+            let sess = onnx_session.as_mut().ok_or("roi session 未初始化")?;
+            let t_roi = std::time::Instant::now();
+            let out = detail::second_pass(&pred, &raw, &dc, |roi| {
+                isnet_alpha(sess, roi).map_err(|e| e.to_string())
+            })?;
+            let roi_ms = t_roi.elapsed().as_millis();
+            let roi_score = Score::from_alpha(&out.prob, &gt);
+            println!(
+                "  {name}+roi trig={} roi={:?} {roi_ms}ms MAE={:.4} edgeMAE={:.4} IoU={:.4}",
+                out.triggered, out.roi, roi_score.mae, roi_score.edge_mae, roi_score.iou
+            );
+            pred = out.prob;
+            let sr = Score::from_alpha(&pred, &gt);
+            total.mae += sr.mae; total.edge_mae += sr.edge_mae; total.iou += sr.iou;
+            total.cov_pred += sr.cov_pred; total.cov_gt += sr.cov_gt; total.edge_n += sr.edge_n; total.n += sr.n;
+        } else {
+            total.mae += s.mae;
+            total.edge_mae += s.edge_mae;
+            total.iou += s.iou;
+            total.cov_pred += s.cov_pred;
+            total.cov_gt += s.cov_gt;
+            total.edge_n += s.edge_n;
+            total.n += s.n;
+        }
         preview(&raw, &pred, &gt, &out_dir.join(format!("{name}_{engine}.png")));
-        total.mae += s.mae;
-        total.edge_mae += s.edge_mae;
-        total.iou += s.iou;
-        total.cov_pred += s.cov_pred;
-        total.cov_gt += s.cov_gt;
-        total.edge_n += s.edge_n;
-        total.n += s.n;
 
         if with_refine && engine != "classic" {
             let t1 = std::time::Instant::now();

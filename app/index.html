@@ -123,7 +123,7 @@
       <div class="wall" id="wall"></div>
       <footer class="stage-foot">
         <span id="footLeft">衣橱 · 私人衣帽间 / MAISON WARDROBE — 2026 冬</span>
-        <span>照片仅在本机自动抠图与统一影调 · 数据只留在这台电脑 <i class="foot-ver" id="footVer">· v0.4.0</i></span>
+        <span>照片仅在本机自动抠图与统一影调 · 数据只留在这台电脑 <i class="foot-ver" id="footVer">· v0.5.0</i></span>
       </footer>
     </section>
   </section>
@@ -515,7 +515,7 @@
       <section class="set-sec" id="setCutoutSec">
         <div class="set-sec-head">
           <h3>抠图精度 <em>Cutout</em></h3>
-          <p>存档室默认用端侧 AI 模型分离背景（ISNet，完全离线、不上传照片）；模型缺失或损坏时自动回退到内置基础引擎。换浅底、拍歪、白衣白墙等难题建议用 AI 档。模型文件只保存在本机，不进备份。</p>
+          <p>存档室默认用端侧 AI 模型分离背景（ISNet，完全离线、不上传照片）；模型缺失或损坏时自动回退到内置基础引擎。换浅底、拍歪、白衣白墙等难题建议用 AI 档。精细档会对原图与水平翻转图各推理一次取平均，边缘更干净、背景残留更少，耗时约 2 倍（约 4 秒/张）。模型文件只保存在本机，不进备份。</p>
         </div>
         <div class="set-controls">
           <div class="set-row">
@@ -523,6 +523,13 @@
             <div class="chips" id="setCutoutMode" role="group" aria-label="抠图引擎">
               <button type="button" class="chip" data-cut="auto" aria-pressed="true">端侧 AI <em>ON</em></button>
               <button type="button" class="chip" data-cut="classic" aria-pressed="false">基础引擎 <em>OFF</em></button>
+            </div>
+          </div>
+          <div class="set-row">
+            <span class="set-lbl">细节档位</span>
+            <div class="chips" id="setCutoutQuality" role="group" aria-label="抠图细节档位">
+              <button type="button" class="chip" data-cq="standard" aria-pressed="true">标准 <em>单遍</em></button>
+              <button type="button" class="chip" data-cq="fine" aria-pressed="false">精细 <em>翻转复核</em></button>
             </div>
           </div>
           <div class="cutout-models-head"><span>模型 / MODELS</span><span id="setCutoutModelCount">—</span></div>
@@ -578,7 +585,7 @@
               <path d="M22.86 21.4 11.7 31.05c-.82.7-.34 2 .74 2h23.12c1.08 0 1.56-1.3.74-2L25.14 21.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
             <div class="about-words"><b>衣橱 · 私人衣帽间</b><em>MAISON WARDROBE</em></div>
-            <span class="about-ver" id="aboutVer">v0.4.0 · Tauri 2</span>
+            <span class="about-ver" id="aboutVer">v0.5.0 · Tauri 2</span>
           </div>
           <p class="set-preview">离线字体：Noto Serif SC · Cormorant Garamond · Noto Sans SC · Archivo（SIL OFL）。自动抠图、影调与编目全部在本机完成，不上传云端。</p>
         </div>

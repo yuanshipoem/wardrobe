@@ -7,7 +7,7 @@
 /* ================= 3. 运行时状态 ================= */
 let db = null;
 const mediaMap = Object.create(null); // 文件名 → dataURL（用户新增藏品成片）
-const state = { cat: CAT_FULL, room: ROOM_FULL, quick: null, q: '', sort: 'curated', selected: null, outfit: 0, appVersion: '0.3.0', aiBusy: false };
+const state = { cat: CAT_FULL, room: ROOM_FULL, quick: null, q: '', sort: 'curated', selected: null, outfit: 0, appVersion: '0.5.0', aiBusy: false };
 
 const getItem = id => (db ? db.items.find(i => i.id === id) : null);
 // 出藏（v0.2）：归档保留档案与日志，但不再出现在展厅、推荐、自定搭配与在藏统计中
@@ -165,6 +165,7 @@ function normalizeDb() {
   if (s.weatherAuto == null) s.weatherAuto = true;
   if (s.autoBackup == null) s.autoBackup = true;
   if (s.cutoutMode !== 'classic' && s.cutoutMode !== 'auto') s.cutoutMode = 'auto';
+  if (s.cutoutQuality !== 'fine') s.cutoutQuality = 'standard';
   if (!s.ai || typeof s.ai !== 'object') s.ai = {};
   if (s.ai.enabled == null) s.ai.enabled = false;
   if (s.ai.baseUrl == null) s.ai.baseUrl = '';

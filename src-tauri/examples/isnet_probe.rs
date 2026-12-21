@@ -10,6 +10,7 @@ use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
 use ort::value::Tensor;
 use std::time::Instant;
+use wardrobe_lib::matting::detail::{self, DetailConfig};
 use wardrobe_lib::matting::refine::{self, RefineConfig};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -43,65 +44,112 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let src = image::open(img_path)?.to_rgb8();
     let (sw, sh) = src.dimensions();
-    let small = image::imageops::resize(&src, side, side, FilterType::Triangle);
-    let n = (side * side) as usize;
-    let mut data = vec![0f32; 3 * n];
-    for y in 0..side {
-        for x in 0..side {
-            let p = small.get_pixel(x, y);
-            let idx = (y * side + x) as usize;
-            let (r, g, b) = (p[0] as f32, p[1] as f32, p[2] as f32);
-            if mode == "birefnet" {
-                data[idx] = (r / 255.0 - 0.485) / 0.229;
-                data[n + idx] = (g / 255.0 - 0.456) / 0.224;
-                data[2 * n + idx] = (b / 255.0 - 0.406) / 0.225;
-            } else {
-                data[idx] = r / 255.0 - 0.5;
-                data[n + idx] = g / 255.0 - 0.5;
-                data[2 * n + idx] = b / 255.0 - 0.5;
-            }
-        }
-    }
-    let input = Tensor::from_array(([1usize, 3, side as usize, side as usize], data))?;
-    let in_name = session.inputs()[0].name().to_string();
-    let t1 = Instant::now();
-    let outputs = session.run(ort::inputs! { in_name.as_str() => input })?;
-    let run_ms = t1.elapsed().as_millis();
-
-    // 选输出：形状为 [1,1,side,side] 的那一个（多输出模型取第一个）
-    let mut chosen: Option<Vec<f32>> = None;
-    for (name, v) in &outputs {
-        match v.try_extract_tensor::<f32>() {
-            Ok((shape, data)) => {
-                let dims: Vec<i64> = shape.iter().copied().collect();
-                let (mn, mx) = data.iter().fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
-                let mean = data.iter().sum::<f32>() / data.len().max(1) as f32;
-                println!("out {name}: dims={dims:?} len={} min={mn:.4} max={mx:.4} mean={mean:.4}", data.len());
-                if chosen.is_none() && data.len() == n {
-                    chosen = Some(data.to_vec());
+    // 单次推理：任意尺寸输入图 → 与输入同尺寸的 alpha 概率图
+    let infer_one = |sess: &mut Session, img: &RgbImage, verbose: bool| -> Result<(GrayImage, bool), Box<dyn std::error::Error>> {
+        let (iw, ih) = img.dimensions();
+        let small = image::imageops::resize(img, side, side, FilterType::Triangle);
+        let n = (side * side) as usize;
+        let mut data = vec![0f32; 3 * n];
+        for y in 0..side {
+            for x in 0..side {
+                let p = small.get_pixel(x, y);
+                let idx = (y * side + x) as usize;
+                let (r, g, b) = (p[0] as f32, p[1] as f32, p[2] as f32);
+                if mode == "birefnet" {
+                    data[idx] = (r / 255.0 - 0.485) / 0.229;
+                    data[n + idx] = (g / 255.0 - 0.456) / 0.224;
+                    data[2 * n + idx] = (b / 255.0 - 0.406) / 0.225;
+                } else {
+                    data[idx] = r / 255.0 - 0.5;
+                    data[n + idx] = g / 255.0 - 0.5;
+                    data[2 * n + idx] = b / 255.0 - 0.5;
                 }
             }
-            Err(e) => println!("out {name}: extract failed: {e}"),
         }
+        let input = Tensor::from_array(([1usize, 3, side as usize, side as usize], data))?;
+        let in_name = sess.inputs()[0].name().to_string();
+        let outputs = sess.run(ort::inputs! { in_name.as_str() => input })?;
+
+        let mut chosen: Option<Vec<f32>> = None;
+        for (name, v) in &outputs {
+            match v.try_extract_tensor::<f32>() {
+                Ok((shape, data)) => {
+                    if verbose {
+                        let dims: Vec<i64> = shape.iter().copied().collect();
+                        let (mn, mx) = data.iter().fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
+                        let mean = data.iter().sum::<f32>() / data.len().max(1) as f32;
+                        println!("out {name}: dims={dims:?} len={} min={mn:.4} max={mx:.4} mean={mean:.4}", data.len());
+                    }
+                    if chosen.is_none() && data.len() == n {
+                        chosen = Some(data.to_vec());
+                    }
+                }
+                Err(e) => {
+                    if verbose {
+                        println!("out {name}: extract failed: {e}");
+                    }
+                }
+            }
+        }
+        let raw = chosen.ok_or("no output with side*side elements")?;
+        let (mut mn, mut mx) = (f32::MAX, f32::MIN);
+        for &x in &raw {
+            mn = mn.min(x);
+            mx = mx.max(x);
+        }
+        // 已像概率（0..1）直接 clamp；否则是 logits，按 sigmoid 还原（不可用 min-max 缩放）
+        let is_prob = mn >= -0.02 && mx <= 1.02;
+        let mut alpha_small = GrayImage::new(side, side);
+        for (i, &x) in raw.iter().enumerate() {
+            let a = if is_prob {
+                x.clamp(0.0, 1.0)
+            } else {
+                1.0 / (1.0 + (-x).exp())
+            };
+            alpha_small.put_pixel((i as u32) % side, (i as u32) / side, image::Luma([(a * 255.0).round() as u8]));
+        }
+        Ok((image::imageops::resize(&alpha_small, iw, ih, FilterType::Triangle), is_prob))
+    };
+    let t1 = Instant::now();
+    let (mut alpha, is_prob) = infer_one(&mut session, &src, true)?;
+    let run_ms = t1.elapsed().as_millis();
+    // 翻转 TTA 实验：原图与水平翻转结果平均
+    if std::env::var("PROBE_TTA").map(|v| v == "1").unwrap_or(false) {
+        let t_tta = Instant::now();
+        let flipped = image::imageops::flip_horizontal(&src);
+        let (b, _) = infer_one(&mut session, &flipped, false)?;
+        let b = image::imageops::flip_horizontal(&b);
+        let mut out = GrayImage::new(sw, sh);
+        for y in 0..sh {
+            for x in 0..sw {
+                let v = (alpha.get_pixel(x, y)[0] as u16 + b.get_pixel(x, y)[0] as u16) / 2;
+                out.put_pixel(x, y, image::Luma([v as u8]));
+            }
+        }
+        alpha = out;
+        println!("tta: +{}ms", t_tta.elapsed().as_millis());
     }
-    let raw = chosen.ok_or("no output with side*side elements")?;
-    let (mut mn, mut mx) = (f32::MAX, f32::MIN);
-    for &x in &raw {
-        mn = mn.min(x);
-        mx = mx.max(x);
+
+    // ROI 细节二遍实验（M2）：主体框 ROI 二次推理并融合概率
+    if std::env::var("ROI_PASS").map(|v| v == "1").unwrap_or(false) {
+        let envf = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let envi = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let mut dc = DetailConfig::default();
+        dc.lo = envf("ROI_LO", dc.lo);
+        dc.margin = envf("ROI_MARGIN", dc.margin);
+        dc.margin_min = envi("ROI_MARGIN_MIN", dc.margin_min as usize) as u32;
+        dc.blend = envf("ROI_BLEND", dc.blend);
+        dc.max_roi_ratio = envf("ROI_MAX_RATIO", dc.max_roi_ratio);
+        let t_roi = Instant::now();
+        let out = detail::second_pass(&alpha, &src, &dc, |roi| {
+            infer_one(&mut session, roi, false).map(|(a, _)| a).map_err(|e| e.to_string())
+        })?;
+        println!(
+            "roi: trig={} roi={:?} {}ms",
+            out.triggered, out.roi, t_roi.elapsed().as_millis()
+        );
+        alpha = out.prob;
     }
-    // 已像概率（0..1）直接 clamp；否则是 logits，按 sigmoid 还原（不可用 min-max 缩放）
-    let is_prob = mn >= -0.02 && mx <= 1.02;
-    let mut alpha_small = GrayImage::new(side, side);
-    for (i, &x) in raw.iter().enumerate() {
-        let a = if is_prob {
-            x.clamp(0.0, 1.0)
-        } else {
-            1.0 / (1.0 + (-x).exp())
-        };
-        alpha_small.put_pixel((i as u32) % side, (i as u32) / side, image::Luma([(a * 255.0).round() as u8]));
-    }
-    let mut alpha = image::imageops::resize(&alpha_small, sw, sh, FilterType::Triangle);
 
     // PROBE_REFINE=1 时走真实成片用的精修链（参数与 cutout_bench 共用同名环境变量）。
     if std::env::var("PROBE_REFINE").map(|v| v == "1").unwrap_or(false) {
@@ -116,6 +164,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         c.edge_lo = envf("REF_EDGE_LO", c.edge_lo);
         c.edge_hi = envf("REF_EDGE_HI", c.edge_hi);
         c.use_guided = std::env::var("REF_GUIDED").map(|v| v == "1").unwrap_or(c.use_guided);
+        c.hole_fill_ratio = envf("REF_HOLE", c.hole_fill_ratio as f32) as f64;
+        c.use_color_matte = std::env::var("REF_CMATTE").map(|v| v == "1").unwrap_or(c.use_color_matte);
+        c.matte_blend = envf("REF_MATTE_BLEND", c.matte_blend);
+        c.matte_radius = envi("REF_MATTE_RADIUS", c.matte_radius);
+        c.max_accessories = envi("REF_MAX_ACC", c.max_accessories);
         let r = refine::refine_with(&alpha, &src, &c);
         let mut full = GrayImage::new(sw, sh);
         let (x0, y0, cw, ch) = r.crop_box;

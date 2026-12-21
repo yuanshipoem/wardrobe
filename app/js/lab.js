@@ -435,7 +435,8 @@ async function runLab(loader) {
   try {
     const dataUrl = await loader();
     const cutoutMode = (db.settings && db.settings.cutoutMode) || 'auto';
-    const res = await api.processPhoto(dataUrl, cutoutMode);
+    const cutoutQuality = (db.settings && db.settings.cutoutQuality) || 'standard';
+    const res = await api.processPhoto(dataUrl, cutoutMode, cutoutQuality);
     lab.result = res;
     lab.processing = false;
     if (res.cutName && res.cutUrl) mediaMap[res.cutName] = res.cutUrl;
