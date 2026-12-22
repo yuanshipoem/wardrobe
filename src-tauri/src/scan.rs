@@ -205,7 +205,11 @@ p{{margin:0;font-size:12.5px;color:var(--taupe)}}
 .pick b{{display:block;font-size:14px;font-weight:400;letter-spacing:.1em;color:var(--ink)}}.pick span{{font-size:11px;color:var(--taupe)}}
 input[type=file]{{display:none}}
 .thumbs{{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px}}
+.thumb{{position:relative}}
 .thumbs img{{width:100%;height:88px;object-fit:cover;display:block;border:1px solid var(--line)}}
+.thumb span{{position:absolute;top:2px;right:2px;width:22px;height:22px;line-height:20px;text-align:center;background:var(--paper);border:1px solid var(--line);color:var(--ink);font-size:14px;cursor:pointer}}
+.picked-bar{{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;font-size:11px;color:var(--taupe)}}
+.picked-bar .link{{margin:0;width:auto;padding:2px 4px;border:none;background:none;color:var(--bronze);font-size:11px;letter-spacing:.06em;text-decoration:underline}}
 button{{margin-top:16px;width:100%;padding:12px;border:1px solid var(--ink);background:var(--ink);color:var(--paper);font-size:13px;letter-spacing:.18em}}
 button:disabled{{opacity:.45}}
 .log{{margin-top:14px;font-size:11.5px;color:var(--taupe);white-space:pre-line}}
@@ -214,55 +218,75 @@ button:disabled{{opacity:.45}}
 </style></head><body><div class="wrap">
 <div class="kicker">MAISON WARDROBE · PHONE TO DESKTOP</div>
 <h1>衣橱 · 手机传图</h1>
-<p>选好衣物照片，一键送到电脑本机。照片只传到你的电脑，不经过云端。</p>
+<p>连拍或一次选好多件衣物，分批送到电脑本机。照片只传到你的电脑，不经过云端。</p>
 <div class="card">
-<label class="pick"><b>＋ 选择照片</b><span>支持 JPG / PNG / WebP · 单张 ≤ 40MB</span></label>
+<label class="pick"><b>＋ 选择 / 继续添加照片</b><span>支持 JPG / PNG / WebP · 单张 ≤ 40MB · 可连拍多件</span></label>
 <input id="files" type="file" accept="image/jpeg,image/png,image/webp" multiple>
 <div class="thumbs" id="thumbs"></div>
+<div class="picked-bar"><span id="pickedInfo">尚未选择照片</span><button type="button" class="link" id="clearPicked">清空已选</button></div>
 <button id="send" disabled>送到电脑</button>
 <div class="log" id="log">等待选择照片…</div>
 </div>
-<p class="foot">传完后回到电脑「手机扫码传图」窗口，点照片即可送入存档室抠图。</p>
+<p class="foot">传完后回到电脑「手机扫码传图」窗口，点「批量入藏」可依次送入存档室；每入藏一件，收件箱自动腾出名额，可继续拍照上传。</p>
 </div>
 <script>
 const TOKEN = {token:?};
 const filesEl = document.getElementById('files'), thumbs = document.getElementById('thumbs');
 const sendBtn = document.getElementById('send'), logEl = document.getElementById('log');
-let picked = [];
-filesEl.addEventListener('change', () => {{
-  picked = Array.from(filesEl.files || []).slice(0, 24);
+const pickedInfo = document.getElementById('pickedInfo'), clearBtn = document.getElementById('clearPicked');
+let picked = [], sent = 0, urls = [];
+function renderPicked() {{
+  const old = urls; urls = [];
   thumbs.innerHTML = '';
-  picked.forEach(f => {{
+  picked.forEach((f, i) => {{
+    const box = document.createElement('div'); box.className = 'thumb';
     const img = document.createElement('img');
-    img.src = URL.createObjectURL(f); img.alt = f.name;
-    thumbs.appendChild(img);
+    const u = URL.createObjectURL(f); urls.push(u);
+    img.src = u; img.alt = f.name;
+    // 新缩略图加载完成后再释放上一轮 URL，避免正在解码的图片短暂破图。
+    if (img.decode) img.decode().catch(() => {{}}).finally(() => old.forEach(v => URL.revokeObjectURL(v)));
+    else setTimeout(() => old.forEach(v => URL.revokeObjectURL(v)), 0);
+    const x = document.createElement('span'); x.textContent = '×'; x.title = '移除这张';
+    x.onclick = () => {{ picked.splice(i, 1); renderPicked(); }};
+    box.appendChild(img); box.appendChild(x); thumbs.appendChild(box);
   }});
+  pickedInfo.textContent = `已选 ${{picked.length}} 张 · 已送达 ${{sent}} 张`;
   sendBtn.disabled = picked.length === 0;
-  logEl.textContent = '已选 ' + picked.length + ' 张，点「送到电脑」开始传输。';
+  if (!picked.length) old.forEach(v => URL.revokeObjectURL(v));
+}}
+filesEl.addEventListener('change', () => {{
+  const add = Array.from(filesEl.files || []);
+  picked = picked.concat(add).slice(0, 24);
+  filesEl.value = '';
+  renderPicked();
+  logEl.textContent = `已选 ${{picked.length}} 张，点「送到电脑」传输；送达后还能继续添加。`;
   logEl.className = 'log';
 }});
+clearBtn.addEventListener('click', () => {{ picked = []; renderPicked(); logEl.textContent = '已清空待传照片，可重新选择。'; logEl.className = 'log'; }});
 sendBtn.addEventListener('click', async () => {{
   sendBtn.disabled = true;
+  const batch = picked.slice();
   let ok = 0, errs = [];
-  for (let i = 0; i < picked.length; i++) {{
-    const f = picked[i];
-    logEl.textContent = `正在传第 ${{i + 1}} / ${{picked.length}} 张…`;
+  for (let i = 0; i < batch.length; i++) {{
+    const f = batch[i];
+    logEl.textContent = `正在传第 ${{i + 1}} / ${{batch.length}} 张…`;
     try {{
       const r = await fetch('/' + TOKEN, {{
         method: 'POST',
         headers: {{ 'Content-Type': f.type || 'image/jpeg', 'X-Filename': encodeURIComponent(f.name) }},
         body: f
       }});
-      if (r.ok) ok++;
+      if (r.ok) {{ ok++; sent++; picked = picked.filter(x => x !== f); }}
       else {{
         let msg = 'HTTP ' + r.status;
         try {{ const j = await r.json(); if (j.error) msg = j.error; }} catch (_) {{}}
         errs.push(f.name + '：' + msg);
       }}
     }} catch (e) {{ errs.push(f.name + '：网络中断'); }}
+    renderPicked();
   }}
   logEl.className = 'log ' + (errs.length ? 'err' : 'ok');
-  logEl.textContent = (ok ? '已送达 ' + ok + ' 张，可在电脑上处理。' : '') + (errs.length ? '\n' + errs.join('\n') : '');
+  logEl.textContent = (ok ? '已送达 ' + ok + ' 张，可在电脑上批量入藏。' : '') + (errs.length ? '\n' + errs.join('\n') : '');
   sendBtn.disabled = false;
 }});
 </script></body></html>"#,
@@ -528,6 +552,7 @@ mod tests {
         let mut resp = String::new();
         ok.read_to_string(&mut resp).unwrap();
         assert!(resp.starts_with("HTTP/1.1 200") && resp.contains("衣橱 · 手机传图"), "{}", &resp[..resp.len().min(200)]);
+        assert!(resp.contains("继续添加照片") && resp.contains("批量入藏") && resp.contains("clearPicked"));
         // 上传一张最小 PNG
         let png: Vec<u8> = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
         let mut up = TcpStream::connect(("127.0.0.1", info.port)).expect("connect");

@@ -184,3 +184,17 @@ function fmtPrice(n) {
   const v = Number(n) || 0;
   return '¥' + v.toLocaleString('zh-CN', { maximumFractionDigits: v % 1 ? 2 : 0 });
 }
+// 洗护费用（v0.6.3）：护理日志里的 cost 为单一事实来源，按件 / 按库汇总
+function careCostOf(it) {
+  if (!it || !Array.isArray(it.careLog)) return 0;
+  return Math.round(it.careLog.reduce((s, e) => s + (Number(e && e.cost) > 0 ? Number(e.cost) : 0), 0) * 100) / 100;
+}
+function totalCareCostOf(list) {
+  return Math.round((Array.isArray(list) ? list : []).reduce((s, it) => s + careCostOf(it), 0) * 100) / 100;
+}
+// 含洗护的真实单次着装成本：购买价 + 累计洗护投入，除以穿着次数
+function costPerWearOf(it) {
+  if (!it || !(it.wears > 0)) return null;
+  const base = (Number(it.price) || 0) + careCostOf(it);
+  return base > 0 ? Math.round((base / it.wears) * 100) / 100 : null;
+}

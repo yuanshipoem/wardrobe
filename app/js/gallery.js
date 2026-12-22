@@ -403,7 +403,7 @@ function renderLabel(it) {
       <div class="spec"><dt>颜色</dt><dd><i class="swatch" style="background:${esc(it.hex || '#ccc')}"></i>${esc(it.color)}</dd></div>
       <div class="spec"><dt>位置</dt><dd>${esc(it.room)}</dd></div>
       <div class="spec"><dt>入藏</dt><dd>${esc(it.acquired || '—')}${it.boughtAt ? `<small>${esc(it.boughtAt)}</small>` : ''}</dd></div>
-      ${priceNum > 0 ? `<div class="spec"><dt>价格</dt><dd class="price">${fmtPrice(priceNum)}${it.wears > 0 ? `<small>单次着装约 ${fmtPrice(Math.round(priceNum / it.wears))}</small>` : ''}</dd></div>` : ''}
+      ${priceNum > 0 ? `<div class="spec"><dt>价格</dt><dd class="price" title="单次着装成本 =（购买价 + 累计洗护投入）÷ 穿着次数">${fmtPrice(priceNum)}${it.wears > 0 ? `<small>单次着装约 ${fmtPrice(costPerWearOf(it))}${careCostOf(it) > 0 ? ` · 含洗护 ${fmtPrice(careCostOf(it))}` : ''}</small>` : ''}</dd></div>` : ''}
       ${it.note ? `<div class="spec"><dt>备注</dt><dd>${esc(it.note)}</dd></div>` : ''}
     </dl>
     ${compHtml}
@@ -457,9 +457,11 @@ function recordSingle(it) {
   renderWall(); renderLabel(it); renderArchive();
   toast(`今日已着 · 「<b>${esc(it.name)}</b>」第 ${it.wears} 次着装`);
 }
-function pushCareLog(it, kind, note) {
+function pushCareLog(it, kind, note, cost) {
   if (!Array.isArray(it.careLog)) it.careLog = [];
-  it.careLog.push({ d: TODAY_ISO, kind: String(kind || '护理').slice(0, 8), note: String(note || '').slice(0, 60) });
+  const rawCost = Number(cost);
+  const c = Number.isFinite(rawCost) && rawCost > 0 ? Math.round(Math.min(rawCost, 100000) * 100) / 100 : 0;
+  it.careLog.push({ d: TODAY_ISO, kind: String(kind || '护理').slice(0, 8), note: String(note || '').slice(0, 60), cost: c });
   if (it.careLog.length > 40) it.careLog = it.careLog.slice(-40);
 }
 // 设置洗护状态并同步旧 wash 字段（写护理日志可选）
@@ -475,7 +477,7 @@ function applyWashState(it, next, opts) {
     it.washDue = opts.due != null ? opts.due : isoPlusDays(TODAY_ISO, 4);
   } else { it.washSince = ''; it.washDue = ''; }
   it.wash = next !== 'clean';
-  if (opts.log !== false) pushCareLog(it, WASH_LABELS[next], opts.note || '');
+  if (opts.log !== false) pushCareLog(it, WASH_LABELS[next], opts.note || '', opts.cost || 0);
   return true;
 }
 // 展签上的送洗按钮：在藏 → 待洗 → 送洗中 → 已归位（clean）

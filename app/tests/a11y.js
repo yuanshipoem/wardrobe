@@ -139,6 +139,14 @@ const SCAN = function () {
     });
     await page.waitForTimeout(1900);
     await scan('scan-inbox');
+    const scanA11y = await page.evaluate(() => ({
+      batchLive: document.querySelector('.scan-batch-bar')?.getAttribute('aria-live') || '',
+      deleteLabel: document.querySelector('[data-scan-act="delete"]')?.getAttribute('aria-label') || '',
+      qrLabel: document.querySelector('.scan-qr-frame svg')?.getAttribute('aria-label') || ''
+    }));
+    if (scanA11y.deleteLabel !== '删除这张照片' || !/二维码/.test(scanA11y.qrLabel)) {
+      allBad.push({ tag: 'scan-a11y', text: JSON.stringify(scanA11y) });
+    }
     await page.keyboard.press('Escape');
     await page.waitForTimeout(350);
     await page.evaluate(() => { window.__wardrobe.previewScanInbox.length = 0; });
@@ -152,6 +160,14 @@ const SCAN = function () {
     await page.locator('.wall .tile').first().click();
     await page.waitForTimeout(300);
     await visit('[data-act="edit"]', 'edit');
+    const editA11y = await page.evaluate(() => ({
+      costLabel: document.querySelector('#edCareCost')?.getAttribute('aria-describedby') || '',
+      previewLive: document.querySelector('#edCareCostPreview')?.getAttribute('aria-live') || '',
+      undoLabel: document.querySelector('#toastUndoCare')?.getAttribute('aria-label') || ''
+    }));
+    if (editA11y.costLabel !== 'edCareCostPreview' || editA11y.previewLive !== 'polite') {
+      allBad.push({ tag: 'edit-a11y', text: JSON.stringify(editA11y) });
+    }
     // 筛选提示条 + 送洗状态
     await page.fill('#search', '羊绒');
     await page.waitForTimeout(400);
@@ -226,6 +242,11 @@ const SCAN = function () {
     await page.locator('#edWashStates [data-ewash="atCleaner"]').click();
     await page.waitForTimeout(300);
     await scan('edit-care-dates');
+    await page.fill('#edCareNote', '干洗取回');
+    await page.fill('#edCareCost', '45');
+    await page.locator('#edCareAdd').click();
+    await page.waitForTimeout(260);
+    await scan('edit-care-cost');
     await page.locator('#edExtraFile').setInputFiles([{ name: 'a11y-label.png', mimeType: 'image/png', buffer: pngBuf }]);
     await page.waitForTimeout(900);
     await scan('edit-extras');
@@ -266,6 +287,35 @@ const SCAN = function () {
     await page.waitForTimeout(260);
     await page.keyboard.press('Escape');
     await page.waitForTimeout(450);
+
+    // v0.6.3：扫码批量入藏队列态（暂停条、继续 / 退出按钮）
+    await page.locator('#openScan').click();
+    await page.waitForTimeout(450);
+    await page.evaluate(() => {
+      [1, 2].forEach(i => {
+        const cv = document.createElement('canvas');
+        cv.width = 100; cv.height = 80;
+        const x = cv.getContext('2d');
+        x.fillStyle = '#6B5A48'; x.fillRect(0, 0, 100, 80);
+        window.__wardrobe.previewScanInbox.push({
+          id: 'p-a11y-' + i, name: '批量' + i + '.jpg', size: 2048,
+          mime: 'image/jpeg', url: cv.toDataURL('image/jpeg')
+        });
+      });
+    });
+    await page.waitForTimeout(1900);
+    await scan('scan-batch-list');
+    await page.locator('#scanBatch').click();
+    await page.waitForFunction(() => document.querySelector('#labModal').classList.contains('is-open'), null, { timeout: 12000 });
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(350);
+    await page.locator('#openScan').click();
+    await page.waitForTimeout(450);
+    await scan('scan-batch-paused');
+    await page.locator('#scanBatchCancel').click();
+    await page.waitForTimeout(250);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
 
     if (allSmall.length) {
       console.error('字号小于 10px 的可见文字：');

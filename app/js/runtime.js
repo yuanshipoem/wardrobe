@@ -194,7 +194,7 @@ const api = IS_TAURI ? {
   },
   async deleteMedia() { /* noop */ },
   async revealData() { return '浏览器预览模式：数据保存在 localStorage'; },
-  async appVersion() { return '0.6.2'; },
+  async appVersion() { return '0.6.3'; },
   async cutoutModels() { return []; },
   async cutoutDownloadModel() { throw new Error('预览模式不支持模型下载，请用桌面版'); },
   async cutoutImportModel() { throw new Error('预览模式不支持模型导入，请用桌面版'); },

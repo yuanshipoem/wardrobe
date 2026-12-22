@@ -132,7 +132,7 @@ function renderArchOverview() {
       <div class="vstat"><span>收藏总值 / TOTAL VALUE</span><b>${fmtPrice(totalValue)}</b><em>${priced.length} 件有价格记录${outCount ? ` · 已出藏 ${outCount} 件不计入` : ''}</em></div>
       <div class="vstat"><span>平均单价 / AVERAGE</span><b>${fmtPrice(Math.round(avg))}<small>/ 件</small></b><em>价格中位数 ${fmtPrice(Math.round(medianVal))}</em></div>
       <div class="vstat"><span>最贵一件 / TOP PIECE</span><b>${priciest ? fmtPrice(priciest.price) : '—'}</b><em>${priciest ? `${esc(priciest.name)} · ${esc(priciest.brand || '未填品牌')}` : '还没有价格记录'}</em></div>
-      <div class="vstat"><span>单次成本最低 / BEST VALUE</span><b>${bestValue(list)}</b><em>${bestValueName(list)}</em></div>
+      <div class="vstat" title="单次着装成本 =（购买价 + 累计洗护投入）÷ 穿着次数"><span>单次成本最低 / BEST VALUE</span><b>${bestValue(list)}</b><em>${bestValueName(list)}</em></div>
     </div>
     <div class="arch-notes">
       <div class="arch-h">整理建议 <em>To-do</em></div>
@@ -140,16 +140,16 @@ function renderArchOverview() {
     </div>`;
 }
 function bestValue(list) {
-  const cand = list.filter(i => i.wears > 0 && Number(i.price) > 0).map(i => ({ i, cpw: Number(i.price) / i.wears }));
+  const cand = list.filter(i => i.wears > 0 && Number(i.price) > 0).map(i => ({ i, cpw: costPerWearOf(i) })).filter(x => x.cpw != null);
   if (!cand.length) return '—';
   cand.sort((a, b) => a.cpw - b.cpw);
   return fmtPrice(Math.round(cand[0].cpw)) + '<small>/ 次</small>';
 }
 function bestValueName(list) {
-  const cand = list.filter(i => i.wears > 0 && Number(i.price) > 0).map(i => ({ i, cpw: Number(i.price) / i.wears }));
+  const cand = list.filter(i => i.wears > 0 && Number(i.price) > 0).map(i => ({ i, cpw: costPerWearOf(i) })).filter(x => x.cpw != null);
   if (!cand.length) return '还没有足够的穿着记录';
   cand.sort((a, b) => a.cpw - b.cpw);
-  return `${esc(cand[0].i.name)} · 已着 ${cand[0].i.wears} 次`;
+  return `${esc(cand[0].i.name)} · 已着 ${cand[0].i.wears} 次 · 含洗护`;
 }
 
 /* ================= 15.2 编年（穿着日历 + 年度编年） ================= */
@@ -275,7 +275,10 @@ function renderArchFlow() {
   const recovered = outList.reduce((s, it) => s + (Number(it.outPrice) || 0), 0);
   const pricedOut = outList.filter(it => Number(it.price) > 0);
   const origTotal = pricedOut.reduce((s, it) => s + Number(it.price), 0);
-  const rate = origTotal > 0 ? Math.round(recovered / origTotal * 100) : null;
+  const careOut = totalCareCostOf(outList);
+  const net = recovered - careOut;
+  const rate = origTotal > 0 ? Math.round(net / origTotal * 100) : null;
+  const careAll = totalCareCostOf(db.items);
 
   const rows = outList.map(it => {
     const facts = [
@@ -283,6 +286,7 @@ function renderArchFlow() {
       `<span>${esc(it.outReason || '未记原因')}${it.outTo ? ` → ${esc(it.outTo)}` : ''}</span>`,
       `<span>曾着 ${it.wears || 0} 次</span>`,
       Number(it.price) > 0 ? `<span>原价 ${fmtPrice(it.price)}</span>` : '',
+      careCostOf(it) > 0 ? `<span class="flow-care">洗护 ${fmtPrice(careCostOf(it))}</span>` : '',
       Number(it.outPrice) > 0 ? `<span class="flow-recover">回血 ${fmtPrice(it.outPrice)}</span>` : ''
     ].filter(Boolean).join('');
     return `<div class="flow-item">
@@ -301,10 +305,10 @@ function renderArchFlow() {
       <div class="astat"><b>${pad(inCount)}<small>件</small></b><span>仍在藏 / IN COLLECTION</span></div>
       <div class="astat red"><b>${pad(outList.length)}<small>件</small></b><span>已出藏 / ARCHIVED OUT</span></div>
       <div class="astat blue"><b>${fmtPrice(recovered)}</b><span>累计回血 / RECOVERED</span></div>
-      <div class="astat"><b>${rate == null ? '—' : rate + '<small>%</small>'}</b><span>回血率 / RECOVERY RATE</span></div>
+      <div class="astat"><b>${rate == null ? '—' : rate + '<small>%</small>'}</b><span>净回血率 / NET RECOVERY</span></div>
     </div>
     <div class="flow-head">
-      <p class="flow-hint">出藏不是删除：档案、原片与穿着日志都会保留，只是从展厅与推荐中隐藏。想让它重新陈列，点「重新入藏」即可回到展厅。</p>
+      <p class="flow-hint">出藏不是删除：档案、原片与穿着日志都会保留，只是从展厅与推荐中隐藏。想让它重新陈列，点「重新入藏」即可回到展厅。<br>净回血率 =（回血 − 已出藏藏品的洗护投入）÷ 已出藏原价；全库累计洗护投入 ${fmtPrice(careAll)}。</p>
     </div>
     ${outList.length ? `<div class="flow-list">${rows}</div>` : `<div class="empty flow-empty"><div class="zero">0</div><h3>还没有出藏的藏品。</h3><p>在展厅选中一件不再常穿的藏品，打开「编目 → 流转与出藏」，记下出藏日期、去向与回血金额，它就会体面地归档到这里。</p></div>`}`;
 }
@@ -330,7 +334,8 @@ function careRow(it) {
         : '<span class="care-due">尚未填写预计取回日</span>')
       : '',
     `<span>${esc(it.cat)} · ${esc(it.brand || '品牌未录')}</span>`,
-    lastLog ? `<span>最近：${esc(lastLog.d || '—')} ${esc(lastLog.kind)}${lastLog.note ? ` · ${esc(lastLog.note)}` : ''}</span>` : ''
+    careCostOf(it) > 0 ? `<span class="care-cost-tag">累计洗护 ${fmtPrice(careCostOf(it))}</span>` : '',
+    lastLog ? `<span>最近：${esc(lastLog.d || '—')} ${esc(lastLog.kind)}${lastLog.note ? ` · ${esc(lastLog.note)}` : ''}${Number(lastLog.cost) > 0 ? ` · ${fmtPrice(lastLog.cost)}` : ''}</span>` : ''
   ].filter(Boolean).join('');
   const btn = st === 'toWash'
     ? `<button type="button" class="btn-line care-advance" data-care-advance="${esc(it.id)}">标记送洗中</button>`
@@ -350,6 +355,8 @@ function renderArchCare() {
   const cleaner = list.filter(i => washStateOf(i) === 'atCleaner');
   const dueSoon = cleaner.filter(i => { const k = careDueInfo(i).key; return k === 'overdue' || k === 'due'; });
   const logTotal = list.reduce((s, it) => s + (Array.isArray(it.careLog) ? it.careLog.length : 0), 0);
+  const careTotal = totalCareCostOf(list);
+  const paidLogs = list.reduce((s, it) => s + (Array.isArray(it.careLog) ? it.careLog.filter(e => Number(e.cost) > 0).length : 0), 0);
   const rows = cleaner.concat(toWash).map(careRow).join('');
   const timeline = [];
   list.forEach(it => (Array.isArray(it.careLog) ? it.careLog : []).forEach(e => timeline.push({ it, e })));
@@ -359,6 +366,7 @@ function renderArchCare() {
     <b>${esc(it.name)}</b>
     <span class="care-log-k">${esc(e.kind || '护理')}</span>
     ${e.note ? `<span class="care-log-n">${esc(e.note)}</span>` : ''}
+    ${Number(e.cost) > 0 ? `<span class="care-log-cost">${fmtPrice(e.cost)}</span>` : ''}
   </div>`).join('');
   const emptyHtml = !rows
     ? `<div class="empty flow-empty care-empty"><div class="zero">0</div><h3>${list.length ? '所有藏品都在最佳状态。' : '馆藏里暂时没有可护理的藏品。'}</h3><p>在展厅选中一件藏品，点展签上的「送洗养护」把它加入待洗；送出与取回都可在编目 → 洗护流程里记下日期。</p></div>`
@@ -370,7 +378,8 @@ function renderArchCare() {
       <div class="astat red"><b>${pad(dueSoon.length)}<small>件</small></b><span>已到取回日 / DUE</span></div>
       <div class="astat"><b>${pad(logTotal)}<small>条</small></b><span>护理记录 / CARE LOGS</span></div>
     </div>
-    <p class="flow-hint care-hint">送洗流程：在展签或编目里标记「待洗」→「送洗中」（记送洗日与预计取回）→「已归位」。每次状态变化都会写进护理记录，可在编目 → 洗护流程补充护理备注。</p>
+    <p class="flow-hint care-hint">送洗流程：在展签或编目里标记「待洗」→「送洗中」（记送洗日与预计取回）→「已归位」。每次状态变化都会写进护理记录；在编目 → 洗护流程「记一笔」时可填写干洗 / 修补费用，自动计入单次着装成本。</p>
+    <div class="care-spend-bar">在藏累计洗护投入 <b>${fmtPrice(careTotal)}</b> · ${paidLogs} 笔有费用记录</div>
     ${rows ? `<div class="care-list">${rows}</div>` : emptyHtml}
     ${recent ? `<section class="care-timeline"><div class="arch-h">最近护理记录 <em>Care Log</em></div>${recent}</section>` : ''}`;
 }

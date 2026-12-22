@@ -42,6 +42,28 @@ function renderOutReasons() {
 }
 
 /* —— v0.3 洗护流程 —— */
+// 输入即预览：在按下「记一笔」前就告诉用户这笔费用会怎样改变单次着装成本。
+function updateCareCostPreview() {
+  const el = $('#edCareCostPreview');
+  if (!el) return;
+  const it = getItem(edit.id);
+  const raw = String(($('#edCareCost') || {}).value || '').trim();
+  const n = raw === '' ? 0 : Number(raw);
+  if (!Number.isFinite(n) || n < 0 || n > 100000) {
+    el.textContent = '费用请填 0 – 100000 之间的数字';
+    el.classList.remove('is-live');
+    return;
+  }
+  if (!it || !(n > 0)) {
+    el.textContent = it && careCostOf(it) > 0 ? `累计 ${fmtPrice(careCostOf(it))} 已计入单次着装成本` : '';
+    el.classList.remove('is-live');
+    return;
+  }
+  const total = (Number(it.price) || 0) + careCostOf(it) + n;
+  const cpw = it.wears > 0 ? total / it.wears : null;
+  el.textContent = `这笔 ${fmtPrice(n)} 计入后：累计洗护 ${fmtPrice(careCostOf(it) + n)}${cpw != null ? ` · 单次着装约 ${fmtPrice(Math.round(cpw))}` : ' · 记录穿着次数后可算单次成本'}`;
+  el.classList.add('is-live');
+}
 function renderEditCare(it) {
   const st = WASH_ORDER.includes(edit.washState) ? edit.washState : 'clean';
   const statesEl = $('#edWashStates');
@@ -58,11 +80,28 @@ function renderEditCare(it) {
   const logEl = $('#edCareLog');
   if (logEl) {
     const logs = Array.isArray(it.careLog) ? it.careLog : [];
+    const sum = careCostOf(it);
+    const toggleEl = $('#edCareCostToggle');
+    const detailEl = $('#edCareCostDetail');
+    if (toggleEl) {
+      toggleEl.hidden = sum <= 0;
+      toggleEl.textContent = `累计洗护 ${fmtPrice(sum)} · 明细`;
+      toggleEl.setAttribute('aria-expanded', !!(detailEl && !detailEl.hidden));
+    }
+    if (detailEl) {
+      const paid = logs.filter(e => Number(e.cost) > 0);
+      const latest = [...paid].reverse()[0];
+      detailEl.hidden = true;
+      detailEl.innerHTML = sum > 0
+        ? `共 ${paid.length} 笔有费用记录 · 合计 ${fmtPrice(sum)}${latest ? ` · 最近一笔 ${fmtPrice(Number(latest.cost))}（${esc(latest.d || '—')}）` : ''}<br>单次着装成本 =（购买价 + 累计洗护投入）÷ 穿着次数。`
+        : '';
+    }
+    updateCareCostPreview();
     logEl.innerHTML = logs.length
       ? logs.slice().reverse().slice(0, 6).map((e, ri) => {
           const idx = logs.length - 1 - ri;
           return `<div class="care-log-item">
-            <span class="care-log-d">${esc(e.d || '—')}</span><b>${esc(e.kind || '护理')}</b>${e.note ? `<span class="care-log-n">${esc(e.note)}</span>` : ''}
+            <span class="care-log-d">${esc(e.d || '—')}</span><b>${esc(e.kind || '护理')}</b>${e.note ? `<span class="care-log-n">${esc(e.note)}</span>` : ''}${Number(e.cost) > 0 ? `<span class="care-log-cost">${fmtPrice(e.cost)}</span>` : ''}
             <button type="button" class="care-log-x" data-care-del="${idx}" aria-label="移除这条护理记录">×</button>
           </div>`;
         }).join('')
@@ -166,6 +205,8 @@ function openEdit(item) {
   $('#edCare').value = item.care || '';
   $('#edNote').value = item.note || '';
   $('#edCareNote').value = '';
+  $('#edCareCost').value = '';
+  const detail = $('#edCareCostDetail'); if (detail) detail.hidden = true;
   edit.washState = washStateOf(item);
   edit.washOrig = edit.washState;
   edit.washSince = item.washSince || '';
@@ -313,14 +354,26 @@ $('#edCareAdd').addEventListener('click', () => {
   if (!it) return;
   const input = $('#edCareNote');
   const note = input.value.trim();
-  if (!note) { input.focus(); toast('先写下这次护理的内容'); return; }
-  pushCareLog(it, '护理', note);
+  const costEl = $('#edCareCost');
+  const costRaw = String(costEl.value || '').trim();
+  const cost = costRaw === '' ? 0 : Number(costRaw);
+  if (!note && !(Number.isFinite(cost) && cost > 0)) { input.focus(); toast('写下护理内容，或填写本次费用'); return; }
+  if (!Number.isFinite(cost) || cost < 0 || cost > 100000) { costEl.focus(); toast('费用请填 0 – 100000 之间的数字'); return; }
+  pushCareLog(it, '护理', note, cost);
   input.value = '';
+  costEl.value = '';
   saveDb();
   renderEditCare(it);
   if (state.selected === it.id) renderLabel(it);
   renderArchive();
-  toast(`已记一笔护理 · 「<b>${esc(it.name)}</b>」`);
+  toast(`已记一笔护理${cost > 0 ? ` · ${fmtPrice(cost)}` : ''} · 「<b>${esc(it.name)}</b>」`);
+});
+if ($('#edCareCost')) $('#edCareCost').addEventListener('input', updateCareCostPreview);
+if ($('#edCareCostToggle')) $('#edCareCostToggle').addEventListener('click', () => {
+  const d = $('#edCareCostDetail');
+  if (!d) return;
+  d.hidden = !d.hidden;
+  $('#edCareCostToggle').setAttribute('aria-expanded', !d.hidden);
 });
 $('#edCareLog').addEventListener('click', e => {
   const b = e.target.closest('[data-care-del]');
@@ -329,11 +382,23 @@ $('#edCareLog').addEventListener('click', e => {
   if (!it || !Array.isArray(it.careLog)) return;
   const i = Number(b.dataset.careDel);
   if (!(i >= 0 && i < it.careLog.length)) return;
-  it.careLog.splice(i, 1);
+  const removed = it.careLog.splice(i, 1)[0];
   saveDb();
   renderEditCare(it);
   renderArchive();
-  toast('已移除这条护理记录');
+  // 轻量撤销：5 秒内点 toast 里的「撤销」把这条护理记录放回原位置。
+  toast(`已移除这条护理记录 <button type="button" class="toast-undo" id="toastUndoCare" aria-label="撤销这次删除，恢复护理记录">撤销</button>`);
+  const undo = $('#toastUndoCare');
+  if (undo) undo.addEventListener('click', () => {
+    const cur = getItem(edit.id);
+    if (!cur || !Array.isArray(cur.careLog)) return;
+    cur.careLog.splice(Math.min(i, cur.careLog.length), 0, removed);
+    saveDb();
+    renderEditCare(cur);
+    if (state.selected === cur.id) renderLabel(cur);
+    renderArchive();
+    toast('已撤销 · 护理记录已恢复');
+  });
 });
 $('#edExtraKind').addEventListener('click', e => {
   const b = e.target.closest('[data-eekind]');

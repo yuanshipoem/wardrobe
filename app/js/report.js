@@ -99,8 +99,18 @@ function buildAnnualReport(year) {
   const avgPrice = pricedList.length ? totalValue / pricedList.length : 0;
   const bestCpw = inList
     .filter(it => (it.wears || 0) > 0 && Number(it.price) > 0)
-    .map(it => ({ it, cpw: Number(it.price) / it.wears }))
+    .map(it => ({ it, cpw: costPerWearOf(it) }))
+    .filter(x => x.cpw != null)
     .sort((a, b) => a.cpw - b.cpw)[0] || null;
+  let careThisYear = 0, careTotal = 0;
+  allItems.forEach(it => (Array.isArray(it.careLog) ? it.careLog : []).forEach(e => {
+    const c = Number(e && e.cost);
+    if (!(c > 0)) return;
+    careTotal += c;
+    if (String(e.d || '').startsWith(prefix)) careThisYear += c;
+  }));
+  careThisYear = Math.round(careThisYear * 100) / 100;
+  careTotal = Math.round(careTotal * 100) / 100;
 
   const idle = inList.map(it => ({ it, s: idleStateOf(it) })).filter(x => x.s).sort((a, b) => b.s.days - a.s.days);
 
@@ -144,6 +154,7 @@ function buildAnnualReport(year) {
     topWorn, basis, catList, colorList,
     added, addedSpend, outList, recovered,
     inCount: inList.length, pricedCount: pricedList.length, totalValue, avgPrice, bestValue: bestCpw,
+    careThisYear, careTotal,
     idle, keywords: keywords.slice(0, 4)
   };
 }
@@ -201,8 +212,9 @@ function annualHtml(r) {
     [`${fmtPrice(r.totalValue)}`, '在藏总值', `IN COLLECTION · ${r.inCount} 件在藏${r.pricedCount ? `，${r.pricedCount} 件有价格` : ''}`],
     [`${fmtPrice(Math.round(r.avgPrice))}<small>/ 件</small>`, '平均单价', 'AVERAGE PRICE'],
     [`${fmtPrice(r.addedSpend)}`, '本年添置', `ACQUIRED · ${r.added.length} 件新入藏`],
-    [r.bestValue ? `${fmtPrice(Math.round(r.bestValue.cpw))}<small>/ 次</small>` : '—', '单次成本最低', r.bestValue ? `BEST VALUE · ${esc(r.bestValue.it.name)}（已着 ${r.bestValue.it.wears} 次）` : 'BEST VALUE · 还没有足够记录']
+    [r.bestValue ? `${fmtPrice(Math.round(r.bestValue.cpw))}<small>/ 次</small>` : '—', '单次成本最低', r.bestValue ? `BEST VALUE · ${esc(r.bestValue.it.name)}（已着 ${r.bestValue.it.wears} 次，含洗护）` : 'BEST VALUE · 还没有足够记录']
   ].map(([v, cn, en]) => `<div class="an-econ-cell"><span>${cn}</span><b>${v}</b><em>${en}</em></div>`).join('');
+  const careNote = `本年洗护投入 ${fmtPrice(r.careThisYear)} · 全库累计 ${fmtPrice(r.careTotal)} · 单次着装成本 =（购买价 + 累计洗护投入）÷ 穿着次数`;
 
   const idleHtml = r.idle.length
     ? r.idle.slice(0, 3).map(({ it, s }) => `
@@ -272,6 +284,7 @@ function annualHtml(r) {
     <section class="an-sec">
       <div class="an-h"><h3>衣橱经济</h3><em>Value</em></div>
       <div class="an-econ">${econ}</div>
+      <p class="an-caption">${careNote}</p>
     </section>
 
     <section class="an-sec an-cols">

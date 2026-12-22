@@ -6,6 +6,15 @@
 
 /* ================= 14. 存档室（自动抠图 + 编目入藏） ================= */
 const labModal = $('#labModal');
+// 批量入藏中关闭存档室（未入藏）→ 保留队列但清掉 currentId，下次「继续」不会误删已处理照片。
+if (labModal) labModal.addEventListener('click', e => {
+  if (e.target === labModal || e.target.closest('[data-close]')) {
+    if (typeof pauseScanBatch === 'function' && typeof scanState !== 'undefined' && scanState.batch.active) {
+      pauseScanBatch();
+      toast('批量入藏已暂停 · 队列还在，回扫码窗点「继续下一件」接着入藏');
+    }
+  }
+});
 const compareEl = $('#compare'), compareAfterEl = $('#compareAfter');
 const labRawEl = $('#labRaw'), labCutEl = $('#labCut');
 const labStatusEl = $('#labStatus'), labEngineEl = $('#labEngine'), labMetaEl = $('#labMeta'), labMetaWrapEl = $('#labMetaWrap');
@@ -1559,4 +1568,6 @@ labFormEl.addEventListener('submit', e => {
   if (state.selected === it.id) renderLabel(it);
   selectItem(it.id, { scroll: true });
   toast(`N° ${pad(it.no)} 已纳入馆藏 · <b>${esc(it.name)}</b>${wishDone}`);
+  // 扫码批量入藏队列：当前这件入藏成功后自动载入下一张
+  if (typeof onBatchLabDone === 'function') onBatchLabDone(it);
 });

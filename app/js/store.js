@@ -7,7 +7,7 @@
 /* ================= 3. 运行时状态 ================= */
 let db = null;
 const mediaMap = Object.create(null); // 文件名 → dataURL（用户新增藏品成片）
-const state = { cat: CAT_FULL, room: ROOM_FULL, quick: null, q: '', sort: 'curated', selected: null, outfit: 0, appVersion: '0.6.2', aiBusy: false };
+const state = { cat: CAT_FULL, room: ROOM_FULL, quick: null, q: '', sort: 'curated', selected: null, outfit: 0, appVersion: '0.6.3', aiBusy: false };
 
 const getItem = id => (db ? db.items.find(i => i.id === id) : null);
 // 出藏（v0.2）：归档保留档案与日志，但不再出现在展厅、推荐、自定搭配与在藏统计中
@@ -234,7 +234,11 @@ function normalizeDb() {
     if (!Array.isArray(it.careLog)) it.careLog = [];
     it.careLog = it.careLog
       .filter(e => e && typeof e === 'object')
-      .map(e => ({ d: String(e.d || '').slice(0, 10), kind: String(e.kind || '护理').slice(0, 8), note: String(e.note || '').slice(0, 60) }))
+      .map(e => {
+        const rawCost = Number(e.cost);
+        const cost = Number.isFinite(rawCost) && rawCost > 0 ? Math.round(Math.min(rawCost, 100000) * 100) / 100 : 0;
+        return { d: String(e.d || '').slice(0, 10), kind: String(e.kind || '护理').slice(0, 8), note: String(e.note || '').slice(0, 60), cost };
+      })
       .slice(-40);
     // v0.3 多图档案：细节 / 洗标 / 小票
     if (!Array.isArray(it.extras)) it.extras = [];
