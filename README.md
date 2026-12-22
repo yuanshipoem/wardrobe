@@ -3,7 +3,7 @@
 > 把衣橱挂成一场私展的本地优先桌面软件。
 > **自动抠图 → 统一影调 → 编目收藏（品牌 / 材质 / 价格 / 多图档案）→ 洗护流转 → 今日着装（内置推荐 / AI 推荐 / 自定）→ 可编辑的穿着志 → 档案馆（编年 / 流转 / 洗护 / 预算与愿望清单）**，带独立设置页。
 
-![version](https://img.shields.io/badge/version-0.6.3-96764B)
+![version](https://img.shields.io/badge/version-0.6.4-96764B)
 ![platform](https://img.shields.io/badge/platform-Windows-191510)
 ![stack](https://img.shields.io/badge/stack-Tauri%202%20%2B%20Rust%20%2B%20vanilla%20JS-5E2027)
 ![license](https://img.shields.io/badge/license-MIT-857B6C)
@@ -33,21 +33,21 @@
 
 ## 1. 它是什么
 
-**衣橱 · MAISON WARDROBE**（`v0.6.3`）是一个 **Tauri 2 + Rust + 原生前端** 的 Windows 桌面软件，帮个人打理每天穿什么，并把衣橱当成一座私人博物馆来经营：
+**衣橱 · MAISON WARDROBE**（`v0.6.4`）是一个 **Tauri 2 + Rust + 原生前端** 的 Windows 桌面软件，帮个人打理每天穿什么，并把衣橱当成一座私人博物馆来经营：
 
 - **本地优先**：无账号、无遥测，数据只落在本机 `%APPDATA%\cn.atelier.wardrobe\`。
 - **端侧 AI 抠图**：默认内置 ISNet-general-use（int8，Apache-2.0）分割模型，纯离线推理、照片不上传；概率图经自适应分辨率精修链（RGB 引导滤波、BFS 边界带、颜色相似度采样、前景色去污染 v2）按原图分辨率成片。下载高清 fp32 模型（176 MB）后「端侧 AI」优先用它，实测比 int8 更快也更准；内置模型缺失 / 校验失败会自动从安装资源修复，仍不可用则回退内置纯 Rust 经典引擎并说明原因。成片附「成片体检」分与提示（标准档边界带概率熵偏高时自动补一次翻转复核，结果与精细档一致）；设置页可切换端侧 AI / 高清 fp32 / 基础引擎三档、下载 / 导入 / 移除模型；修边支持笔刷、相似区魔棒、按住看自动与一键恢复自动，并具备画布缩放平移、键盘快捷键与笔刷屏幕等效 px 提示。结果区提供一键重抠：可复用当前原片按「标准 / 精细 / 基础」三档或「重新检测」换档重算，不必回设置或重新上传；成片体检分偏低或引擎告警时直接在告警条给出「用精细档重抠」「进入修边」快捷动作。原本就是透明底的 PNG 直接沿用原 alpha。
 - **AI 可选**：可接入任意 OpenAI 兼容的第三方接口，内置 OpenCode Go 订阅 / OpenCode Models 按量、OpenAI、DeepSeek、通义、Kimi、智谱、硅基流动、OpenRouter、Ollama、LM Studio 等预设，也可用「自定义」填中转网关或自建服务；设置页可一键「获取模型」从接口拉取列表（标注是否可识图）。用于衣橱穿搭推荐与照片识图编目；不配置也能完整使用全部核心流程。
 - **天气自动**：经 Open-Meteo 拉取实时天气与城市地理编码，失败时自动降级为手填。
 
-### 当前状态（v0.6.3）
+### 当前状态（v0.6.4）
 
 | 项 | 状态 |
 |---|---|
 | 核心功能 | 展厅 / 展签（细节缩略条 + 灯箱）/ 今日着装 / 自定着装 / 存档室 / 编目（多图档案 + 洗护流程）/ 出藏流转 / 穿着志 / 编年日历 / 档案馆五分区（含洗护 / 入藏）/ 愿望清单与预算 / 备份恢复 / 设置 全部可用 |
 | 数据落盘 | 原子写入（临时文件 + 替换）+ 180ms 防抖；关闭窗口前 Rust 侧 `CloseRequested` 强制落盘 |
 | 备份 | 手动 / 每日首次启动自动备份，保留最近 7 份；备份列表一键恢复（结构校验 + 二次确认 + 恢复前自动留一份） |
-| 发布版 | 当前最新版本为 [v0.6.3 `wardrobe-v0.6.3-win-x64.zip`](https://github.com/yuanshipoem/wardrobe/releases/download/v0.6.3/wardrobe-v0.6.3-win-x64.zip)（Windows x64 免安装压缩包 75,188,062 字节，SHA-256 `e4cfd278a1d4b9d55442d92a1493787cfee14bfbdbca487ab8ae92dfd935ff65`，含 exe + 内置 ISNet int8 模型 + DirectML.dll；也可按 3.3 节本地构建） |
+| 发布版 | 当前最新版本为 [v0.6.4 `wardrobe-v0.6.4-win-x64.zip`](https://github.com/yuanshipoem/wardrobe/releases/download/v0.6.4/wardrobe-v0.6.4-win-x64.zip)（Windows x64 免安装压缩包 67,229,184 字节，SHA-256 `fda4f58ba7d2571a23e3ff7ced70300c2ccbed02b9136bfdc9f3272a4e96feca`，含 exe + 内置 ISNet int8 模型 + DirectML.dll；也可按 3.3 节本地构建） |
 | 测试 | Rust `cargo test --lib` 57/57；`cargo clippy --all-targets` 无警告；前端 `cd app && npm test` 18 套件全绿（单元 + 冒烟 + 回归 + v0.2 + v0.3 藏品深度 + 可访问性 + P1 / P2 / P3 / P4 / P5 / P6 / P7 / P8 / P9 / P10 / P11 / P12 守护 + 静态自检）；另有真实照片评测集基线 `real_bench`（30 level，候选 GT，含自动补算对照，§5.1） |
 | 安装包 | 发布版为免安装 zip（解压即用，保持 `models/` 与 exe 同目录）；仓库已配置 NSIS 目标，需自行执行 `cargo tauri build` 生成 |
 | 已知边界 | 见 [第 10 节](#10-说明与边界) |
@@ -64,7 +64,13 @@
 - **验证**：Rust `cargo test --offline` 57/57、`cargo clippy --all-targets` 无警告；前端 `npm test` 18 套件全绿（新增 `tests/p9.js` 18 项、`tests/p10.js` 14 项、`tests/p11.js` 20 项，可访问性门禁扩充提醒 / 年报 / 行囊 / 扫码及动态态），390px 窄屏无溢出；README 界面截图增至 12 张（新增提醒、年报、行囊、扫码传图）。
 - **升级兼容**：从 v0.6.1 升级直接覆盖 exe 即可（保留同目录 `DirectML.dll` 与 `models/`），旧版数据自动沿用；新增设置项均有默认值与清洗逻辑。
 
-### 本版更新（v0.6.3）· 洗护费用与扫码批量入藏
+### 本版更新（v0.6.4）· 窄窗导航布局修复
+
+- **非最大化窗口导航重叠修复**：此前把窗口宽度缩小（未最大化）时，顶栏导航文字会与右侧天气 / 提醒 / 设置等功能区重叠。现在 1440px 以下隐藏顶栏天气，1240px 以下顶栏自动切换为两行布局——第一行放品牌与右侧功能区（允许换行、收紧按钮间距），第二行放完整导航并支持横向滚动；1480px 默认尺寸仍保持原有单行布局。
+- **验证**：可访问性门禁新增 1400 / 1200 / 1000 / 840px 四档窗口的导航与右侧功能区矩形重叠断言，四档均为 0 处重叠、无横向溢出；Rust 57/57、前端 18 套件全绿。
+- **升级兼容**：纯前端样式修复，从 v0.6.3 升级直接覆盖 exe 即可（保留同目录 `DirectML.dll` 与 `models/`），旧数据自动沿用。
+
+### 上一版更新（v0.6.3）· 洗护费用与扫码批量入藏
 
 - **洗护费用**：编目 → 洗护流程「记一笔」可同时填写护理备注与干洗 / 修补费用（0 – 100000 元，保留 2 位小数，写入 `careLog[].cost`）；输入金额时即时预览计入后的单次着装成本，累计金额可展开查看笔数、合计与最近一笔；误删护理记录可在 5 秒内从 toast 撤销。展签「单次着装约」、档案馆「单次成本最低」与年报「衣橱经济」均按「购买价 + 累计洗护投入 ÷ 穿着次数」口径计算（附统一脚注），并展示累计洗护投入；洗护分区显示单笔与在藏累计费用，流转档案的「净回血率」按（回血 − 已出藏藏品洗护投入）÷ 已出藏原价计算。旧数据无 `cost` 自动补 0，完全兼容。
 - **扫码批量入藏**：手机上传页支持连拍 / 分批追加、缩略图点 × 移除与成功即清空已送达项（新缩略图加载后才释放旧预览 URL，避免破图）；电脑端收件箱新增「批量入藏」，把照片排队依次送入存档室抠图与编目，存档室顶部显示「第 N / M 件」迷你进度条，每完成一件提示下一件名称并自动清理对应收件箱照片，中途关闭存档室会明确提示「批量已暂停」并可在扫码窗继续或退出；批量中点单张「入藏」自动退出批量，单张读取失败则跳过并在结束时汇总。照片仍只经本机局域网，不经过外部服务器。
@@ -145,7 +151,7 @@ git clone https://github.com/yuanshipoem/wardrobe.git
 cd wardrobe
 ```
 
-仓库已用 `.gitignore` 排除 `src-tauri/target/`（约 12 GB 构建缓存）与 `.workbuddy/`（本地工作记录）。当前最新版本为 [v0.6.3 Release](https://github.com/yuanshipoem/wardrobe/releases/tag/v0.6.3)（免安装 zip，解压即用），历史版本见 [Releases](https://github.com/yuanshipoem/wardrobe/releases)。
+仓库已用 `.gitignore` 排除 `src-tauri/target/`（约 12 GB 构建缓存）与 `.workbuddy/`（本地工作记录）。当前最新版本为 [v0.6.4 Release](https://github.com/yuanshipoem/wardrobe/releases/tag/v0.6.4)（免安装 zip，解压即用），历史版本见 [Releases](https://github.com/yuanshipoem/wardrobe/releases)。
 
 ### 3.3 从源码构建
 
@@ -501,7 +507,7 @@ npm run serve       # 起静态服务器（与 python -m http.server 8765 等价
 
 环境变量：`CHROME_PATH` 指定 Chrome / Edge 可执行文件（默认自动探测 Windows / macOS / Linux 常见路径）；`TEST_PORT` 改测试端口（单独运行某测试时默认 8765，`npm test` 全跑时为各套件分配 8771 / 8772 / 8774 / 8775 / 8773 / 8776 / 8777 / 8778 / 8779 / 8780 / 8781 / 8782 / 8783 / 8784 / 8785 / 8786 / 8787 避免端口冲突）。
 
-> 当前最新版本为 [v0.6.3 Release](https://github.com/yuanshipoem/wardrobe/releases/tag/v0.6.3)，可下载 `wardrobe-v0.6.3-win-x64.zip`（Windows x64，解压即用，内置 ISNet int8 模型）；也可按 3.3 节从源码构建。双击运行，数据全部保存在本机。
+> 当前最新版本为 [v0.6.4 Release](https://github.com/yuanshipoem/wardrobe/releases/tag/v0.6.4)，可下载 `wardrobe-v0.6.4-win-x64.zip`（Windows x64，解压即用，内置 ISNet int8 模型）；也可按 3.3 节从源码构建。双击运行，数据全部保存在本机。
 
 > 这些是浏览器预览模式下的回归，覆盖渲染与交互逻辑；桌面专属能力（真实抠图引擎、无边框窗口、Tauri 命令）由 `cargo test` 与打包后的手动冒烟覆盖。
 

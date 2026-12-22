@@ -338,10 +338,29 @@ const SCAN = function () {
     await page.waitForTimeout(400);
     assert.ok(submitSpot, '存档室的「纳入馆藏」按钮应始终悬浮可见可点，不被新字段挤出视口');
 
+    // 非最大化窗口：导航栏文字不得与右侧功能区重叠（四档窗口宽度）
+    for (const width of [1400, 1200, 1000, 840]) {
+      await page.setViewportSize({ width, height: 680 });
+      await page.waitForTimeout(350);
+      const overlap = await page.evaluate(() => {
+        const box = e => { const q = e.getBoundingClientRect(); return { x: q.x, r: q.right, y: q.y, bt: q.bottom }; };
+        const navs = [...document.querySelectorAll('.nav-btn')].map(box);
+        const rights = [...document.querySelectorAll('.head-right > *')].filter(e => getComputedStyle(e).display !== 'none').map(box);
+        const bad = [];
+        for (const n of navs) for (const q of rights) {
+          if (n.r > q.x + 0.5 && n.x < q.r - 0.5 && n.bt > q.y + 0.5 && n.y < q.bt - 0.5) bad.push(1);
+        }
+        return bad.length;
+      });
+      assert.strictEqual(overlap, 0, `${width}px 窗口下导航栏与右侧功能区重叠`);
+    }
+    await page.setViewportSize({ width: 1480, height: 930 });
+    await page.waitForTimeout(250);
+
     assert.strictEqual(allSmall.length, 0, `存在 ${allSmall.length} 处 <10px 文字`);
     assert.strictEqual(allBad.length, 0, `存在 ${allBad.length} 处对比度不足`);
     assert.strictEqual(errors.length, 0, '页面异常：' + errors.slice(0, 3).join(' | '));
-    console.log('  ✓ 各视图无 <10px 字号、对比度全部达 AA、存档室提交键首屏可达、无页面异常');
+    console.log('  ✓ 各视图无 <10px 字号、对比度全部达 AA、存档室提交键首屏可达、窄窗导航无重叠、无页面异常');
     console.log('\na11y: 全部通过');
   } finally {
     await close();
