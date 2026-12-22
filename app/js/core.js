@@ -60,7 +60,7 @@ const MAX_UPLOAD = 40 * 1024 * 1024;
 const WASH_LABELS = { clean: '在藏', toWash: '待洗', atCleaner: '送洗中' };
 const WASH_ORDER = ['clean', 'toWash', 'atCleaner'];
 // 细节图类型：细节 / 洗标 / 小票
-const EXTRA_KINDS = [['detail', '细节', 'Detail'], ['label', '洗标', 'Care Label'], ['receipt', '小票', 'Receipt']];
+const EXTRA_KINDS = [['detail', '细节', 'Detail'], ['label', '洗标', 'Care Label'], ['receipt', '小票', 'Receipt'], ['order', '订单', 'Order']];
 const EXTRA_LABEL = EXTRA_KINDS.reduce((m, [k, cn]) => { m[k] = cn; return m; }, {});
 const EXTRA_KIND_BY_LABEL = EXTRA_KINDS.reduce((m, [k, cn, en]) => { m[cn] = k; m[en] = k; return m; }, {});
 // 色彩缺口分析用的色系（按中文颜色名归类，纯本地规则）
@@ -96,6 +96,32 @@ function itemYearKey(it) {
   if (ym) return ym.slice(0, 4);
   const m = String((it && it.acquired) || '').match(/^(\d{4})/);
   return m ? m[1] : '';
+}
+// 入藏日期（YYYY-MM-DD）：优先 addedAt，其次 acquired（YYYY.MM 取当月 1 日）
+function itemAddedIso(it) {
+  if (!it) return '';
+  const ad = String(it.addedAt || '').match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+  if (ad) return `${ad[1]}-${pad(Number(ad[2]))}-${pad(Number(ad[3]))}`;
+  const acq = String(it.acquired || '').trim().match(/^(\d{4})[.\-/](\d{1,2})/);
+  if (acq) return `${acq[1]}-${pad(Number(acq[2]))}-01`;
+  const y = String(it.acquired || '').match(/^(\d{4})/);
+  return y ? `${y[1]}-01-01` : '';
+}
+// 闲置判定（提醒中心与年度报告共用）：在藏、非换季箱，且距上次穿着 ≥ 90 天；
+// 从未穿过则自入藏日起算（新入藏不足 90 天不算闲置），也需满 90 天。
+// 返回 { days, sinceIso, never } 或 null。
+const IDLE_DAYS = 90;
+function idleStateOf(it) {
+  if (!it || it.status === 'out' || it.room === '换季箱') return null;
+  if (it.lastFull) {
+    const d = daysSince(it.lastFull);
+    return d >= IDLE_DAYS ? { days: d, sinceIso: it.lastFull, never: false } : null;
+  }
+  if ((Number(it.wears) || 0) > 0) return null;
+  const added = itemAddedIso(it);
+  if (!added || added > TODAY_ISO) return null;
+  const d = daysSince(added);
+  return d >= IDLE_DAYS ? { days: d, sinceIso: added, never: true } : null;
 }
 
 /* ================= 1. 小工具 ================= */

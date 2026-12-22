@@ -7,7 +7,7 @@
 /* ================= 3. 运行时状态 ================= */
 let db = null;
 const mediaMap = Object.create(null); // 文件名 → dataURL（用户新增藏品成片）
-const state = { cat: CAT_FULL, room: ROOM_FULL, quick: null, q: '', sort: 'curated', selected: null, outfit: 0, appVersion: '0.6.1', aiBusy: false };
+const state = { cat: CAT_FULL, room: ROOM_FULL, quick: null, q: '', sort: 'curated', selected: null, outfit: 0, appVersion: '0.6.2', aiBusy: false };
 
 const getItem = id => (db ? db.items.find(i => i.id === id) : null);
 // 出藏（v0.2）：归档保留档案与日志，但不再出现在展厅、推荐、自定搭配与在藏统计中
@@ -122,6 +122,8 @@ if (IS_TAURI) {
 }
 function saveDb() {
   dirty = true;
+  // 任何数据改动都可能影响闲置 / 洗护提醒，即时刷新顶部提醒数
+  if (typeof renderReminderBadge === 'function') renderReminderBadge();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(flushSave, 180);
 }
@@ -171,6 +173,40 @@ function normalizeDb() {
   if (s.ai.baseUrl == null) s.ai.baseUrl = '';
   if (s.ai.apiKey == null) s.ai.apiKey = '';
   if (s.ai.model == null) s.ai.model = 'gpt-4o-mini';
+  // 旅行打包清单（v0.6.2）：每个行程保存条件与逐件勾选状态
+  if (!Array.isArray(s.trips)) s.trips = [];
+  s.trips = s.trips
+    .filter(t => t && typeof t === 'object')
+    .map((t, i) => {
+      const start = /^\d{4}-\d{2}-\d{2}$/.test(String(t.start || '')) ? String(t.start) : TODAY_ISO;
+      const end = /^\d{4}-\d{2}-\d{2}$/.test(String(t.end || '')) && t.end >= start ? String(t.end) : start;
+      const rawItems = Array.isArray(t.items) ? t.items : [];
+      const seen = new Set();
+      const items = rawItems.filter(x => x && typeof x === 'object')
+        .map(x => {
+          const custom = !!x.custom && !!String(x.name || '').trim();
+          const id = custom ? '' : String(x.id || '').slice(0, 64);
+          const key = custom ? 'custom:' + String(x.name).trim() : id;
+          if (!key || seen.has(key)) return null;
+          seen.add(key);
+          return {
+            id, custom, name: custom ? String(x.name).trim().slice(0, 24) : '',
+            cat: String(x.cat || '上装').slice(0, 12),
+            qty: Math.max(1, Math.min(20, Math.round(Number(x.qty) || 1))),
+            packed: !!x.packed
+          };
+        }).filter(Boolean).slice(0, 200);
+      return {
+        id: String(t.id || ('trip-' + i)),
+        name: String(t.name || ('行囊 ' + (i + 1))).trim().slice(0, 24) || ('行囊 ' + (i + 1)),
+        start, end, days: 1,
+        temp: Math.max(-30, Math.min(50, Math.round(Number(t.temp) || 12))),
+        scene: ['休闲', '商务', '度假', '正式'].includes(t.scene) ? t.scene : '休闲',
+        note: String(t.note || '').slice(0, 60),
+        items, createdAt: String(t.createdAt || TODAY_ISO).slice(0, 10)
+      };
+    }).slice(-30);
+  s.trips.forEach(t => { t.days = Math.max(1, Math.min(30, Math.round((Date.parse(t.end + 'T00:00:00') - Date.parse(t.start + 'T00:00:00')) / 86400000) + 1)); });
   db.items.forEach((it, idx) => {
     if (it.no == null) it.no = idx + 1;
     if (!it.name) it.name = '未命名藏品';

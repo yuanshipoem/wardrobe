@@ -35,6 +35,35 @@ function aiModelsUrl(baseUrl) {
   if (/\/inference(\/go)?$/.test(base)) return base + '/v1/models';
   return base + '/models';
 }
+const AI_CATALOGUE_SYSTEM = '你是资深服装编目师。第一张图片是衣物主体照片，随后可能附有凭证图（洗标/材质牌、购买页面截图、小票/订单）。请以「凭证上读到的事实」优先于「从主体照片猜测」，只依据可见信息推断，不要编造看不出的品牌或价格。同一字段有冲突时，实付价格优先于标价，并同时保留两者。严格只输出一个 JSON 对象，不要任何解释文字或代码块标记，格式为：{"name":"简洁中文名称","brand":"品牌，读不到留空","cat":"外套/针织/上装/下装/连衣裙/鞋履/配饰 之一","material":"简短材质，如 羊毛 95% 氨纶 5%","materialDetail":"成分与工艺，来自洗标时写全面料/里料/填充，80字内","color":"中文颜色名","hex":"#RRGGBB","price":数字,"listPrice":数字,"paidPrice":数字,"seasons":"四季/春秋/秋冬/春夏 之一","en":"英文名可留空","acquired":"YYYY.MM 或留空","boughtAt":"渠道/店铺或留空","care":"洗标转译的洗护要点，如 仅限干洗 · 不可漂白，或留空","sources":{"字段名":"main|label|shop|receipt"},"uncertain":["读不准的字段名"]}。sources 只为有值的字段标注来源：name/brand/cat/material/materialDetail/color/price/seasons/acquired/boughtAt/care；主体照片推断填 main，读自洗标填 label，读自购买页填 shop，读自小票填 receipt。price 为最终采用的价格纯数字；listPrice 为页面标价（未知填0）；paidPrice 为实付或小票金额（未知填0）。uncertain 列出把握不足的字段名，没有就给空数组。cat 与 seasons 必须是给定选项之一；价格纯数字不要带货币符号。';
+const AI_EV_LABEL = { label: '洗标 / 材质牌', shop: '购买页面截图', receipt: '小票 / 订单' };
+function catalogueNum(x) {
+  const n = Number(String(x == null ? '' : x).replace(/[¥￥,\s]/g, ''));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+function normalizeCatalogueOut(out) {
+  const o = out && typeof out === 'object' ? out : {};
+  const str = k => (o[k] == null ? '' : String(o[k]).trim());
+  const listPrice = catalogueNum(o.listPrice), paidPrice = catalogueNum(o.paidPrice);
+  let price = catalogueNum(o.price);
+  if (!price) price = paidPrice || listPrice;
+  const sources = {};
+  const rawSrc = o.sources && typeof o.sources === 'object' ? o.sources : {};
+  ['name','brand','cat','material','materialDetail','color','price','seasons','acquired','boughtAt','care'].forEach(k => {
+    const v = String(rawSrc[k] || '').trim();
+    if (AI_EV_LABEL[v] || v === 'main') sources[k] = v;
+  });
+  const uncertain = Array.isArray(o.uncertain) ? [...new Set(o.uncertain.filter(x => typeof x === 'string').map(x => x.trim()).filter(Boolean))].slice(0, 12) : [];
+  return {
+    name: str('name'), brand: str('brand'), cat: str('cat'),
+    material: str('material'), materialDetail: str('materialDetail'),
+    color: str('color'), hex: str('hex'), price,
+    listPrice, paidPrice,
+    seasons: str('seasons'), en: str('en'),
+    acquired: str('acquired'), boughtAt: str('boughtAt'), care: str('care'),
+    sources, uncertain
+  };
+}
 function aiHeaders(url, apiKey, json) {
   const headers = {};
   if (json) headers['Content-Type'] = 'application/json';
@@ -117,7 +146,8 @@ const api = IS_TAURI ? {
     baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, context: cfg.context, sessionId: AI_SESSION_ID
   }),
   aiCatalogue: cfg => TAURI.core.invoke('ai_catalogue', {
-    baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, image: cfg.image, sessionId: AI_SESSION_ID
+    baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, image: cfg.image,
+    evidence: Array.isArray(cfg.evidence) ? cfg.evidence : [], sessionId: AI_SESSION_ID
   }),
   aiModels: cfg => TAURI.core.invoke('ai_models', {
     baseUrl: cfg.baseUrl, apiKey: cfg.apiKey
@@ -125,7 +155,12 @@ const api = IS_TAURI ? {
   cutoutModels: () => TAURI.core.invoke('cutout_models'),
   cutoutDownloadModel: id => TAURI.core.invoke('cutout_download_model', { id }),
   cutoutImportModel: (id, dataB64) => TAURI.core.invoke('cutout_import_model', { id, dataB64 }),
-  cutoutRemoveModel: id => TAURI.core.invoke('cutout_remove_model', { id })
+  cutoutRemoveModel: id => TAURI.core.invoke('cutout_remove_model', { id }),
+  scanStart: () => TAURI.core.invoke('scan_start'),
+  scanStatus: () => TAURI.core.invoke('scan_status'),
+  scanGet: id => TAURI.core.invoke('scan_get', { id }),
+  scanDelete: id => TAURI.core.invoke('scan_delete', { id }),
+  scanStop: () => TAURI.core.invoke('scan_stop')
 } : {
   bootstrap: browserBootstrap,
   async saveDb(db) { try { localStorage.setItem(LS_DB, JSON.stringify(db)); } catch (_) { /* ignore quota */ } },
@@ -159,7 +194,7 @@ const api = IS_TAURI ? {
   },
   async deleteMedia() { /* noop */ },
   async revealData() { return '浏览器预览模式：数据保存在 localStorage'; },
-  async appVersion() { return '0.6.1'; },
+  async appVersion() { return '0.6.2'; },
   async cutoutModels() { return []; },
   async cutoutDownloadModel() { throw new Error('预览模式不支持模型下载，请用桌面版'); },
   async cutoutImportModel() { throw new Error('预览模式不支持模型导入，请用桌面版'); },
@@ -215,46 +250,35 @@ const api = IS_TAURI ? {
   },
   async aiCatalogue(cfg) {
     const url = aiChatUrl(cfg.baseUrl);
-    const system = '你是资深服装编目师。请仔细观察图片里的这件衣物，只依据可见信息推断，不要编造看不出的品牌。严格只输出一个 JSON 对象，不要任何解释文字或代码块标记，格式为：{"name":"简洁中文名称","brand":"认不出则留空","cat":"外套/针织/上装/下装/连衣裙/鞋履/配饰 之一","material":"简短材质","materialDetail":"成分与工艺详细描述","color":"中文颜色名","hex":"#RRGGBB","price":数字估值,"seasons":"四季/春秋/秋冬/春夏 之一","en":"英文名可留空"}。cat 与 seasons 必须是给定选项之一；price 为纯数字。';
     const headers = aiHeaders(url, cfg.apiKey, true);
+    const content = [{ type: 'text', text: '请识别主图中的衣物，并结合随附凭证输出编目 JSON。' }, { type: 'image_url', image_url: { url: cfg.image } }];
+    (Array.isArray(cfg.evidence) ? cfg.evidence : []).slice(0, 3).forEach(ev => {
+      const label = AI_EV_LABEL[ev && ev.slot];
+      if (!label || !ev.image) return;
+      content.push({ type: 'text', text: `凭证图（${label}）· slot=${ev.slot}，请优先读取其中可核对的信息：` });
+      content.push({ type: 'image_url', image_url: { url: ev.image } });
+    });
     let resp, text;
     try {
       resp = await fetch(url, {
         method: 'POST', headers,
-        body: JSON.stringify({
-          model: cfg.model,
-          messages: [
-            { role: 'system', content: system },
-            { role: 'user', content: [
-              { type: 'text', text: '请识别图中衣物并输出编目 JSON。' },
-              { type: 'image_url', image_url: { url: cfg.image } }
-            ]}
-          ],
-          temperature: 0.2, stream: false
-        })
+        body: JSON.stringify({ model: cfg.model, messages: [{ role: 'system', content: AI_CATALOGUE_SYSTEM }, { role: 'user', content }], temperature: 0.2, stream: false })
       });
       text = await resp.text();
     } catch (e) {
       throw new Error('浏览器直接请求 AI 接口被拦截（跨域限制），请在桌面版中使用');
     }
     if (!resp.ok) throw new Error('AI 服务返回 ' + resp.status + '：' + text.slice(0, 180));
-    let content = text;
+    let contentText = text;
     try {
       const env = JSON.parse(text);
       const c = env && env.choices && env.choices[0] && env.choices[0].message && env.choices[0].message.content;
-      if (c) content = c;
+      if (c) contentText = c;
     } catch (_) { /* 纯文本 JSON */ }
-    let inner = String(content).trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+    let inner = String(contentText).trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
     const a = inner.indexOf('{'), b = inner.lastIndexOf('}');
     inner = inner.slice(a, b + 1);
-    const out = JSON.parse(inner);
-    const str = k => (out[k] == null ? '' : String(out[k]).trim());
-    return {
-      name: str('name'), brand: str('brand'), cat: str('cat'),
-      material: str('material'), materialDetail: str('materialDetail'),
-      color: str('color'), hex: str('hex'),
-      price: Math.max(0, Number(out.price) || 0), seasons: str('seasons'), en: str('en')
-    };
+    return normalizeCatalogueOut(JSON.parse(inner));
   },
   // 浏览器预览读模型列表：与桌面端同样推导地址；跨域被拦时给出可操作的提示
   async aiModels(cfg) {
@@ -337,5 +361,26 @@ const api = IS_TAURI ? {
     const copy = JSON.parse(JSON.stringify(next));
     try { localStorage.setItem(LS_DB, JSON.stringify(copy)); } catch (_) { /* ignore quota */ }
     return copy;
+  },
+  // 浏览器预览模式没有本机网络服务：用内存收件箱模拟整个「扫码 → 收图 → 送入存档室」流程，
+  // 界面会明确标注预览态；真实局域网直传仅在桌面版启用。
+  async scanStart() {
+    return { active: true, supported: true, preview: true, url: location.origin + '/scan-preview', token: 'preview', ip: '127.0.0.1', port: Number(location.port) || 80, received: previewScanInbox.length, ids: previewScanInbox.map(x => x.id) };
+  },
+  async scanStatus() {
+    return { active: true, supported: true, preview: true, url: location.origin + '/scan-preview', token: 'preview', ip: '127.0.0.1', port: Number(location.port) || 80, received: previewScanInbox.length, ids: previewScanInbox.map(x => x.id) };
+  },
+  async scanGet(id) {
+    const x = previewScanInbox.find(v => v.id === id);
+    if (!x) throw new Error('找不到这张照片');
+    return x;
+  },
+  async scanDelete(id) {
+    const i = previewScanInbox.findIndex(v => v.id === id);
+    if (i >= 0) previewScanInbox.splice(i, 1);
+  },
+  async scanStop() {
+    return { active: false, supported: true, preview: true, url: '', token: '', ip: '', port: 0, received: 0 };
   }
 };
+const previewScanInbox = [];

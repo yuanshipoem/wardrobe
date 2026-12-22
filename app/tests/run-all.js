@@ -21,7 +21,10 @@ const suites = [
   { file: 'p5.js', needsBrowser: true, port: 8780 },
   { file: 'p6.js', needsBrowser: true, port: 8781 },
   { file: 'p7.js', needsBrowser: true, port: 8782 },
-  { file: 'p8.js', needsBrowser: true, port: 8783 }
+  { file: 'p8.js', needsBrowser: true, port: 8783 },
+  { file: 'p9.js', needsBrowser: true, port: 8784 },
+  { file: 'p10.js', needsBrowser: true, port: 8785 },
+  { file: 'p11.js', needsBrowser: true, port: 8786 }
 ];
 let failed = 0;
 const hasDeps = (() => { try { require.resolve('playwright-core'); return true; } catch (_) { return false; } })();
@@ -57,8 +60,8 @@ function staticChecks() {
   for (const id of ['openSettings', 'openLabTop', 'setModal', 'archModal', 'journalModal', 'styleModal']) {
     if (!html.includes(`id="${id}"`)) problems.push(`index.html 缺少关键节点：${id}`);
   }
-  // 每个用 $('#xxx') 取用的 id 都应真实存在于 index.html（防止改名漏改）
-  const htmlIds = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
+  // 每个用 $('#xxx') 取用的 id 都应真实存在于静态页面或动态模板中（防止改名漏改）
+  const htmlIds = new Set([...`${html}\n${js}`.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
   const missing = [...new Set([...js.matchAll(/\$\(['"]#([A-Za-z0-9_-]+)['"]\)/g)].map(m => m[1]))].filter(id => !htmlIds.has(id));
   if (missing.length) problems.push(`前端脚本引用了不存在的 id：${missing.join(', ')}`);
   return problems;

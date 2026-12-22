@@ -34,7 +34,7 @@ async function makePng(page, color) {
       state: window.__wardrobe.state.appVersion,
       about: document.querySelector('#aboutVer').textContent
     }));
-    check('版本号显示 v0.6.1', /0\.6\.1/.test(ver.foot) && ver.state === '0.6.1' && /0\.6\.1/.test(ver.about), ver);
+    check('版本号显示 v0.6.2', /0\.6\.2/.test(ver.foot) && ver.state === '0.6.2' && /0\.6\.2/.test(ver.about), ver);
 
     const dates = await page.evaluate(() => ({
       today: TODAY_ISO,
@@ -76,7 +76,7 @@ async function makePng(page, color) {
       extrasEmpty: (document.querySelector('#edExtras').textContent || '').includes('还没有细节图'),
       kinds: document.querySelectorAll('#edExtraKind [data-eekind]').length
     }));
-    check('编目含洗护流程与细节档案（默认在藏 / 空态）', editInit.cleanActive === 'clean' && editInit.datesHidden && editInit.extrasEmpty && editInit.kinds === 3, editInit);
+    check('编目含洗护流程与细节档案（默认在藏 / 空态，细节 / 洗标 / 小票 / 订单四类）', editInit.cleanActive === 'clean' && editInit.datesHidden && editInit.extrasEmpty && editInit.kinds === 4, editInit);
 
     await page.locator('#edExtraKind [data-eekind="label"]').click();
     const png1 = await makePng(page, '#7A1F2B');

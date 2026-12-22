@@ -240,6 +240,33 @@ const { open } = require('./harness');
     check('aiRecommend 请求 OpenCode Go：带会话头与 Bearer，解析围栏 JSON', r1 && r1.url === 'https://opencode.ai/inference/go/openai/v1/chat/completions' && r1.headers['x-opencode-session'] === reqs.sess && r1.headers.Authorization === 'Bearer oc_sk_live' && r1.body.model === 'kimi-k3' && reqs.rec && reqs.rec.ids.join(',') === 'i1,i2' && reqs.rec.title === '测试标题', { r1, rec: reqs.rec });
     check('aiCatalogue 复用同一接口配置并归一化字段', r2 && r2.headers['x-opencode-session'] === reqs.sess && r2.body.model === 'kimi-k3' && reqs.cat && reqs.cat.name === '驼色大衣' && reqs.cat.price === 3200 && reqs.cat.seasons === '秋冬', { r2: r2 && { url: r2.url, model: r2.body && r2.body.model }, cat: reqs.cat });
 
+    // 凭证槽：多图消息 + 来源 / 低置信 / 标价与实付归一化
+    const evReq = await page.evaluate(async () => {
+      const origFetch = window.fetch;
+      let body = null;
+      window.fetch = async (url, opts) => {
+        body = JSON.parse(opts.body);
+        return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { content: JSON.stringify({
+          name: '白色羊毛开衫', brand: 'COS', price: 0, listPrice: '1,299', paidPrice: '¥899',
+          acquired: '2026.11', boughtAt: '天猫旗舰店', care: '仅限干洗 · 不可漂白',
+          sources: { brand: 'shop', material: 'label', price: 'shop', bogus: 'label' }, uncertain: ['price', 3]
+        }) } }] }) };
+      };
+      let cat = null;
+      try {
+        cat = await api.aiCatalogue({
+          baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-x', model: 'vision-1', image: 'data:image/png;base64,AAAA',
+          evidence: [{ slot: 'label', image: 'data:image/png;base64,BBBB' }, { slot: 'shop', image: 'data:image/png;base64,CCCC' }]
+        });
+      } finally { window.fetch = origFetch; }
+      return { body, cat };
+    });
+    const evMsg = evReq.body && evReq.body.messages && evReq.body.messages[1] && evReq.body.messages[1].content;
+    const evImgs = Array.isArray(evMsg) ? evMsg.filter(x => x.type === 'image_url') : [];
+    const evTxt = Array.isArray(evMsg) ? evMsg.filter(x => x.type === 'text').map(x => x.text).join('\n') : '';
+    check('aiCatalogue 带凭证：单条 user 消息内主图 + 2 张凭证，并标注凭证类型', Array.isArray(evMsg) && evImgs.length === 3 && evImgs[0].image_url.url === 'data:image/png;base64,AAAA' && /洗标/.test(evTxt) && /购买页面/.test(evTxt) && /系统提示/.test(evReq.body.messages[0].role === 'system' ? '系统提示' : ''), { msgCount: Array.isArray(evMsg) ? evMsg.length : evMsg });
+    check('aiCatalogue 凭证结果归一化：实付优先、来源白名单、uncertain 清洗', evReq.cat && evReq.cat.price === 899 && evReq.cat.listPrice === 1299 && evReq.cat.paidPrice === 899 && evReq.cat.acquired === '2026.11' && evReq.cat.boughtAt === '天猫旗舰店' && evReq.cat.care === '仅限干洗 · 不可漂白' && evReq.cat.sources.brand === 'shop' && evReq.cat.sources.material === 'label' && !('bogus' in evReq.cat.sources) && evReq.cat.uncertain.join(',') === 'price', evReq.cat);
+
     // 浏览器端获取模型列表：OpenAI 兼容 data 数组，过滤非对话模型
     const list = await page.evaluate(async () => {
       const origFetch = window.fetch;

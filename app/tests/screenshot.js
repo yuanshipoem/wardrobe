@@ -1,6 +1,6 @@
 /**
  * 生成 README 用界面截图（无头 Chrome，1480×930）
- * 运行：cd app && node tests/screenshot.js → 输出到 ../docs/screenshots/*.png
+ * 运行：cd app && node tests/screenshot.js → 输出到 ../docs/screenshots/*.jpg
  * 说明：截图取自浏览器预览模式（与桌面版共用前端，数据落在 localStorage）。
  */
 const path = require('path');
@@ -12,35 +12,55 @@ const { open } = require('./harness');
   fs.mkdirSync(out, { recursive: true });
   const { page, errors, close } = await open({ viewport: { width: 1480, height: 930 } });
   const shot = async name => {
-    await page.screenshot({ path: path.join(out, name) });
+    await page.screenshot({ path: path.join(out, name), type: 'jpeg', quality: 88 });
     console.log('saved', name);
   };
   try {
     await page.waitForTimeout(6500); // 等首启示例提示消失
-    await shot('01-look.png');
+    await shot('01-look.jpg');
     await page.locator('[data-nav="hall"]').click();
     await page.waitForTimeout(700);
-    await shot('02-hall.png');
+    await shot('02-hall.jpg');
     await page.locator('[data-nav="lab"]').click();
     await page.waitForTimeout(900);
     await page.locator('#tryDemo').click();
     await page.waitForTimeout(3200);
-    await shot('03-lab.png');
+    await shot('03-lab.jpg');
     await page.locator('#labRetouchToggle').click();
     await page.waitForTimeout(900);
-    await shot('04-retouch.png');
+    await shot('04-retouch.jpg');
     await page.locator('#labModal [data-close]').first().click();
     await page.waitForTimeout(500);
     await page.locator('[data-nav="archive"]').click();
     await page.waitForTimeout(900);
-    await shot('05-archive.png');
+    await shot('05-archive.jpg');
     await page.locator('#archModal [data-close]').first().click();
     await page.waitForTimeout(400);
     await page.locator('#openSettings').click();
     await page.waitForTimeout(900);
     await page.locator('#setCutoutSec').scrollIntoViewIfNeeded();
     await page.waitForTimeout(400);
-    await shot('06-settings.png');
+    await shot('06-settings.jpg');
+    await page.locator('#setModal [data-close]').first().click();
+    await page.waitForTimeout(400);
+    await page.locator('#openReminders').click();
+    await page.waitForTimeout(500);
+    await shot('07-reminders.jpg');
+    await page.locator('#remindersModal [data-close]').first().click();
+    await page.waitForTimeout(400);
+    await page.locator('#openAnnual').click();
+    await page.waitForTimeout(500);
+    await shot('08-annual.jpg');
+    await page.locator('#annualModal [data-close]').first().click();
+    await page.waitForTimeout(400);
+    await page.locator('#openTrip').click();
+    await page.waitForTimeout(600);
+    await shot('09-trip.jpg');
+    await page.locator('#tripModal [data-close]').first().click();
+    await page.waitForTimeout(400);
+    await page.locator('#openScan').click();
+    await page.waitForTimeout(700);
+    await shot('10-scan.jpg');
     if (errors.length) { console.error('页面异常:', errors); process.exitCode = 1; }
   } finally {
     await close();

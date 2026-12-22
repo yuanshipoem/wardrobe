@@ -27,9 +27,20 @@ const labRetouchUndoEl = $('#labRetouchUndo'), labRetouchResetEl = $('#labRetouc
 const labRetouchCv = $('#labRetouchCv');
 const labReprocessModesEl = $('#labReprocessModes'), labRedetectEl = $('#labRedetect'), labReprocessHintEl = $('#labReprocessHint');
 const labMetaActsEl = $('#labMetaActs');
+const evSlotsEl = $('#evSlots'), evHintEl = $('#evHint'), labPricePickEl = $('#labPricePick');
+const EV_DEFS = [
+  { key: 'label', title: '洗标 / 材质牌', extra: 'label', srcLabel: '洗标' },
+  { key: 'shop', title: '购买页面', extra: 'order', srcLabel: '购买页' },
+  { key: 'receipt', title: '小票 / 订单', extra: 'receipt', srcLabel: '小票' }
+];
+const EV_SRC_TEXT = { main: '原片', label: '洗标', shop: '购买页', receipt: '小票' };
+const AI_FIELD_IDS = { name: 'labName', brand: 'labBrand', material: 'labMaterial', materialDetail: 'labDetail', price: 'labPrice', acquired: 'labAcquired', boughtAt: 'labBought', care: 'labCare' };
+const AI_SRC_IDS = { name: 'srcName', brand: 'srcBrand', material: 'srcMaterial', materialDetail: 'srcDetail', price: 'srcPrice', acquired: 'srcAcquired', boughtAt: 'srcBought', care: 'srcCare' };
 
-const lab = { tone: 'none', bg: '#D9DEE2', bgName: '烟蓝', cat: '外套', season: '秋冬', room: ROOMS[0], processing: false, result: null, error: '', aiBusy: false, aiDone: false, extraKind: 'detail', extras: [], extraBusy: false, wishId: '', reTier: '', reprocessArm: null, reprocessTimer: null };
+const lab = { tone: 'none', bg: '#D9DEE2', bgName: '烟蓝', cat: '外套', season: '秋冬', room: ROOMS[0], processing: false, result: null, error: '', aiBusy: false, aiDone: false, extraKind: 'detail', extras: [], extraBusy: false, wishId: '', reTier: '', reprocessArm: null, reprocessTimer: null,
+  evidence: { label: null, shop: null, receipt: null }, evBusy: '', aiSources: {}, aiUncertain: [], priceOpts: { list: 0, paid: 0 } };
 let compareP = 52, draggingCompare = false, labEnAutofill = '';
+let labAiFilled = new Set(), labManualFields = new Set();
 
 /* —— 修边状态：rtActive 是否在修边；rtMode 擦除/恢复/魔棒；rtEdge 软/硬；rtStack 撤销栈（按字节限额） —— */
 const rt = {
@@ -142,10 +153,16 @@ function updateLabView() {
   labAiBtnEl.disabled = !aiReady;
   labAiBtnEl.classList.toggle('is-busy', lab.aiBusy);
   labAiBtnEl.classList.toggle('is-done', lab.aiDone);
-  labAiLabelEl.textContent = lab.aiBusy ? 'AI 正在识别…' : (lab.aiDone ? '重新识别编目' : 'AI 辅助识别编目');
+  const evCount = EV_DEFS.filter(d => lab.evidence[d.key]).length;
+  labAiLabelEl.textContent = lab.aiBusy ? 'AI 正在识别…' : (lab.aiDone ? '重新识别编目' : (evCount ? 'AI 识别衣物与凭证' : 'AI 辅助识别编目'));
   labAiBtnEl.title = (ai && ai.baseUrl && ai.baseUrl.trim())
-    ? '调用设置里的 AI 接口识别这件衣物，结果可继续手动修改'
+    ? (evCount ? `调用设置里的 AI 接口识别原片与 ${evCount} 份凭证，结果标注来源、可继续手动修改` : '调用设置里的 AI 接口识别这件衣物，结果可继续手动修改')
     : '请先在「设置 → 智能造型」里填写 AI 接口地址';
+  if (evHintEl) {
+    evHintEl.innerHTML = evCount
+      ? `已备好 <b>${evCount}</b> 份凭证 · 点下方「${lab.aiDone ? '重新识别编目' : 'AI 识别衣物与凭证'}」一起读取；凭证已存入细节档案。`
+      : '凭证只在本机压缩存储，并自动存入细节档案；未配置 AI 也能当细节图用。';
+  }
   renderLabExtras();
 }
 
@@ -174,6 +191,8 @@ function resetLab() {
   if (lab.reprocessTimer) { clearTimeout(lab.reprocessTimer); lab.reprocessTimer = null; }
   lab.reprocessArm = null;
   lab.extraKind = 'detail'; lab.extras = []; lab.extraBusy = false; lab.wishId = '';
+  lab.evidence = { label: null, shop: null, receipt: null }; lab.evBusy = '';
+  labAiFilled.clear(); labManualFields.clear();
   // 修边状态复位
   if (typeof rtHardReset === 'function') rtHardReset();
   if (labRetouchToggleEl) labRetouchToggleEl.disabled = true;
@@ -183,11 +202,13 @@ function resetLab() {
   labRawEl.removeAttribute('src');
   labCutEl.removeAttribute('src');
   labFormEl.reset();
+  clearAiMarks();
   fillSelect(labRoomEl, ROOMS[0]);
   labAcquiredEl.value = THIS_MONTH;
   labEnAutofill = '';
   lab.error = '';
   setCompareP(52);
+  renderEvidence();
   renderLabExtraKinds();
   updateLabView();
 }
@@ -207,6 +228,12 @@ function openLab(opts) {
   openModal(labModal);
 }
 
+// 手机扫码传图 / 其他来源直接把 data URL 送入存档室走完整抠图流程
+function openLabWithPhoto(dataUrl) {
+  if (!/^data:image\//.test(String(dataUrl || ''))) return;
+  openLab();
+  runLab(() => Promise.resolve(dataUrl));
+}
 function pickPhoto() { try { labFileEl.value = ''; } catch (_) {} labFileEl.click(); }
 function readAsDataURL(file) {
   return new Promise((res, rej) => {
@@ -1087,15 +1114,211 @@ async function runLab(loader) {
   }
 }
 
-// 把 AI 识别结果回填到存档室表单；只覆盖识别到的字段，不确定的保留用户原值
+/* —— 资料素材（凭证槽）：本机压缩、存入细节档案、供 AI 一起读取 —— */
+function shrinkEvidenceDataUrl(dataUrl, maxEdge) {
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+        if (!w || !h) { resolve(dataUrl); return; }
+        const r = Math.min(1, (maxEdge || 1400) / Math.max(w, h));
+        const cw = Math.max(1, Math.round(w * r)), ch = Math.max(1, Math.round(h * r));
+        const c = document.createElement('canvas'); c.width = cw; c.height = ch;
+        const x = c.getContext('2d');
+        x.fillStyle = '#F3F0E9'; x.fillRect(0, 0, cw, ch);
+        x.drawImage(img, 0, 0, cw, ch);
+        const out = c.toDataURL('image/jpeg', 0.86);
+        resolve(out && out.length < dataUrl.length ? out : dataUrl);
+      } catch (_) { resolve(dataUrl); }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+function renderEvidence() {
+  EV_DEFS.forEach(d => {
+    const slot = document.querySelector(`.ev-slot[data-ev="${d.key}"]`);
+    if (!slot) return;
+    const ev = lab.evidence[d.key];
+    const pick = slot.querySelector('.ev-pick');
+    const thumb = slot.querySelector('.ev-thumb');
+    const img = slot.querySelector('.ev-thumb img');
+    slot.classList.toggle('is-busy', lab.evBusy === d.key);
+    if (ev) {
+      if (pick) pick.hidden = true;
+      if (thumb) thumb.hidden = false;
+      if (img && img.getAttribute('src') !== ev.dataUrl) img.src = ev.dataUrl;
+    } else {
+      if (pick) pick.hidden = false;
+      if (thumb) thumb.hidden = true;
+      if (img) img.removeAttribute('src');
+    }
+  });
+}
+function removeEvidence(key, silent) {
+  const ev = lab.evidence[key];
+  if (!ev) return;
+  lab.evidence[key] = null;
+  if (ev.extraId) {
+    const idx = lab.extras.findIndex(x => x.id === ev.extraId);
+    if (idx >= 0) lab.extras.splice(idx, 1);
+  }
+  if (!silent) {
+    if (lab.aiDone) lab.aiDone = false;
+    clearAiMarks();
+    updateLabView();
+    toast('已移除凭证 · 对应细节图也一并移出');
+  }
+  renderEvidence();
+}
+async function handleEvidenceFile(key, file) {
+  const d = EV_DEFS.find(x => x.key === key);
+  if (!d || !file) return;
+  if (!isImageFile(file)) { toast('凭证只支持图片文件'); return; }
+  if (file.size > MAX_UPLOAD) { toast('凭证图片超过 40MB，请先压缩'); return; }
+  if (lab.evBusy) return;
+  lab.evBusy = key;
+  renderEvidence();
+  try {
+    const raw = await readAsDataURL(file);
+    const dataUrl = await shrinkEvidenceDataUrl(raw, 1400);
+    if (lab.evidence[key]) removeEvidence(key, true);
+    const res = await api.saveExtra(dataUrl);
+    if (!res || !res.name) throw new Error('未返回图片地址');
+    if (res.url && res.name !== res.url) mediaMap[res.name] = res.url;
+    const extra = { id: 'x-' + Date.now() + '-ev-' + key, kind: d.extra, img: res.name, name: String(file.name || (d.srcLabel + '.jpg')).slice(0, 40) };
+    lab.extras.push(extra);
+    lab.evidence[key] = { dataUrl, name: extra.name, extraId: extra.id };
+    if (lab.aiDone) lab.aiDone = false;
+    toast(`已加入${d.title} · 已存入细节档案`);
+  } catch (err) {
+    toast('凭证保存失败：' + esc(String(err && err.message ? err.message : err).slice(0, 80)));
+  } finally {
+    lab.evBusy = '';
+    renderEvidence();
+    updateLabView();
+  }
+}
+if (evSlotsEl) {
+  const triggerPick = key => {
+    const inp = evSlotsEl.querySelector(`.ev-file[data-ev-file="${key}"]`);
+    if (inp) { try { inp.value = ''; } catch (_) {} inp.click(); }
+  };
+  evSlotsEl.addEventListener('click', e => {
+    const pick = e.target.closest('[data-ev-pick]');
+    if (pick) { triggerPick(pick.dataset.evPick); return; }
+    const del = e.target.closest('[data-ev-del]');
+    if (del) { removeEvidence(del.dataset.evDel, false); return; }
+    const img = e.target.closest('.ev-thumb img');
+    if (img) triggerPick(img.closest('.ev-slot').dataset.ev);
+  });
+  evSlotsEl.addEventListener('change', e => {
+    const inp = e.target.closest('.ev-file');
+    if (!inp) return;
+    const f = inp.files && inp.files[0];
+    if (f) handleEvidenceFile(inp.dataset.evFile, f);
+  });
+}
+
+/* —— AI 字段溯源：来源徽章、低置信标记、手动修改保护与价格口径 —— */
+function clearAiMarks() {
+  Object.values(AI_FIELD_IDS).forEach(id => { const el = $('#' + id); if (el) el.classList.remove('is-uncertain'); });
+  Object.values(AI_SRC_IDS).forEach(id => {
+    const el = $('#' + id);
+    if (el) { el.hidden = true; el.textContent = ''; el.removeAttribute('data-src'); el.classList.remove('is-warn', 'is-manual'); }
+  });
+  if (labPricePickEl) { labPricePickEl.hidden = true; labPricePickEl.innerHTML = ''; }
+  lab.aiSources = {}; lab.aiUncertain = []; lab.priceOpts = { list: 0, paid: 0 };
+}
+function setManualBadge(field) {
+  const id = AI_SRC_IDS[field]; if (!id) return;
+  const el = $('#' + id); if (!el) return;
+  el.hidden = false; el.dataset.src = 'manual';
+  el.classList.remove('is-warn'); el.classList.add('is-manual');
+  el.textContent = '已手动修改 · 保留';
+  el.title = '你已手动改过这个字段，再次识别时 AI 不会覆盖';
+}
+function setFieldSource(field, fallback) {
+  const id = AI_SRC_IDS[field]; if (!id) return;
+  const el = $('#' + id); if (!el) return;
+  const src = (lab.aiSources && EV_SRC_TEXT[lab.aiSources[field]]) ? lab.aiSources[field] : (fallback || '');
+  const txt = EV_SRC_TEXT[src];
+  if (!txt) { el.hidden = true; return; }
+  const warn = lab.aiUncertain.includes(field);
+  el.hidden = false; el.dataset.src = src;
+  el.classList.remove('is-manual'); el.classList.toggle('is-warn', warn);
+  el.textContent = 'AI · ' + txt;
+  el.title = warn ? `AI 从${src === 'main' ? '原片' : txt}读取，置信度较低，建议核对` : `字段来源：${src === 'main' ? '原片识别' : txt}`;
+}
+function renderPricePick() {
+  if (!labPricePickEl) return;
+  const list = Math.round(lab.priceOpts.list || 0), paid = Math.round(lab.priceOpts.paid || 0);
+  if (!(list > 0 && paid > 0 && list !== paid)) { labPricePickEl.hidden = true; labPricePickEl.innerHTML = ''; return; }
+  const cur = Math.round(Number(labPriceEl.value) || 0);
+  labPricePickEl.hidden = false;
+  labPricePickEl.innerHTML = '<span>价格口径</span>' +
+    `<button type="button" class="price-opt${cur === list ? ' is-active' : ''}" data-price-opt="list" aria-pressed="${cur === list}">标价 ¥${list}</button>` +
+    `<button type="button" class="price-opt${cur === paid ? ' is-active' : ''}" data-price-opt="paid" aria-pressed="${cur === paid}">实付 ¥${paid}</button>`;
+  labPricePickEl.title = '购买页标价与实付不同：当前采用' + (cur === list ? '标价' : cur === paid ? '实付' : '手填价格') + '，可切换';
+}
+if (labPricePickEl) {
+  labPricePickEl.addEventListener('click', e => {
+    const b = e.target.closest('[data-price-opt]'); if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    const v = b.dataset.priceOpt === 'list' ? lab.priceOpts.list : lab.priceOpts.paid;
+    if (!(v > 0)) return;
+    labPriceEl.value = String(Math.round(v));
+    labManualFields.delete('price');
+    labAiFilled.add('price');
+    setFieldSource('price', 'shop');
+    renderPricePick();
+    labPriceEl.focus();
+  });
+}
+
+// 把 AI 识别结果回填到存档室表单：凭证读到的事实优先；用户手动改过的字段不再覆盖
 function applyAiCatalogue(r) {
   if (!r) return;
-  if (r.name) labNameEl.value = String(r.name).slice(0, 18);
-  if (r.en) labEnAutofill = String(r.en).slice(0, 48);
-  if (r.brand) labBrandEl.value = String(r.brand).slice(0, 24);
-  if (r.material) labMaterialEl.value = String(r.material).slice(0, 24);
-  if (r.materialDetail) labDetailEl.value = String(r.materialDetail).slice(0, 160);
-  if (r.price > 0) labPriceEl.value = String(Math.round(r.price));
+  clearAiMarks();
+  lab.aiSources = (r.sources && typeof r.sources === 'object') ? r.sources : {};
+  lab.aiUncertain = Array.isArray(r.uncertain) ? r.uncertain.filter(x => typeof x === 'string').slice(0, 12) : [];
+  lab.priceOpts = {
+    list: Number(r.listPrice) > 0 ? Number(r.listPrice) : 0,
+    paid: Number(r.paidPrice) > 0 ? Number(r.paidPrice) : 0
+  };
+  const skip = k => labManualFields.has(k);
+  const mark = k => { const el = $('#' + (AI_FIELD_IDS[k] || '')); if (el && lab.aiUncertain.includes(k)) el.classList.add('is-uncertain'); };
+  const fillText = (k, el, val, max, fallback) => {
+    if (!el || val == null || val === '') return;
+    if (skip(k) && el.value.trim()) { setManualBadge(k); return; }
+    el.value = String(val).slice(0, max);
+    labAiFilled.add(k);
+    setFieldSource(k, fallback);
+    mark(k);
+  };
+  fillText('name', labNameEl, r.name, 18, 'main');
+  if (r.en && !skip('name')) labEnAutofill = String(r.en).slice(0, 48);
+  fillText('brand', labBrandEl, r.brand, 24, 'main');
+  fillText('material', labMaterialEl, r.material, 24, 'main');
+  fillText('materialDetail', labDetailEl, r.materialDetail, 160, 'main');
+  fillText('acquired', labAcquiredEl, r.acquired, 7, 'shop');
+  fillText('boughtAt', labBoughtEl, r.boughtAt, 32, 'shop');
+  fillText('care', labCareEl, r.care, 32, 'label');
+  const priceVal = Number(r.price) > 0 ? Math.round(Number(r.price)) : 0;
+  if (priceVal > 0 && !(skip('price') && labPriceEl.value.trim())) {
+    labPriceEl.value = String(priceVal);
+    labAiFilled.add('price');
+    setFieldSource('price', 'main');
+    mark('price');
+  } else if (priceVal > 0 && skip('price')) {
+    setManualBadge('price');
+  } else if (lab.priceOpts.list > 0 && !skip('price')) {
+    labPriceEl.value = String(Math.round(lab.priceOpts.list));
+    labAiFilled.add('price');
+    setFieldSource('price', 'shop');
+  }
+  renderPricePick();
   const cat = CATS.includes(r.cat) ? r.cat : null;
   if (cat) { lab.cat = cat; $$('[data-lcat]', labCatsEl).forEach(b => b.classList.toggle('is-active', b.dataset.lcat === cat)); }
   let season = SEASONS.includes(r.seasons) ? r.seasons : null;
@@ -1115,6 +1338,19 @@ function applyAiCatalogue(r) {
   }
 }
 
+// 手动修改跟踪：用户一改字段就保留手填值，AI 二次识别不再覆盖（徽章提示「已手动修改」）
+Object.entries(AI_FIELD_IDS).forEach(([k, id]) => {
+  const el = $('#' + id); if (!el) return;
+  el.addEventListener('input', () => {
+    const wasAi = labAiFilled.has(k) || !!(lab.aiSources && lab.aiSources[k]);
+    labManualFields.add(k);
+    if (wasAi) setManualBadge(k);
+    else if (AI_SRC_IDS[k]) { const b = $('#' + AI_SRC_IDS[k]); if (b) b.hidden = true; }
+    el.classList.remove('is-uncertain');
+    if (k === 'price') renderPricePick();
+  });
+});
+
 async function runAiCatalogue() {
   if (lab.aiBusy || !lab.result || lab.processing) return;
   const ai = (db && db.settings && db.settings.ai) || {};
@@ -1126,13 +1362,18 @@ async function runAiCatalogue() {
   // 用原片（data URL）作为视觉输入；浏览器预览模式的示例原片走固定的示例成片
   const image = lab.result.origUrl || lab.result.cutUrl || '';
   if (!image) { toast('没有可识别的照片'); return; }
+  const evidence = EV_DEFS.filter(d => lab.evidence[d.key]).map(d => ({ slot: d.key, image: lab.evidence[d.key].dataUrl }));
   lab.aiBusy = true; lab.error = '';
   updateLabView();
   try {
-    const out = await api.aiCatalogue({ baseUrl: ai.baseUrl, apiKey: ai.apiKey, model: ai.model, image });
+    const out = await api.aiCatalogue({ baseUrl: ai.baseUrl, apiKey: ai.apiKey, model: ai.model, image, evidence });
     applyAiCatalogue(out);
     lab.aiDone = true;
-    toast(out && out.name ? `AI 已识别 · <b>${esc(out.name)}</b>，请核对后入藏` : 'AI 已返回识别结果，请核对表单');
+    const kept = [...labManualFields].filter(k => $('#' + (AI_FIELD_IDS[k] || '')) && $('#' + AI_FIELD_IDS[k]).value.trim()).length;
+    const keptTxt = kept ? ` · 保留手动填写 ${kept} 项` : '';
+    toast(evidence.length
+      ? `AI 已读取原片与 ${evidence.length} 份凭证${keptTxt}，请核对后入藏`
+      : (out && out.name ? `AI 已识别 · <b>${esc(out.name)}</b>${keptTxt}，请核对后入藏` : 'AI 已返回识别结果，请核对表单'));
   } catch (err) {
     toast('AI 识别失败：' + esc(String(err && err.message ? err.message : err).slice(0, 90)) + ' · 可继续手动填写');
   } finally {
@@ -1242,7 +1483,10 @@ if (labExtrasEl) {
     if (!b) return;
     const i = Number(b.dataset.lextraDel);
     if (!(i >= 0 && i < lab.extras.length)) return;
+    const removed = lab.extras[i];
+    EV_DEFS.forEach(d => { const ev = lab.evidence[d.key]; if (ev && ev.extraId === removed.id) lab.evidence[d.key] = null; });
     lab.extras.splice(i, 1);
+    renderEvidence();
     renderLabExtras();
   });
 }

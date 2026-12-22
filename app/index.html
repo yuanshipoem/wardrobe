@@ -20,6 +20,11 @@
 <script src="js/style.js" defer></script>
 <script src="js/settings.js" defer></script>
 <script src="js/lightbox.js" defer></script>
+<script src="js/reminders.js" defer></script>
+<script src="js/report.js" defer></script>
+<script src="js/qrcode.js" defer></script>
+<script src="js/scan.js" defer></script>
+<script src="js/trip.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -50,6 +55,13 @@
   </nav>
   <div class="head-right">
     <span class="head-weather" id="headWeather">上海 <b>8°</b> 阴</span>
+    <button class="btn-quiet" id="openTrip" type="button" aria-label="旅行打包清单" title="旅行打包清单 · 按天数与气温从衣橱生成行囊">行囊</button>
+    <button class="btn-quiet" id="openAnnual" type="button" aria-label="年度衣橱报告" title="年度衣橱报告 · 可打印或存为 PDF">年报</button>
+    <button class="btn-quiet" id="openScan" type="button" aria-label="手机扫码传图" title="手机扫码传图 · 用手机拍照直接送入存档室">扫码传图</button>
+    <button class="icon-btn rem-bell" id="openReminders" type="button" aria-label="提醒" title="提醒">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.6a4.3 4.3 0 0 0-4.3 4.3v3.1L4 12.6h12l-1.7-2.6V6.9A4.3 4.3 0 0 0 10 2.6Z" fill="none" stroke="currentColor" stroke-width="1"/><path d="M8.3 14.6a1.7 1.7 0 0 0 3.4 0" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg>
+      <i class="bell-badge" id="bellBadge" hidden></i>
+    </button>
     <button class="icon-btn" id="openSettings" type="button" aria-label="设置" title="设置">
       <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="2.7" fill="none" stroke="currentColor" stroke-width="1"/><path d="M10 2.2v2.5M10 15.3v2.5M2.2 10h2.5M15.3 10h2.5M4.48 4.48l1.76 1.76M13.76 13.76l1.76 1.76M15.52 4.48l-1.76 1.76M6.24 13.76l-1.76 1.76" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg>
     </button>
@@ -260,9 +272,57 @@
         <h3 class="lab-h">只差一个名字，<br>与一份<span class="mark">档案</span>。</h3>
         <p class="lab-p">衣物已从原片里分离，并套用统一影调。品牌、材质与价格可以现在填写，也可入藏后再于展签中补全。</p>
         <form class="lab-form" id="labForm" autocomplete="off">
+          <div class="lab-evidence" id="labEvidence">
+            <div class="ev-head">
+              <span class="ev-title">资料素材 EVIDENCE</span>
+              <span class="ev-sub">拍一张洗标、截一张购买页，让 AI 读凭证少猜一半</span>
+            </div>
+            <div class="ev-slots" id="evSlots">
+              <div class="ev-slot" data-ev="label">
+                <button type="button" class="ev-pick" data-ev-pick="label" aria-label="添加洗标或材质牌照片">
+                  <span class="ev-plus" aria-hidden="true">＋</span>
+                  <b>洗标 / 材质牌</b>
+                  <small>成分 · 洗护</small>
+                </button>
+                <input type="file" class="ev-file" data-ev-file="label" accept="image/*" hidden>
+                <div class="ev-thumb" hidden>
+                  <img alt="洗标或材质牌凭证" draggable="false">
+                  <span class="ev-name">洗标</span>
+                  <button type="button" class="ev-x" data-ev-del="label" aria-label="移除洗标凭证">×</button>
+                </div>
+              </div>
+              <div class="ev-slot" data-ev="shop">
+                <button type="button" class="ev-pick" data-ev-pick="shop" aria-label="添加购买页面截图">
+                  <span class="ev-plus" aria-hidden="true">＋</span>
+                  <b>购买页面</b>
+                  <small>品牌 · 价格</small>
+                </button>
+                <input type="file" class="ev-file" data-ev-file="shop" accept="image/*" hidden>
+                <div class="ev-thumb" hidden>
+                  <img alt="购买页面截图" draggable="false">
+                  <span class="ev-name">购买页</span>
+                  <button type="button" class="ev-x" data-ev-del="shop" aria-label="移除购买页面截图">×</button>
+                </div>
+              </div>
+              <div class="ev-slot" data-ev="receipt">
+                <button type="button" class="ev-pick" data-ev-pick="receipt" aria-label="添加小票或订单照片">
+                  <span class="ev-plus" aria-hidden="true">＋</span>
+                  <b>小票 / 订单</b>
+                  <small>实付 · 日期</small>
+                </button>
+                <input type="file" class="ev-file" data-ev-file="receipt" accept="image/*" hidden>
+                <div class="ev-thumb" hidden>
+                  <img alt="小票或订单凭证" draggable="false">
+                  <span class="ev-name">小票</span>
+                  <button type="button" class="ev-x" data-ev-del="receipt" aria-label="移除小票凭证">×</button>
+                </div>
+              </div>
+            </div>
+            <p class="ev-hint" id="evHint">凭证只在本机压缩存储，并自动存入细节档案；未配置 AI 也能当细节图用。</p>
+          </div>
           <div class="fld-row">
-            <label class="fld"><span>名称 NAME *</span><input id="labName" type="text" maxlength="18" placeholder="如：驼色羊毛长大衣" spellcheck="false" required></label>
-            <label class="fld"><span>品牌 BRAND</span><input id="labBrand" type="text" maxlength="24" placeholder="如：ICICLE 之禾" spellcheck="false"></label>
+            <label class="fld"><span>名称 NAME *<i class="src-tag" id="srcName" hidden></i></span><input id="labName" type="text" maxlength="18" placeholder="如：驼色羊毛长大衣" spellcheck="false" required></label>
+            <label class="fld"><span>品牌 BRAND<i class="src-tag" id="srcBrand" hidden></i></span><input id="labBrand" type="text" maxlength="24" placeholder="如：ICICLE 之禾" spellcheck="false"></label>
           </div>
           <div class="fld"><span>类别 CATEGORY</span>
             <div class="chips" id="labCats">
@@ -276,10 +336,10 @@
             </div>
           </div>
           <div class="fld-row">
-            <label class="fld"><span>材质 MATERIAL</span><input id="labMaterial" type="text" maxlength="24" placeholder="如：羊毛 100%" spellcheck="false"></label>
-            <label class="fld"><span>价格 PRICE (¥)</span><input id="labPrice" type="number" min="0" step="1" inputmode="decimal" placeholder="0"></label>
+            <label class="fld"><span>材质 MATERIAL<i class="src-tag" id="srcMaterial" hidden></i></span><input id="labMaterial" type="text" maxlength="24" placeholder="如：羊毛 100%" spellcheck="false"></label>
+            <label class="fld"><span>价格 PRICE (¥)<i class="src-tag" id="srcPrice" hidden></i></span><input id="labPrice" type="number" min="0" step="1" inputmode="decimal" placeholder="0"><div class="price-pick" id="labPricePick" hidden></div></label>
           </div>
-          <label class="fld"><span>详细材质 COMPOSITION</span><textarea id="labDetail" rows="2" maxlength="160" placeholder="成分与工艺，如：面料 100% 精纺羊毛；里料 100% 铜氨纤维；克重 480g/m²" spellcheck="false"></textarea></label>
+          <label class="fld"><span>详细材质 COMPOSITION<i class="src-tag" id="srcDetail" hidden></i></span><textarea id="labDetail" rows="2" maxlength="160" placeholder="成分与工艺，如：面料 100% 精纺羊毛；里料 100% 铜氨纤维；克重 480g/m²" spellcheck="false"></textarea></label>
           <div class="fld-row">
             <div class="fld"><span>主色 COLOUR · 自动提取</span><div class="color-read" id="labColorRead"><i></i><span>—</span><em>—</em></div></div>
             <div class="fld"><span>季节 SEASON</span>
@@ -294,11 +354,11 @@
             <label class="fld"><span>位置 PLACEMENT</span>
               <div class="selwrap"><select id="labRoom"></select></div>
             </label>
-            <label class="fld"><span>入藏时间 ACQUIRED</span><input id="labAcquired" type="text" maxlength="7" placeholder="2026.12" spellcheck="false"></label>
+            <label class="fld"><span>入藏时间 ACQUIRED<i class="src-tag" id="srcAcquired" hidden></i></span><input id="labAcquired" type="text" maxlength="7" placeholder="2026.12" spellcheck="false"></label>
           </div>
           <div class="fld-row">
-            <label class="fld"><span>购买渠道 BOUGHT AT</span><input id="labBought" type="text" maxlength="32" placeholder="如：上海 iapm 专柜" spellcheck="false"></label>
-            <label class="fld"><span>洗护 CARE</span><input id="labCare" type="text" maxlength="32" placeholder="如：仅限干洗 · 悬挂存放" spellcheck="false"></label>
+            <label class="fld"><span>购买渠道 BOUGHT AT<i class="src-tag" id="srcBought" hidden></i></span><input id="labBought" type="text" maxlength="32" placeholder="如：上海 iapm 专柜" spellcheck="false"></label>
+            <label class="fld"><span>洗护 CARE<i class="src-tag" id="srcCare" hidden></i></span><input id="labCare" type="text" maxlength="32" placeholder="如：仅限干洗 · 悬挂存放" spellcheck="false"></label>
           </div>
           <label class="fld"><span>备注 NOTE</span><input id="labNote" type="text" maxlength="32" placeholder="版型、尺码或搭配记忆……" spellcheck="false"></label>
           <div class="fld lab-extras-fld">
@@ -646,6 +706,69 @@
     </div>
     <div class="arch-tabs" id="archTabs" role="tablist" aria-label="档案馆分区"></div>
     <div class="arch-body" id="archBody" role="tabpanel"></div>
+  </div>
+</div>
+
+<!-- ============ REMINDERS MODAL · 衣橱提醒 ============ -->
+<div class="modal" id="remindersModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="remTitle">
+  <div class="modal-panel rem-panel">
+    <div class="modal-bar">
+      <div class="modal-title" id="remTitle">衣橱备忘 <em>Reminders</em></div>
+      <div class="steps" aria-hidden="true"><b>闲置 · 洗护 · 取回</b></div>
+      <button class="modal-x" type="button" data-close aria-label="关闭提醒">×</button>
+    </div>
+    <div class="rem-body" id="remindersBody"></div>
+    <div class="modal-foot">
+      <div class="left">全部在本机计算 · 换季箱里的衣物不计入闲置</div>
+      <div class="right"><button type="button" class="btn-ink" data-close>知道了 <span>→</span></button></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ ANNUAL REPORT MODAL · 年度衣橱报告 ============ -->
+<div class="modal" id="annualModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="annualTitle">
+  <div class="modal-panel annual-panel">
+    <div class="modal-bar">
+      <div class="modal-title" id="annualTitle">年度衣橱报告 <em>Annual Report</em></div>
+      <div class="annual-tools">
+        <div class="an-years" id="annualYears" role="group" aria-label="选择年份"></div>
+        <button class="btn-line" type="button" id="annualPrint">打印 / 存 PDF</button>
+      </div>
+      <button class="modal-x" type="button" data-close aria-label="关闭年度报告">×</button>
+    </div>
+    <div class="annual-body" id="annualBody"></div>
+  </div>
+</div>
+
+<!-- ============ TRIP MODAL · 旅行打包清单 ============ -->
+<div class="modal" id="tripModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="tripTitle">
+  <div class="modal-panel trip-panel">
+    <div class="modal-bar">
+      <div class="modal-title" id="tripTitle">旅行打包 <em>Packing List</em></div>
+      <div class="steps" aria-hidden="true"><b>按天数 · 气温 · 场合</b></div>
+      <button class="modal-x" type="button" data-close aria-label="关闭旅行打包">×</button>
+    </div>
+    <div class="trip-body" id="tripBody"></div>
+    <div class="modal-foot">
+      <div class="left">只从在藏且非换季箱的衣物生成建议 · 全部在本机计算</div>
+      <div class="right"><button type="button" class="btn-ink" data-close>收好行囊 <span>→</span></button></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ SCAN MODAL · 手机扫码传图 ============ -->
+<div class="modal" id="scanModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="scanTitle">
+  <div class="modal-panel scan-panel">
+    <div class="modal-bar">
+      <div class="modal-title" id="scanTitle">手机扫码传图 <em>Phone to Wardrobe</em></div>
+      <div class="steps" aria-hidden="true"><b>同 Wi-Fi · 本机直传</b></div>
+      <button class="modal-x" type="button" data-close aria-label="关闭扫码传图">×</button>
+    </div>
+    <div class="scan-body" id="scanBody"></div>
+    <div class="modal-foot">
+      <div class="left" id="scanFootNote">照片只传到你电脑本机，不经过任何外部服务器</div>
+      <div class="right"><button type="button" class="btn-ink" data-close>完成 <span>→</span></button></div>
+    </div>
   </div>
 </div>
 

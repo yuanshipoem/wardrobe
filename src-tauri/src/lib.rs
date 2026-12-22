@@ -10,6 +10,7 @@
 
 pub mod cutout;
 pub mod matting;
+pub mod scan;
 
 use base64::Engine;
 use serde::Serialize;
@@ -1439,14 +1440,117 @@ fn parse_ai_reply(raw: &str) -> Result<serde_json::Value, String> {
     Ok(v)
 }
 
-/// 存档室 AI 辅助编目：把原片交给视觉模型，识别名称 / 品牌 / 类别 / 材质 / 价格 /
-/// 颜色等字段，返回结构化 JSON 供前端回填表单。沿用设置页里同一套 AI 接口配置。
+/// 存档室 AI 辅助编目：把原片与可选凭证（洗标 / 购买页 / 小票）交给视觉模型，
+/// 识别名称 / 品牌 / 类别 / 材质 / 价格 / 颜色等字段，并标出每个字段的来源与低置信项。
+#[derive(serde::Deserialize)]
+struct CatalogueEvidence {
+    slot: String,
+    image: String,
+}
+
+const CATALOGUE_SYSTEM_PROMPT: &str = "你是资深服装编目师。第一张图片是衣物主体照片，随后可能附有凭证图（洗标/材质牌、购买页面截图、小票/订单）。\
+请以「凭证上读到的事实」优先于「从主体照片猜测」，只依据可见信息推断，不要编造看不出的品牌或价格。\
+同一字段有冲突时，实付价格优先于标价，并同时保留两者。严格只输出一个 JSON 对象，不要任何解释文字或代码块标记，格式为：\
+{\"name\":\"简洁中文名称\",\"brand\":\"品牌，读不到留空\",\"cat\":\"外套/针织/上装/下装/连衣裙/鞋履/配饰 之一\",\"material\":\"简短材质，如 羊毛 95% 氨纶 5%\",\"materialDetail\":\"成分与工艺，来自洗标时写全面料/里料/填充，80字内\",\"color\":\"中文颜色名\",\"hex\":\"#RRGGBB\",\"price\":数字,\"listPrice\":数字,\"paidPrice\":数字,\"seasons\":\"四季/春秋/秋冬/春夏 之一\",\"en\":\"英文名可留空\",\"acquired\":\"YYYY.MM 或留空\",\"boughtAt\":\"渠道/店铺或留空\",\"care\":\"洗标转译的洗护要点，如 仅限干洗 · 不可漂白，或留空\",\"sources\":{\"字段名\":\"main|label|shop|receipt\"},\"uncertain\":[\"读不准的字段名\"]}。\
+sources 只为有值的字段标注来源：name/brand/cat/material/materialDetail/color/price/seasons/acquired/boughtAt/care；主体照片推断填 main，读自洗标填 label，读自购买页填 shop，读自小票填 receipt。\
+price 为最终采用的价格纯数字；listPrice 为页面标价（未知填0）；paidPrice 为实付或小票金额（未知填0）；acquired 为购买或小票日期；boughtAt 为平台或店铺名。\
+uncertain 列出把握不足的字段名（如 price、material），没有就给空数组。cat 与 seasons 必须是给定选项之一；价格纯数字不要带货币符号。";
+
+fn normalize_catalogue_reply(v: &serde_json::Value) -> serde_json::Value {
+    let s = |k: &str| -> String {
+        v.get(k)
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let num = |k: &str| -> f64 {
+        let raw = match v.get(k) {
+            Some(serde_json::Value::Number(n)) => n.as_f64().unwrap_or(0.0),
+            Some(serde_json::Value::String(s)) => s
+                .trim()
+                .trim_start_matches('¥')
+                .trim_start_matches('￥')
+                .replace(',', "")
+                .parse::<f64>()
+                .unwrap_or(0.0),
+            _ => 0.0,
+        };
+        if raw.is_finite() && raw > 0.0 {
+            raw
+        } else {
+            0.0
+        }
+    };
+    let list_price = num("listPrice");
+    let paid_price = num("paidPrice");
+    let mut price = num("price");
+    if price <= 0.0 {
+        price = if paid_price > 0.0 { paid_price } else { list_price };
+    }
+    let allowed = ["main", "label", "shop", "receipt"];
+    let mut sources = serde_json::Map::new();
+    if let Some(obj) = v.get("sources").and_then(|x| x.as_object()) {
+        for key in [
+            "name",
+            "brand",
+            "cat",
+            "material",
+            "materialDetail",
+            "color",
+            "price",
+            "seasons",
+            "acquired",
+            "boughtAt",
+            "care",
+        ] {
+            if let Some(sv) = obj.get(key).and_then(|x| x.as_str()).map(|x| x.trim()) {
+                if allowed.contains(&sv) {
+                    sources.insert(key.to_string(), serde_json::Value::String(sv.to_string()));
+                }
+            }
+        }
+    }
+    let mut uncertain: Vec<serde_json::Value> = Vec::new();
+    if let Some(a) = v.get("uncertain").and_then(|x| x.as_array()) {
+        for x in a {
+            let Some(name) = x.as_str().map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            if uncertain.len() >= 12 || uncertain.iter().any(|u| u.as_str() == Some(name)) {
+                continue;
+            }
+            uncertain.push(serde_json::Value::String(name.to_string()));
+        }
+    }
+    serde_json::json!({
+        "name": s("name"),
+        "brand": s("brand"),
+        "cat": s("cat"),
+        "material": s("material"),
+        "materialDetail": s("materialDetail"),
+        "color": s("color"),
+        "hex": s("hex"),
+        "price": price,
+        "listPrice": list_price,
+        "paidPrice": paid_price,
+        "seasons": s("seasons"),
+        "en": s("en"),
+        "acquired": s("acquired"),
+        "boughtAt": s("boughtAt"),
+        "care": s("care"),
+        "sources": serde_json::Value::Object(sources),
+        "uncertain": serde_json::Value::Array(uncertain)
+    })
+}
+
 #[tauri::command]
 async fn ai_catalogue(
     base_url: String,
     api_key: String,
     model: String,
     image: String,
+    evidence: Option<Vec<CatalogueEvidence>>,
     session_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
     if model.trim().is_empty() {
@@ -1457,26 +1561,44 @@ async fn ai_catalogue(
     }
     let url = chat_completions_url(&base_url)?;
 
-    let system = "你是资深服装编目师。请仔细观察图片里的这件衣物，只依据可见信息推断，不要编造看不出的品牌。\
-严格只输出一个 JSON 对象，不要任何解释文字或代码块标记，格式为：\
-{\"name\":\"简洁的中文名称，如 驼色羊毛长大衣\",\"brand\":\"若能辨认出品牌就填，否则留空\",\"cat\":\"外套/针织/上装/下装/连衣裙/鞋履/配饰 之一\",\"material\":\"简短材质，如 羊毛 100%\",\"materialDetail\":\"成分与工艺的详细描述，60字以内\",\"color\":\"中文颜色名\",\"hex\":\"#RRGGBB 主色\",\"price\":数字估值(无法判断填0),\"seasons\":\"四季/春秋/秋冬/春夏 之一\",\"en\":\"英文名称，可留空\"}。\
-cat 与 seasons 必须是给定选项之一；price 为纯数字不要带货币符号。";
+    let mut user_content = vec![
+        serde_json::json!({
+            "type": "text",
+            "text": "请识别主图中的衣物，并结合随附凭证输出编目 JSON。"
+        }),
+        serde_json::json!({ "type": "image_url", "image_url": { "url": image } }),
+    ];
+    if let Some(list) = evidence {
+        for ev in list.into_iter().take(3) {
+            let (slot, label) = match ev.slot.trim() {
+                "label" => ("label", "洗标 / 材质牌"),
+                "shop" => ("shop", "购买页面截图"),
+                "receipt" => ("receipt", "小票 / 订单"),
+                _ => continue,
+            };
+            if !ev.image.starts_with("data:image/") {
+                return Err(format!("{}凭证图片格式不正确", label));
+            }
+            user_content.push(serde_json::json!({
+                "type": "text",
+                "text": format!("凭证图（{label}）· slot={slot}，请优先读取其中可核对的信息：")
+            }));
+            user_content.push(serde_json::json!({ "type": "image_url", "image_url": { "url": ev.image } }));
+        }
+    }
 
     let payload = serde_json::json!({
         "model": model.trim(),
         "messages": [
-            { "role": "system", "content": system },
-            { "role": "user", "content": [
-                { "type": "text", "text": "请识别图中衣物并输出编目 JSON。" },
-                { "type": "image_url", "image_url": { "url": image } }
-            ]}
+            { "role": "system", "content": CATALOGUE_SYSTEM_PROMPT },
+            { "role": "user", "content": user_content }
         ],
         "temperature": 0.2,
         "stream": false
     });
 
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(60))
+        .timeout(std::time::Duration::from_secs(75))
         .user_agent(AI_UA)
         .build()
         .map_err(|e| format!("网络客户端初始化失败：{e}"))?;
@@ -1516,31 +1638,33 @@ cat 与 seasons 必须是给定选项之一；price 为纯数字不要带货币�
         }
     }
     let v = extract_json_obj(&content)?;
-    // 归一化字段，保证前端拿到的都是字符串 / 数字，缺失字段给默认值
-    let s = |k: &str| -> String {
-        v.get(k)
-            .and_then(|x| x.as_str())
-            .unwrap_or("")
-            .trim()
-            .to_string()
-    };
-    let price = v
-        .get("price")
-        .and_then(|x| x.as_f64())
-        .unwrap_or(0.0)
-        .max(0.0);
-    Ok(serde_json::json!({
-        "name": s("name"),
-        "brand": s("brand"),
-        "cat": s("cat"),
-        "material": s("material"),
-        "materialDetail": s("materialDetail"),
-        "color": s("color"),
-        "hex": s("hex"),
-        "price": price,
-        "seasons": s("seasons"),
-        "en": s("en")
-    }))
+    Ok(normalize_catalogue_reply(&v))
+}
+
+#[tauri::command]
+fn scan_start(app: tauri::AppHandle) -> Result<scan::ScanStartInfo, String> {
+    let dir = data_dir(&app)?.join("scan-inbox");
+    scan::scan_start(dir)
+}
+
+#[tauri::command]
+fn scan_status() -> scan::ScanStartInfo {
+    scan::scan_status()
+}
+
+#[tauri::command]
+fn scan_get(id: String) -> Result<scan::ScanPhotoData, String> {
+    scan::scan_get(&id)
+}
+
+#[tauri::command]
+fn scan_delete(id: String) -> Result<(), String> {
+    scan::scan_delete(&id)
+}
+
+#[tauri::command]
+fn scan_stop() -> scan::ScanStartInfo {
+    scan::scan_stop()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1588,7 +1712,12 @@ pub fn run() {
             cutout_models,
             cutout_download_model,
             cutout_import_model,
-            cutout_remove_model
+            cutout_remove_model,
+            scan_start,
+            scan_status,
+            scan_get,
+            scan_delete,
+            scan_stop
         ])
         .run(tauri::generate_context!())
         .expect("error while running wardrobe");
@@ -2174,6 +2303,48 @@ mod tests {
         assert_eq!(sanitize_session_id(""), "");
         let long = "a".repeat(200);
         assert_eq!(sanitize_session_id(&long).len(), 64);
+    }
+
+    #[test]
+    fn catalogue_reply_normalizes_evidence_fields() {
+        let v = serde_json::json!({
+            "name": "白色羊毛开衫",
+            "brand": "COS",
+            "material": "羊毛 95% 氨纶 5%",
+            "price": 0,
+            "listPrice": "1,299",
+            "paidPrice": "¥899",
+            "acquired": "2026.11",
+            "boughtAt": "天猫旗舰店",
+            "care": "仅限干洗 · 不可漂白",
+            "sources": {
+                "brand": "shop",
+                "material": "label",
+                "price": "shop",
+                "care": "label",
+                "name": "invented",
+                "bogus": "label"
+            },
+            "uncertain": ["material", "", 12, "material"]
+        });
+        let out = normalize_catalogue_reply(&v);
+        assert_eq!(out["price"].as_f64(), Some(899.0));
+        assert_eq!(out["listPrice"].as_f64(), Some(1299.0));
+        assert_eq!(out["paidPrice"].as_f64(), Some(899.0));
+        assert_eq!(out["acquired"], "2026.11");
+        assert_eq!(out["boughtAt"], "天猫旗舰店");
+        assert_eq!(out["care"], "仅限干洗 · 不可漂白");
+        assert_eq!(out["sources"]["brand"], "shop");
+        assert_eq!(out["sources"]["material"], "label");
+        assert!(out["sources"].get("name").is_none());
+        assert!(out["sources"].get("bogus").is_none());
+        assert_eq!(out["uncertain"], serde_json::json!(["material"]));
+        // 只有标价时价格回落到标价；缺失字段给空值/0，不 panic
+        let out2 = normalize_catalogue_reply(&serde_json::json!({ "listPrice": 599 }));
+        assert_eq!(out2["price"].as_f64(), Some(599.0));
+        assert_eq!(out2["brand"], "");
+        assert!(out2["sources"].as_object().unwrap().is_empty());
+        assert!(out2["uncertain"].as_array().unwrap().is_empty());
     }
 
     #[test]

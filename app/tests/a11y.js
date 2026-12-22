@@ -116,6 +116,32 @@ const SCAN = function () {
   };
   try {
     await scan('home');
+    await visit('#openReminders', 'reminders');
+    await visit('#openAnnual', 'annual');
+    await visit('#openTrip', 'trip');
+    await visit('#openScan', 'scan');
+    // 动态内容态：清单行 / 馆藏选择网格 / 收件箱照片卡片
+    await page.locator('#openTrip').click();
+    await page.waitForTimeout(450);
+    await page.locator('[data-trip-add]').click();
+    await page.waitForTimeout(350);
+    await scan('trip-picker');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+    await page.locator('#openScan').click();
+    await page.waitForTimeout(450);
+    await page.evaluate(() => {
+      const cv = document.createElement('canvas');
+      cv.width = 80; cv.height = 60;
+      const x = cv.getContext('2d');
+      x.fillStyle = '#8C6A4A'; x.fillRect(0, 0, 80, 60);
+      window.__wardrobe.previewScanInbox.push({ id: 'p-a11y', name: 'a11y-photo.jpg', size: 2048, mime: 'image/jpeg', url: cv.toDataURL('image/jpeg') });
+    });
+    await page.waitForTimeout(1900);
+    await scan('scan-inbox');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(350);
+    await page.evaluate(() => { window.__wardrobe.previewScanInbox.length = 0; });
     await visit('#openSettings', 'settings');
     await visit('#openLabTop', 'lab');
     await visit('.nav-btn[data-nav="archive"]', 'archive');
