@@ -1,0 +1,413 @@
+{
+  "schema": "wardrobe-cutout-gt/1",
+  "version": "1.0.0",
+  "updated": "2026-12-22",
+  "purpose": "真实照片抠图精度评测集：把调参从合成图解放到真实分辨率与真实难度分布上。",
+  "gt_policy": {
+    "candidate": "gt-candidate/ 由当前最强配置（ISNet 精细档翻转 TTA + 生产精修链）生成，尺寸与原片严格对齐。它是固定参照尺，用于相对 A/B 调参；不是人工精修真值，不能用于宣称绝对精度。",
+    "verified": "gt/ 为经标注工作台人工复核后的真值。只有 verified GT 才能用于绝对精度结论与质量分标定。",
+    "upgrade": "复核流程：把 gt-candidate/<name>_gt.png 载入 tools/gt-annotator 工作台，笔刷/魔棒精修后导出覆盖 gt/<name>_gt.png，并把本 manifest 中该 level 的 status 改为 verified。",
+    "self_consistency": "候选 GT 与「精细档（TTA + 精修）」逐像素一致：real_bench 在 BENCH_TTA=1 下全部指标为 0.0000，正好证明基准可复现、候选 GT 即精细档输出。因此默认单遍（BENCH_TTA=0）的分数应理解为「生产默认与精细档的输出差」，不是相对真值的绝对误差。"
+  },
+  "metrics": {
+    "primary": "edge_mae",
+    "edge_band": "GT 二值轮廓（alpha>128）的 2px 形态学梯度带（膨胀 2px 且非全前景区域）内逐像素 |pred-gt| 均值；用轮廓而非软 alpha，避免精修硬边导致软像素稀少时 edgeMAE 恒 0",
+    "secondary": [
+      "mae",
+      "sad",
+      "iou",
+      "coverage",
+      "conn"
+    ],
+    "conn": "8 邻域连通域数（alpha>128，忽略 <12px 碎点），用于发现碎片与毛边残留",
+    "severe_failure": "IoU < 0.90 或覆盖率偏差 > 10%"
+  },
+  "levels": [
+    {
+      "id": "480",
+      "long_side": 480,
+      "note": "低分辨率对照档，接近旧合成图尺度"
+    },
+    {
+      "id": "1200",
+      "long_side": 1200,
+      "note": "中分辨率常用档"
+    },
+    {
+      "id": "2000",
+      "long_side": 2000,
+      "note": "生产工作分辨率上限"
+    }
+  ],
+  "samples": [
+    {
+      "id": "camel-coat",
+      "title": "驼色大衣 · 浅色纯背景",
+      "difficulty": "medium",
+      "tags": [
+        "等亮度异色边界",
+        "纯色背景",
+        "大主体",
+        "翻领细节"
+      ],
+      "source": "项目真实样张（bench_m2/input/camel2000.jpg）",
+      "note": "前景驼色与背景浅灰亮度接近，考验颜色引导而非亮度引导",
+      "levels": [
+        {
+          "level": "480",
+          "raw": "raw/camel-coat_480.jpg",
+          "gt": "gt/camel-coat_480_gt.png",
+          "candidate": "gt-candidate/camel-coat_480_gt.png",
+          "status": "candidate"
+        },
+        {
+          "level": "1200",
+          "raw": "raw/camel-coat_1200.jpg",
+          "gt": "gt/camel-coat_1200_gt.png",
+          "candidate": "gt-candidate/camel-coat_1200_gt.png",
+          "status": "candidate"
+        },
+        {
+          "level": "2000",
+          "raw": "raw/camel-coat_2000.jpg",
+          "gt": "gt/camel-coat_2000_gt.png",
+          "candidate": "gt-candidate/camel-coat_2000_gt.png",
+          "status": "candidate"
+        }
+      ]
+    },
+    {
+      "id": "cream-cardigan",
+      "title": "米色开衫 · 同色褶皱床单",
+      "difficulty": "hard",
+      "tags": [
+        "同色纹理背景",
+        "针织纹理",
+        "纽扣",
+        "语义级误判"
+      ],
+      "source": "项目真实样张（bench_m2/input/cardigan2000.jpg）",
+      "note": "开衫与褶皱床单同为米色，最难案例；候选 GT 在此类样本上置信度最低，务必优先人工复核",
+      "levels": [
+        {
+          "level": "480",
+          "raw": "raw/cream-cardigan_480.jpg",
+          "gt": "gt/cream-cardigan_480_gt.png",
+          "candidate": "gt-candidate/cream-cardigan_480_gt.png",
+          "status": "candidate"
+        },
+        {
+          "level": "1200",
+          "raw": "raw/cream-cardigan_1200.jpg",
+          "gt": "gt/cream-cardigan_1200_gt.png",
+          "candidate": "gt-candidate/cream-cardigan_1200_gt.png",
+          "status": "candidate"
+        },
+        {
+          "level": "2000",
+          "raw": "raw/cream-cardigan_2000.jpg",
+          "gt": "gt/cream-cardigan_2000_gt.png",
+          "candidate": "gt-candidate/cream-cardigan_2000_gt.png",
+          "status": "candidate"
+        }
+      ]
+    },
+    {
+      "id": "leather-jacket-white",
+      "title": "黑色皮夹克 · 白底平铺",
+      "difficulty": "easy",
+      "tags": [
+        "高反差",
+        "深色皮革",
+        "褶皱反光",
+        "白底"
+      ],
+      "source": "Pexels #6044143（https://www.pexels.com/photo/modern-black-leather-jacket-on-white-background-6044143/）",
+      "license": "Pexels License",
+      "note": "高反差白底单件，作为真实集基准线；皮革褶皱反光考验边缘不被误切",
+      "levels": [
+        {
+          "level": "480",
+          "raw": "raw/leather-jacket-white_480.jpg",
+          "gt": "gt/leather-jacket-white_480_gt.png",
+          "candidate": "gt-candidate/leather-jacket-white_480_gt.png",
+          "status": "candidate"
+        },
+        {
+          "level": "1200",
+          "raw": "raw/leather-jacket-white_1200.jpg",
+          "gt": "gt/leather-jacket-white_1200_gt.png",
+          "candidate": "gt-candidate/leather-jacket-white_1200_gt.png",
+          "status": "candidate"
+        },
+        {
+          "level": "2000",
+          "raw": "raw/leather-jacket-white_2000.jpg",
+          "gt": "gt/leather-jacket-white_2000_gt.png",
+          "candidate": "gt-candidate/leather-jacket-white_2000_gt.png",
+          "status": "candidate"
+        }
+      ]
+    },
+    {
+      "id": "white-tee-grey",
+      "title": "白色 T 恤 · 浅灰底",
+      "difficulty": "hard",
+      "tags": [
+        "白对白",
+        "低反差",
+        "平铺",
+        "细领口"
+      ],
+      "source": "Pexels #12025472（https://www.pexels.com/photo/a-blank-white-shirt-12025472/）",
+      "license": "Pexels License",
+      "note": "白色衣物放浅灰底，前景与背景亮度差很小，考验弱边界分割",
+      "levels": [
+        {
+          "level": "480",
+          "raw": "raw/white-tee-grey_480.jpg",
+          "gt": "gt/white-tee-grey_480_gt.png",
+          "candidate": "gt-candidate/white-tee-grey_480_gt.png",
+          "status": "candidate"
+        },
+        {
+          "level": "1200",
+          "raw": "raw/white-tee-grey_1200.jpg",
+          "gt": "gt/white-tee-grey_1200_gt.png",
+          "candidate": "gt-candidate/white-tee-grey_1200_gt.png",
+          "status": "candidate"
+        },
+        {
+          "level": "2000",
+          "raw": "raw/white-tee-grey_2000.jpg",
+          "gt": "gt/white-tee-grey_2000_gt.png",
+          "candidate": "gt-candidate/white-tee-grey_2000_gt.png",
+          "status": "candidate"
+        }
+      ]
+    },
+    {
+      "id": "pink-tee-rail",
+      "title": "粉色 T 恤 · 白色挂杆",
+      "difficulty": "medium",
+      "tags": [
+        "挂拍",
+        "冷色墙面",
+        "布料垂坠",
+        "白色背景"
+      ],
+      "source": "Pexels #9558761（https://www.pexels.com/photo/pink-long-sleeve-shirt-hanging-on-white-metal-bar-9558761/）",
+      "license": "Pexels License",
+      "note": "挂在白色金属杆上的单件 T 恤，杆子在主体后方穿过，考验是否把杆子留在前景",
+      "levels": [
+        {
+          "level": "480",
+          "raw": "raw/pink-tee-rail_480.jpg",
+          "gt": "gt/pink-tee-rail_480_gt.png",
+          "candidate": "gt-candidate/pink-tee-rail_480_gt.png",
+          "status": "candidate"
+        },
+        {
+          "level": "1200",
+          "raw": "raw/pink-tee-rail_1200.jpg",
+          "gt": "gt/pink-tee-rail_1200_gt.png",
+          "candidate": "gt-candidate/pink-tee-rail_1200_gt.png",
+          "status": "candidate"
+        },
+        {
+          "level": "2000",
+          "raw": "raw/pink-tee-rail_2000.jpg",
+          "gt": "gt/pink-tee-rail_2000_gt.png",
+          "candidate": "gt-candidate/pink-tee-rail_2000_gt.png",
+          "status": "candidate"
+        }
+      ]
+    },
+    {
+      "id": "floral-blouse-hanger",
+      "title": "印花衬衫 · 灰墙木架",
+      "difficulty": "medium",
+      "tags": [
+        "花纹",
+        "挂拍",
+        "高饱和",
+        "衣架"
+      ],
+      "source": "Pexels #19895949（https://www.pexels.com/photo/19895949/）",
+      "license": "Pexels License",
+      "note": "高饱和印花加木衣架，考验花纹边界与衣架去除",
+      "levels": [
+        {
+          "level": "480",
+          "raw": "raw/floral-blouse-hanger_480.jpg",
+          "gt": "gt/floral-blouse-hanger_480_gt.png",
+          "candidate": "gt-candidate/floral-blouse-hanger_480_gt.png",
+          "status": "candidate"
+        },
+        {
+          "level": "1200",
+          "raw": "raw/floral-blouse-hanger_1200.jpg",
+          "gt": "gt/floral-blouse-hanger_1200_gt.png",
+          "candidate": "gt-candidate/floral-blouse-hanger_1200_gt.png",
+          "status": "candidate"
+        },
+        {
+          "level": "2000",
+          "raw": "raw/floral-blouse-hanger_2000.jpg",
+          "gt": "gt/floral-blouse-hanger_2000_gt.png",
+          "candidate": "gt-candidate/floral-blouse-hanger_2000_gt.png",
+          "status": "candidate"
+        }
+      ]
+    },
+    {
+      "id": "pattern-dress-blue",
+      "title": "印花吊带裙 · 蓝灰背景",
+      "difficulty": "medium",
+      "tags": [
+        "吊带",
+        "花纹",
+        "挂拍",
+        "暗背景"
+      ],
+      "source": "Pexels #14513896（https://www.pexels.com/photo/14513896/）",
+      "license": "Pexels License",
+      "note": "细吊带与裙摆镂空，考验细结构保留",
+      "levels": [
+        {
+          "level": "480",
+          "raw": "raw/pattern-dress-blue_480.jpg",
+          "gt": "gt/pattern-dress-blue_480_gt.png",
+          "candidate": "gt-candidate/pattern-dress-blue_480_gt.png",
+          "status": "candidate"
+        },
+        {
+          "level": "1200",
+          "raw": "raw/pattern-dress-blue_1200.jpg",
+          "gt": "gt/pattern-dress-blue_1200_gt.png",
+          "candidate": "gt-candidate/pattern-dress-blue_1200_gt.png",
+          "status": "candidate"
+        },
+        {
+          "level": "2000",
+          "raw": "raw/pattern-dress-blue_2000.jpg",
+          "gt": "gt/pattern-dress-blue_2000_gt.png",
+          "candidate": "gt-candidate/pattern-dress-blue_2000_gt.png",
+          "status": "candidate"
+        }
+      ]
+    },
+    {
+      "id": "white-tee-clips",
+      "title": "白色 T 恤 · 木夹与深蓝底",
+      "difficulty": "hard",
+      "tags": [
+        "白对深底",
+        "木夹",
+        "细绳",
+        "小附件"
+      ],
+      "source": "Pexels #6589324（https://www.pexels.com/photo/t-shirt-pinned-with-clips-6589324/）",
+      "license": "Pexels License",
+      "note": "白 T 恤用两个木夹挂在深蓝背景，附件与主体相连，考验小附件取舍一致性",
+      "levels": [
+        {
+          "level": "480",
+          "raw": "raw/white-tee-clips_480.jpg",
+          "gt": "gt/white-tee-clips_480_gt.png",
+          "candidate": "gt-candidate/white-tee-clips_480_gt.png",
+          "status": "candidate"
+        },
+        {
+          "level": "1200",
+          "raw": "raw/white-tee-clips_1200.jpg",
+          "gt": "gt/white-tee-clips_1200_gt.png",
+          "candidate": "gt-candidate/white-tee-clips_1200_gt.png",
+          "status": "candidate"
+        },
+        {
+          "level": "2000",
+          "raw": "raw/white-tee-clips_2000.jpg",
+          "gt": "gt/white-tee-clips_2000_gt.png",
+          "candidate": "gt-candidate/white-tee-clips_2000_gt.png",
+          "status": "candidate"
+        }
+      ]
+    },
+    {
+      "id": "white-cami-pink",
+      "title": "白色缎面吊带 · 金属衣架",
+      "difficulty": "hard",
+      "tags": [
+        "缎面高光",
+        "金属衣架",
+        "细绳",
+        "白对粉"
+      ],
+      "source": "Pexels #35538618（https://www.pexels.com/photo/35538618/）",
+      "license": "Pexels License",
+      "note": "缎面高光加金属衣架与绳，候选 GT 保留衣架与绳（模型视作主体延伸），是边界口径最难的一类",
+      "levels": [
+        {
+          "level": "480",
+          "raw": "raw/white-cami-pink_480.jpg",
+          "gt": "gt/white-cami-pink_480_gt.png",
+          "candidate": "gt-candidate/white-cami-pink_480_gt.png",
+          "status": "candidate"
+        },
+        {
+          "level": "1200",
+          "raw": "raw/white-cami-pink_1200.jpg",
+          "gt": "gt/white-cami-pink_1200_gt.png",
+          "candidate": "gt-candidate/white-cami-pink_1200_gt.png",
+          "status": "candidate"
+        },
+        {
+          "level": "2000",
+          "raw": "raw/white-cami-pink_2000.jpg",
+          "gt": "gt/white-cami-pink_2000_gt.png",
+          "candidate": "gt-candidate/white-cami-pink_2000_gt.png",
+          "status": "candidate"
+        }
+      ]
+    },
+    {
+      "id": "white-lace-room",
+      "title": "白色蕾丝连衣裙 · 室内场景",
+      "difficulty": "hard",
+      "tags": [
+        "蕾丝",
+        "室内场景",
+        "白对浅墙",
+        "挂拍"
+      ],
+      "source": "Pexels #7532776（https://www.pexels.com/photo/7532776/）",
+      "license": "Pexels License",
+      "note": "浅色蕾丝裙挂在真实室内，背景有家具与织物，考验复杂背景去噪与浅色主体完整",
+      "levels": [
+        {
+          "level": "480",
+          "raw": "raw/white-lace-room_480.jpg",
+          "gt": "gt/white-lace-room_480_gt.png",
+          "candidate": "gt-candidate/white-lace-room_480_gt.png",
+          "status": "candidate"
+        },
+        {
+          "level": "1200",
+          "raw": "raw/white-lace-room_1200.jpg",
+          "gt": "gt/white-lace-room_1200_gt.png",
+          "candidate": "gt-candidate/white-lace-room_1200_gt.png",
+          "status": "candidate"
+        },
+        {
+          "level": "2000",
+          "raw": "raw/white-lace-room_2000.jpg",
+          "gt": "gt/white-lace-room_2000_gt.png",
+          "candidate": "gt-candidate/white-lace-room_2000_gt.png",
+          "status": "candidate"
+        }
+      ]
+    }
+  ],
+  "vendor_note": "网络采集样本均来自 Pexels（Pexels License，可免费使用、无需署名）；source 记录原图页面与编号，用户可自行复核授权。"
+}

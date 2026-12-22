@@ -1,6 +1,6 @@
 [package]
 name = "wardrobe"
-version = "0.6.0"
+version = "0.6.1"
 description = "衣橱 · 私人衣帽间 — 本地优先的个人衣橱、自动抠图与今日着装桌面软件"
 authors = ["衣橱 Wardrobe"]
 edition = "2021"

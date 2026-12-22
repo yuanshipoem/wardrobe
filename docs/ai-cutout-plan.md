@@ -727,3 +727,116 @@ BiRefNet 两条路线实测不通后，按建议转向「不换模型、加强�
 - 安装 fp32（正确文件名 `isnet-general-use-fp32.onnx`，176MB）后：`cutoutModels` 显示 `isnet-int8 / isnet-fp32` 均就绪；修复环境单例后 Auto 与显式 `fp32` 均返回 `engine: ai:isnet-fp32`（精细档同样走 fp32）。
 - 存档室示例原片：界面显示「用时 … · 主色 驼色 #A07A57 · 原片 683×683 → 成片 390×540 · 成片体检 89 分」，悬停含低置信 / 边界熵等指标，引擎行显示「端侧 AI 抠图 · ISNet int8 · 不上传云端」。
 - 修边闭环：进入修边 → 硬边笔刷擦除（alpha 255 → 0）→ 应用修边 → `hasAuto=true`、`media/u-…-auto.png` 生成且与成片不同（250,845 vs 201,017 字节）、`mediaMap` 与 `cutUrl` 更新；再次进入修边 → 「恢复自动」可用 → 点击后成片字节与 `-auto.png` 完全一致、退出修边且 `hasAuto=false`；全程无页面运行时错误。
+
+## 21. 真实照片 GT 评测集（Phase 0，2026-12-22）
+
+### 21.1 动机与边界
+
+- 此前调参只在 5 张 480×360 合成图上做，真实照片（纹理、分辨率、同色背景误判）只有目视结论，缺可复现的尺子。
+- 本轮建成 **真实原片 × 3 档分辨率（480 / 1200 / 2000）× 固定候选 GT × 像素指标 × 分层报表** 的评测链路，并配套人工标注工作台。
+- **硬边界**：项目只有 2 张真实原片且没有人工精修 GT。`gt-candidate/` 由当前最强配置（精细档翻转 TTA + 生产精修链）生成，是**冻结的相对参照尺**，用于参数 A/B；不能宣称绝对精度。只有经 `tools/gt-annotator` 复核并写入 `gt/` 的 verified GT 才支撑绝对结论与质量分标定。
+- 自洽证据：`real_bench` 在 `BENCH_TTA=1` 下全部指标 **0.0000**（候选 GT 与精细档输出逐像素一致），证明基准可复现，也说明默认单遍（`BENCH_TTA=0`）的分数是「与精细档的输出差」而非绝对误差。
+
+### 21.2 交付物
+
+- **评测集** `app/tests/fixtures/cutout-real/`：`manifest.json`（schema `wardrobe-cutout-gt/1`：来源 / 难度 / 标签 / 三档 level / GT 状态）、`raw/`、`gt-candidate/`、`gt/`、`gen_real_raw.py`（原片→三档长边 JPEG q92）、`README.md`（采集与验收协议、指标口径、基线表）。
+- **候选 GT 生成** `src-tauri/examples/real_gt_gen.rs`：读 raw、精细档 TTA + 生产精修链，输出与原片严格同尺寸的灰度 alpha PNG。6 张（2 样本 × 3 档）全部生成且尺寸逐张核对一致。
+- **分层基准** `src-tauri/examples/real_bench.rs`：读 manifest，输出逐 level 指标 + 按分辨率档 / 难度分组汇总，并写三联预览（pred / gt / diff）。指标：MAE、edgeMAE、SAD、IoU、覆盖率、`conn`（8 邻域连通域数，>128 且 ≥12px）、严重失败（IoU<0.90 或覆盖率偏差>10%）；支持 `REAL_GT=candidate|verified`、`BENCH_TTA`、`REF_*` 消融与 `BENCH_THREADS`。
+  - 口径修正：edgeMAE 的边界带由「GT 软 alpha（0.02<g<0.98）」改为「GT 二值轮廓 2px 形态学梯度带」，因精修输出硬边、软像素仅占 1–2%，旧口径在合成集外恒 0 无区分度。
+  - 统计修正：`edge_sum` 统一按「误差求和 ÷ 边界带像素总数」汇总，修正初版把每图均值再除以像素数的量纲 bug。
+- **标注工作台** `tools/gt-annotator/index.html`：纯静态页（复用项目字体与静奢令牌），载入 manifest 样本、显示候选 alpha、笔刷擦除/恢复 + 相似区魔棒、缩放平移、导出与 raw 同尺寸的灰度 PNG 到 `gt/`，并给出把 manifest 对应 level 改为 `verified` 的指引。端到端走查 10/10（载入 6 档、笔刷改 alpha、魔棒连通、缩放平移、导出 PNG 尺寸一致、无运行时错误）。
+
+### 21.3 基线实测（v0.6.0 · ISNet int8 单遍 + 生产精修默认）
+
+| 分层 | MAE | edgeMAE | IoU | 覆盖率 pred/gt | conn pred/gt | 严重失败 |
+|---|---|---|---|---|---|---|
+| 480 | 0.0254 | 0.1039 | 0.9711 | 0.408 / 0.392 | 1.00 / 1.00 | 0 |
+| 1200 | 0.0057 | 0.1008 | 0.9933 | 0.396 / 0.391 | 1.00 / 1.00 | 0 |
+| 2000 | 0.0055 | 0.1056 | 0.9931 | 0.396 / 0.391 | 3.50 / 2.00 | 0 |
+| 汇总 | 0.0122 | 0.1039 | 0.9858 | 0.400 / 0.392 | 1.83 / 1.33 | 0 |
+
+难度分组：`medium`（camel-coat）edgeMAE 0.1813 / IoU 0.9961；`hard`（cream-cardigan）edgeMAE 0.0521 / IoU 0.9756。逐张差异集中在 **cream-cardigan 480 档**（edgeMAE 0.1251、IoU 0.9464、cov 0.557 vs 0.527），其余 5 档 IoU ≥ 0.990。
+
+### 21.4 读表结论与后续
+
+1. **低分辨率 + 单遍是该样本的语义误判点**：cream-cardigan 480 档单遍多吃 3% 同色床单，1200 / 2000 档同图又干净——TTA 能压回。提示低分辨率下同色纹理仍是最大短板，且该样本是候选置信度最低者，应优先人工复核。
+2. **高分辨率碎片偏多**：2000 档 `conn` pred 3.50 vs gt 2.00，多出 ≥12px 连通域；当前 cleanup 的 12px 绝对阈值随分辨率不变，后续可按工作边长缩放。
+3. **边界带口径对分辨率敏感**：camel-coat 等亮度异色边界在 1200/2000 的 edgeMAE（0.19–0.20）高于 480（0.07），是边界带像素增多所致而非精度倒退；A/B 应在同分辨率内比较。
+4. **样本量仍小**（2 样本 / 6 level），只够做方向性判断；下一步按 README 协议扩样（目标 ≥20 张覆盖 8 类难度）、优先人工复核 hard 样本，再把 `real_bench` 基线纳入回归。
+
+### 21.5 验证
+
+- `cargo clippy --example real_bench --example real_gt_gen -- -D warnings` 无警告；`real_bench` 单遍 / `BENCH_TTA=1` 两次跑通，TTA 对照全 0 印证可复现。
+- 标注工作台端到端走查 10/10（Playwright）：样本下拉 6 项、载入 raw + candidate、笔刷擦除改变 alpha、魔棒只清连通块、缩放平移、导出 PNG 与 raw 同尺寸、无运行时错误；桌面 / 窄屏无横向溢出。
+- 本轮未改生产推理与前端业务代码；`cargo test --lib` 52/52 与 `npm test` 14 套件重跑通过。
+- 遗留：人工 verified GT（全部 6 个 level 待复核）、真实样本扩充、`REAL_GT=verified` 基线；Phase 2 剩余「原片上限 1400→2000 + 历史藏品批量重抠」未做；CI 仍未建。
+
+## §22 真实样本扩充、调参消融与标准档「疑边自动补算」（2026-12-22）
+
+### 22.1 网络真实样本扩充（10 样本 × 3 档 = 30 level）
+
+- 抓取：Commons / Openverse 在当前网络不可达；改用 Pexels 搜索页（WebFetch 读取）+ 图片 CDN `images.pexels.com/photos/<id>/pexels-photo-<id>.jpeg?cs=srgb&fm=jpg&w=2400`。许可：Pexels License（可免费使用、无需署名），manifest `vendor_note` 与每条 `source` 记录原图页面与编号。
+- 流程：采集候选 10 张 → 缩三档（480 / 1200 / 2000，JPEG q92）→ 精细档 TTA 生成候选 GT → 逐张目视复核。**剔除 2 张坏候选**：`grey-knit-hanger`（480 档 cov 0.001，衣架/杂物被当主体）、`white-lace-dress-grey`（480 档 cov 0.021，裙子被切）。最终入库 8 张新样本 + 原有 2 张 = 10 样本 30 level：
+  - easy：`leather-jacket-white`（白底平铺皮夹克）
+  - medium：`pink-tee-rail`（白色挂杆）、`floral-blouse-hanger`（灰墙木架）、`pattern-dress-blue`（蓝灰底）、`camel-coat`
+  - hard：`white-tee-grey`（白 T 浅灰底）、`white-tee-clips`（木夹 + 深蓝底）、`white-cami-pink`（白缎面吊带 + 金属衣架）、`white-lace-room`（室内场景）、`cream-cardigan`
+  - 说明：`white-cami-pink`、`white-tee-clips` 的候选 GT 保留了衣架 / 绳 / 木夹（ISNet 视作主体延伸），标注为难点样本而非标注错误；30 个 level 全部仍是 `candidate`，待人工复核。
+- 基线命令（release）：`real_bench.exe "app/tests/fixtures/cutout-real" ".workbuddy/real_bench_out_rel" "src-tauri/resources/models/isnet-general-use-int8.onnx"`，约 85 s；`BENCH_TTA=1` 仍全 0（自洽）。
+
+### 22.2 扩充后基线（ISNet int8 单遍 + 精修默认）
+
+| 分层 | MAE | edgeMAE | IoU | 覆盖率 pred/gt | conn pred/gt | 严重失败 |
+|---|---|---|---|---|---|---|
+| 480 | 0.0079 | 0.0557 | 0.9896 | 0.267 / 0.264 | 1.30 / 1.40 | 0 |
+| 1200 | 0.0047 | 0.0573 | 0.9940 | 0.267 / 0.264 | 1.60 / 1.10 | 0 |
+| 2000 | 0.0035 | 0.0597 | 0.9953 | 0.266 / 0.265 | 2.10 / 2.50 | 0 |
+| 汇总 | 0.0054 | 0.0585 | 0.9929 | 0.267 / 0.264 | 1.67 / 1.67 | 0 |
+
+按难度（edgeMAE / IoU）：easy 0.0401 / 0.9989；medium 0.0591 / 0.9942；hard 0.0600 / 0.9907。
+
+最差 level（单遍 vs 精细档 GT）：
+- `camel-coat` 1200 / 2000：edgeMAE 0.1887 / 0.2012（边界带内单遍偏宽，pred>gt 像素占 31% vs 5%；放大最大差异位置仅 1–2px 亚像素边界差，无可见缺陷）。
+- `cream-cardigan` 480：0.1251 / IoU 0.9464（cov 0.557 vs 0.527，同色床单误吃）。
+- `white-tee-grey` 2000：0.1071 / 0.9959；`white-cami-pink` 480：0.1035 / 0.9821（cov 0.150/0.160 偏薄）；`pink-tee-rail` 1200：0.0868 / 0.9753（cov 0.313/0.292，单遍保留挂杆）。
+- 耗时拆分（1200 档）：推理约 1.7–2.2 s、精修约 0.19–0.33 s。
+
+### 22.3 单参数消融（1200 档，10 样本；默认 edgeMAE 0.0573 / IoU 0.9940）
+
+| 改动 | edgeMAE | 结论 |
+|---|---|---|
+| bin_threshold 0.78 / 0.82 / 0.86 | 0.0570 / 0.0592 / 0.0679 | 无改善 |
+| band 1 / 3 | 0.0830 / 0.0703 | 变差 |
+| radius 4 / 8 | 变差 | 保持 6 |
+| matte_blend 0.4 / 0.8 | 变差 | 保持 0.6 |
+| sample_sigma 40 / 80 | 变差 | 保持 60 |
+| hole_fill 0 / 0.02 | 0.0565（MAE/IoU 变差）/ 变差 | 保持 0.01 |
+| keep_prob 0.75 / 0.90 | 基本无变化 | 保持 0.82 |
+| adaptive=0 | 0.0588 | 保持自适应 |
+| color_guide=gray | 0.0652 | 保持 RGB |
+| edge_lo/hi 收紧（.10/.90、.14/.86） | 0.0607 / 0.0660 | 越紧越差 |
+
+结论：当前默认已是该评测集上的局部最优，**单靠精修调参没有空间**；误差主要来自单遍与 TTA 的概率图差异。
+
+### 22.4 标准档「疑边自动补算翻转 TTA」
+
+- 观察：单遍结果 `Quality.boundary_entropy`（边界带模型概率平均熵）能区分 TTA 是否带来实质变化——熵 ≥ 0.55 的 10 个 level（camel .58/.64/.61、cream 480 .62、tee-grey .58/.61/.56、pink-rail 1200 .59、cami .58/.58）中 8 个差异显著；熵 ≤ 0.54 的差异都很小。体检总分 `hazard_score` 与 TTA 收益不相关（camel 86 分、cream 94 分却差异大），不能用来触发。
+- 实现：`matting::AUTO_ESCALATE_ENTROPY = 0.55`、`should_auto_escalate(&Quality)`；`try_model` 在标准档（非精细 / 非 TTA）先跑单遍 + 精修，若 `boundary_entropy ≥ 0.55` 再补一次翻转 TTA + 精修并以其结果为准（与精细档一致）；精细档直接 TTA 不重复计算；基础引擎与透明底直通不受影响。新增单测 `auto_escalate_only_on_uncertain_boundary`（0.40 / 0.549 不触发，0.55 / 0.64 触发）。
+- 实测（`BENCH_AUTO=1` 模拟，其余默认；30 level 触发 10 个）：
+
+| 分层 | 默认单遍 edgeMAE / IoU | 自动补算 edgeMAE / IoU |
+|---|---|---|
+| 480 | 0.0557 / 0.9896 | 0.0091 / 0.9978 |
+| 1200 | 0.0573 / 0.9940 | 0.0129 / 0.9977 |
+| 2000 | 0.0597 / 0.9953 | 0.0357 / 0.9961 |
+| 汇总 | 0.0585 / 0.9929 | **0.0254 / 0.9972** |
+
+汇总 MAE 0.0054 → 0.0021、SAD 0.0195 → 0.0088、严重失败仍 0；按难度 medium 0.0591 → 0.0149、hard 0.0600 → 0.0315，easy 无触发保持 0.0401。
+- 代价：仅触发 level 多付一次推理（约 2 倍耗时），30 level 中 10 个触发 ≈ 平均 +33% 推理；边界熵低的场景仍单遍。
+- 前端：设置页「细节档位」标准档按钮改为「标准 · 单遍 · 疑边自动复核」，说明段落与 `cutoutModeHint()` 同步（「边缘不确定（边界熵高）时自动补一次翻转复核」），前端回归全绿。
+- 未命中案例（如实）：`white-cami-pink` 2000 档边界熵 0.51 未触发，仍留 edgeMAE 0.0839；阈值降到 0.50 可覆盖（同时会多触发 cream-cardigan 1200 .54 等），当前取 0.55 以控制误触发与耗时，后续可结合人工 GT 再标定。
+
+### 22.5 验证与局限
+
+- 验证：`cargo test --lib` 53/53（含新增自动补算单测）、`cargo clippy --all-targets -- -D warnings` 无警告、`npm test` 14 套件全绿；`real_bench` 单遍 / 自动补算各跑通，基线两次数字一致。
+- 局限：候选 GT = 精细档输出，自动补算后触发 level 指标归零属自洽，**不代表绝对精度**；30 level 仍无人工 verified GT；`pink-tee-rail` 的挂杆属模型语义选择，需人工 GT 才能判定是否应保留；样本仅 10 张，结论待扩充。
+- 本轮未提交、未发布。

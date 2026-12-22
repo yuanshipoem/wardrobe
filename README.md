@@ -3,12 +3,14 @@
 > 把衣橱挂成一场私展的本地优先桌面软件。
 > **自动抠图 → 统一影调 → 编目收藏（品牌 / 材质 / 价格 / 多图档案）→ 洗护流转 → 今日着装（内置推荐 / AI 推荐 / 自定）→ 可编辑的穿着志 → 档案馆（编年 / 流转 / 洗护 / 预算与愿望清单）**，带独立设置页。
 
-![version](https://img.shields.io/badge/version-0.6.0-96764B)
+![version](https://img.shields.io/badge/version-0.6.1-96764B)
 ![platform](https://img.shields.io/badge/platform-Windows-191510)
 ![stack](https://img.shields.io/badge/stack-Tauri%202%20%2B%20Rust%20%2B%20vanilla%20JS-5E2027)
 ![license](https://img.shields.io/badge/license-MIT-857B6C)
 
 界面采用静奢（quiet luxury）高定沙龙视觉系统：象牙纸底 `#F3F0E9`、墨 `#191510`、灰褐、古铜 `#96764B`、波尔多红 `#5E2027`，发丝线分隔、留白、圆形印章与细体宋 / 衬线排印；离线字体随包分发，不依赖任何在线资源。
+
+![今日着装与展签](docs/screenshots/01-look.jpg)
 
 ---
 
@@ -31,37 +33,60 @@
 
 ## 1. 它是什么
 
-**衣橱 · MAISON WARDROBE**（`v0.6.0`）是一个 **Tauri 2 + Rust + 原生前端** 的 Windows 桌面软件，帮个人打理每天穿什么，并把衣橱当成一座私人博物馆来经营：
+**衣橱 · MAISON WARDROBE**（`v0.6.1`）是一个 **Tauri 2 + Rust + 原生前端** 的 Windows 桌面软件，帮个人打理每天穿什么，并把衣橱当成一座私人博物馆来经营：
 
 - **本地优先**：无账号、无遥测，数据只落在本机 `%APPDATA%\cn.atelier.wardrobe\`。
-- **端侧 AI 抠图**：默认内置 ISNet-general-use（int8，Apache-2.0）分割模型，纯离线推理、照片不上传；概率图经自适应分辨率精修链（RGB 引导滤波、BFS 边界带、颜色相似度采样、前景色去污染 v2）按原图分辨率成片。下载高清 fp32 模型（176 MB）后「端侧 AI」优先用它，实测比 int8 更快也更准；内置模型缺失 / 校验失败会自动从安装资源修复，仍不可用则回退内置纯 Rust 经典引擎并说明原因。成片附「成片体检」分与提示；设置页可切换端侧 AI / 高清 fp32 / 基础引擎三档、下载 / 导入 / 移除模型；修边支持笔刷、相似区魔棒、按住看自动与一键恢复自动，并具备画布缩放平移、键盘快捷键与笔刷屏幕等效 px 提示。结果区提供一键重抠：可复用当前原片按「标准 / 精细 / 基础」三档或「重新检测」换档重算，不必回设置或重新上传；成片体检分偏低或引擎告警时直接在告警条给出「用精细档重抠」「进入修边」快捷动作。原本就是透明底的 PNG 直接沿用原 alpha。
+- **端侧 AI 抠图**：默认内置 ISNet-general-use（int8，Apache-2.0）分割模型，纯离线推理、照片不上传；概率图经自适应分辨率精修链（RGB 引导滤波、BFS 边界带、颜色相似度采样、前景色去污染 v2）按原图分辨率成片。下载高清 fp32 模型（176 MB）后「端侧 AI」优先用它，实测比 int8 更快也更准；内置模型缺失 / 校验失败会自动从安装资源修复，仍不可用则回退内置纯 Rust 经典引擎并说明原因。成片附「成片体检」分与提示（标准档边界带概率熵偏高时自动补一次翻转复核，结果与精细档一致）；设置页可切换端侧 AI / 高清 fp32 / 基础引擎三档、下载 / 导入 / 移除模型；修边支持笔刷、相似区魔棒、按住看自动与一键恢复自动，并具备画布缩放平移、键盘快捷键与笔刷屏幕等效 px 提示。结果区提供一键重抠：可复用当前原片按「标准 / 精细 / 基础」三档或「重新检测」换档重算，不必回设置或重新上传；成片体检分偏低或引擎告警时直接在告警条给出「用精细档重抠」「进入修边」快捷动作。原本就是透明底的 PNG 直接沿用原 alpha。
 - **AI 可选**：可接入任意 OpenAI 兼容的第三方接口，内置 OpenCode Go 订阅 / OpenCode Models 按量、OpenAI、DeepSeek、通义、Kimi、智谱、硅基流动、OpenRouter、Ollama、LM Studio 等预设，也可用「自定义」填中转网关或自建服务；设置页可一键「获取模型」从接口拉取列表（标注是否可识图）。用于衣橱穿搭推荐与照片识图编目；不配置也能完整使用全部核心流程。
 - **天气自动**：经 Open-Meteo 拉取实时天气与城市地理编码，失败时自动降级为手填。
 
-### 当前状态（v0.6.0）
+### 当前状态（v0.6.1）
 
 | 项 | 状态 |
 |---|---|
 | 核心功能 | 展厅 / 展签（细节缩略条 + 灯箱）/ 今日着装 / 自定着装 / 存档室 / 编目（多图档案 + 洗护流程）/ 出藏流转 / 穿着志 / 编年日历 / 档案馆五分区（含洗护 / 入藏）/ 愿望清单与预算 / 备份恢复 / 设置 全部可用 |
 | 数据落盘 | 原子写入（临时文件 + 替换）+ 180ms 防抖；关闭窗口前 Rust 侧 `CloseRequested` 强制落盘 |
 | 备份 | 手动 / 每日首次启动自动备份，保留最近 7 份；备份列表一键恢复（结构校验 + 二次确认 + 恢复前自动留一份） |
-| 发布版 | 当前最新版本为 [v0.6.0 `wardrobe-v0.6.0-win-x64.zip`](https://github.com/yuanshipoem/wardrobe/releases/download/v0.6.0/wardrobe-v0.6.0-win-x64.zip)（Windows x64 免安装压缩包 60,839,295 字节，SHA-256 `fb171fd4a93242dbc99055f91ad25157b59c8dd07643637bc30827fb332c73b8`，含 exe + 内置 ISNet int8 模型 + DirectML.dll；也可按 3.3 节本地构建） |
-| 测试 | Rust `cargo test --lib` 52/52；`cargo clippy --all-targets` 无警告；前端 `cd app && npm test` 14 套件全绿（单元 + 冒烟 + 回归 + v0.2 + v0.3 藏品深度 + 可访问性 + P1 / P2 / P3 / P4 / P5 / P6 / P7 / P8 守护 + 静态自检） |
+| 发布版 | 当前最新版本为 [v0.6.1 `wardrobe-v0.6.1-win-x64.zip`](https://github.com/yuanshipoem/wardrobe/releases/download/v0.6.1/wardrobe-v0.6.1-win-x64.zip)（Windows x64 免安装压缩包 67,123,645 字节，SHA-256 `c49d2e5d014eebfd15f0e5f5c75ef4ee564ae97f4aced1e20930f53445286ad3`，含 exe + 内置 ISNet int8 模型 + DirectML.dll；也可按 3.3 节本地构建） |
+| 测试 | Rust `cargo test --lib` 53/53；`cargo clippy --all-targets` 无警告；前端 `cd app && npm test` 14 套件全绿（单元 + 冒烟 + 回归 + v0.2 + v0.3 藏品深度 + 可访问性 + P1 / P2 / P3 / P4 / P5 / P6 / P7 / P8 守护 + 静态自检）；另有真实照片评测集基线 `real_bench`（30 level，候选 GT，含自动补算对照，§5.1） |
 | 安装包 | 发布版为免安装 zip（解压即用，保持 `models/` 与 exe 同目录）；仓库已配置 NSIS 目标，需自行执行 `cargo tauri build` 生成 |
 | 已知边界 | 见 [第 10 节](#10-说明与边界) |
+
+### 本版更新（v0.6.1）
+
+- **标准档疑边自动补算**：标准档单遍 + 精修后检查边界带概率熵，≥ 0.55 时自动补一次翻转 TTA 并以补算结果为准（结果与精细档一致）；30 个真实 level 中 10 个触发，edgeMAE 0.0585 → **0.0254**、IoU 0.9929 → **0.9972**、MAE 0.0054 → 0.0021；边界清晰的图仍只跑单遍。
+- **真实照片评测集扩充到 10 张 × 3 档 = 30 level**：新增 8 张 Pexels 真实衣物照（easy 1 / medium 4 / hard 5，Pexels License），配套候选 GT 生成 `real_gt_gen`、分层基准 `real_bench` 与标注工作台 `tools/gt-annotator`。
+- **参数消融结论**：1200 档逐项消融（阈值 / band / radius / blend / sigma / hole / keep_prob / adaptive / RGB 引导 / edge 区间）均无改善，默认精修已是该评测集上的局部最优，误差来自单遍与 TTA 的概率图差异。
+- **界面与文档**：设置页标准档标注「标准 · 单遍 · 疑边自动复核」；README 新增界面截图；`docs/ai-cutout-plan.md` 新增 §22。
+- **验证**：Rust 53/53、clippy 无警告、前端 14 套件全绿；升级兼容 v0.6.0（直接覆盖 exe，保留 `DirectML.dll` 与 `models/`）。
 
 ---
 
 ## 2. 界面预览
 
-> 首次启动会自动写入 18 件示例藏品（驼色大衣、炭灰高领羊绒衫、白色球鞋……），你可以在展厅里直接体验筛选、排序、今日着装与档案馆；改过的数据只存在本机。
+> 首次启动会自动写入 18 件示例藏品（驼色大衣、炭灰高领羊绒衫、白色球鞋……），你可以在展厅里直接体验筛选、排序、今日着装与档案馆；改过的数据只存在本机。以下截图来自浏览器预览模式（与桌面版共用同一套前端，数据落在 localStorage；桌面版落盘到 `%APPDATA%`）。
 
-主界面采用「展墙 + 展签」布局：
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/02-hall.jpg" alt="展厅与展签" width="100%"></td>
+    <td width="50%"><img src="docs/screenshots/03-lab.jpg" alt="存档室：抠图前后对比与一键重抠" width="100%"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/04-retouch.jpg" alt="修边：笔刷、相似区魔棒与缩放" width="100%"></td>
+    <td><img src="docs/screenshots/06-settings.jpg" alt="设置：抠图精度、细节档位与模型管理" width="100%"></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/screenshots/05-archive.jpg" alt="档案馆：总览、编年、流转、洗护、预算与愿望" width="100%"></td>
+  </tr>
+</table>
 
-- **顶栏**：自绘无边框标题栏（拖拽 / 最小化 / 最大化 / 关闭）、品牌标记与字标、四栏导航（展厅 / 今日着装 / 存档室 / 档案馆）、城市天气、设置齿轮与「＋ 入藏一件」。
-- **索引栏**：按类别、展区、洗护中、换季箱叠加筛选；底部「洗护中」统计待洗与送洗中的件数；窄屏（≤1240px）自动收起。
-- **展厅**：藏品卡片按「策展顺序 / 穿着次数 / 价格高低」排序，展示卡片缩略图与编号；卡片角标会标注「送洗中 / 待洗 / 新入藏」。
-- **展签**：选中藏品的完整档案——品牌、材质与成分、颜色、位置、入藏时间与购入地、价格与单次穿着成本、近 9 周穿着柱状图、备注、**细节图缩略条（细节 / 洗标 / 小票，点击打开灯箱）**、**洗护状态条（待洗 / 送洗中 · 预计取回日）**，以及今日着此件 / 洗护流转 / 影调切换 / 编目等操作。
+- **展厅与展签**（左上）：藏品卡片按「策展顺序 / 穿着次数 / 价格高低」展示，右侧展签给出品牌、材质、价格、单次穿着成本、9 周穿着柱状图、细节图缩略条与洗护状态；卡片角标标注「送洗中 / 待洗 / 新入藏」。
+- **存档室**（右上）：原片与成片可拖动中线对比；右侧自动编目表单同步填写分类、材质、季节与洗护；下方「修边」「重抠」两栏支持三档重抠与重新检测。
+- **修边**（左下）：在成片上直接擦除残留背景或恢复衣角，支持笔刷与相似区魔棒、边缘软硬切换、画布缩放平移与快捷键，不改动原片。
+- **设置**（右下）：抠图精度三档引擎（端侧 AI / 高清 fp32 / 基础）、细节档位（标准 · 单遍 · 疑边自动复核 / 精细 · 翻转复核）、模型管理与数据备份。
+- **档案馆**（下）：藏品概览、编年日历、流转表现、洗护记录、入藏预算与愿望清单。
+
+> 截图可用 `cd app && node tests/screenshot.js` 重新生成（无头 Chrome，1480×930）。
 
 ---
 
@@ -83,7 +108,7 @@ git clone https://github.com/yuanshipoem/wardrobe.git
 cd wardrobe
 ```
 
-仓库已用 `.gitignore` 排除 `src-tauri/target/`（约 12 GB 构建缓存）与 `.workbuddy/`（本地工作记录）。当前最新版本为 [v0.6.0 Release](https://github.com/yuanshipoem/wardrobe/releases/tag/v0.6.0)（免安装 zip，解压即用），历史版本见 [Releases](https://github.com/yuanshipoem/wardrobe/releases)。
+仓库已用 `.gitignore` 排除 `src-tauri/target/`（约 12 GB 构建缓存）与 `.workbuddy/`（本地工作记录）。当前最新版本为 [v0.6.1 Release](https://github.com/yuanshipoem/wardrobe/releases/tag/v0.6.1)（免安装 zip，解压即用），历史版本见 [Releases](https://github.com/yuanshipoem/wardrobe/releases)。
 
 ### 3.3 从源码构建
 
@@ -174,11 +199,13 @@ cargo tauri build
 4. 按工作分辨率合成 RGBA、紧致裁切、主色取实心区域中位色并用 41 色 CIELAB 色板命名；返回 `engine`（`ai:isnet-int8` / `ai:isnet-fp32` / `classic` / `alpha-passthrough`）与 `quality`（成片体检分与覆盖率、模糊比例、边界熵、低置信比例、中间带比例、碎片数、回填空洞数）。
 5. 模型缺失、校验失败、输出异常（NaN / 近乎恒定）时先尝试自动修复内置模型，仍不可用则**自动回退基础引擎**并在成片下给出原因，不中断入藏；模型档位优先级为：已安装 fp32 → 内置 int8 → 基础引擎。
 
-内置模型放 `src-tauri/resources/models/isnet-general-use-int8.onnx`（约 44 MB，随安装包分发，首启拷到 `%APPDATA%\cn.atelier.wardrobe\models\` 并做 SHA-256 校验）；可选下载 fp32（176 MB，SHA-256 校验；1920px 合成样本上比 int8 更快也更准，详见 `docs/ai-cutout-plan.md` §20）。设置页「抠图精度」可在端侧 AI / 高清 fp32 / 基础引擎三档间切换、下载 / 按目标模型导入 / 移除模型（仅接受注册表里列出的 id 与哈希，不加载任意 ONNX）；指定高清 fp32 但未安装或损坏时自动退回内置 int8。「细节档位」可选标准（单遍）或精细（水平翻转 TTA，两张概率平均，约 2 倍耗时，同色纹理背景残留更少）。
+内置模型放 `src-tauri/resources/models/isnet-general-use-int8.onnx`（约 44 MB，随安装包分发，首启拷到 `%APPDATA%\cn.atelier.wardrobe\models\` 并做 SHA-256 校验）；可选下载 fp32（176 MB，SHA-256 校验；1920px 合成样本上比 int8 更快也更准，详见 `docs/ai-cutout-plan.md` §20）。设置页「抠图精度」可在端侧 AI / 高清 fp32 / 基础引擎三档间切换、下载 / 按目标模型导入 / 移除模型（仅接受注册表里列出的 id 与哈希，不加载任意 ONNX）；指定高清 fp32 但未安装或损坏时自动退回内置 int8。「细节档位」可选标准（单遍；边缘不确定、边界带概率熵 ≥ 0.55 时自动补一次翻转复核，效果与精细档一致）或精细（水平翻转 TTA，两张概率平均，约 2 倍耗时，同色纹理背景残留更少）。
 
 **命令行试验**：`cargo run --example matting_check -- "你的照片.jpg" ".\out"`（输出 AI 精修成片与多底对照）。
 
 **量化基准**：`cargo run --example gen_cutout_fixtures -- ".\fixtures" [scale]` 生成 5 张带精确 GT 的困难样本（褶皱床单 / 提手镂空 / 白衣白墙 / 深色大衣 / 细肩带；`scale=4` 即 1920×1440 高分辨率版），`cargo run --example cutout_bench -- ".\fixtures" ".\out" classic` 与 `... isnet <model.onnx>` 评分（整体 MAE / 边界带 MAE / IoU / SAD / 梯度误差 / 覆盖率）。实测（release，4 线程）：480×360 样本上 int8 单遍经精修边界带 MAE **0.1196**（IoU 0.9964），精细档 TTA 0.1173；fp32 原始 0.1515 → 精修 **0.1117**（IoU 0.9973），TTA 0.1103。1920×1440 样本上旧版固定像素参数 0.1416 → 新默认（分辨率自适应 + RGB 导向 + 颜色相似度采样 + 去污染 v2）**0.1228**（IoU 0.9980），fp32 **0.1136**（IoU 0.9987；平均 1828ms / 1356MB，快于 int8 的 2567ms / 1678MB）；精修耗时 480 样本约 60–85ms，1920 样本约 0.7–1.0s（详见 §20）。合成样本的柔和投影被 ISNet 视作衣物一部分，会使其整体 MAE 偏高，判断以边界带 MAE 与真实照片目视为准。BiRefNet-lite 路线（§17.5–§17.6）与主体框 ROI 二遍 / letterbox（§19.1–§19.2）均无稳定收益，未接入。
+
+**真实照片评测集（`app/tests/fixtures/cutout-real/`）**：10 张真实原片（easy 1 / medium 4 / hard 5，其中 8 张来自 Pexels，Pexels License；`manifest.json` 记录原图编号）× 3 档长边（480 / 1200 / 2000）共 30 个 level。候选 GT 由 `cargo run --example real_gt_gen -- "app/tests/fixtures/cutout-real/raw" "app/tests/fixtures/cutout-real/gt-candidate" "src-tauri/resources/models/isnet-general-use-int8.onnx" fine` 生成（精细档 TTA + 生产精修，与原片逐像素对齐）；`cargo run --example real_bench -- "app/tests/fixtures/cutout-real" ".workbuddy/real_bench_out_rel" "src-tauri/resources/models/isnet-general-use-int8.onnx"` 按分辨率分层 / 难度分组评分（MAE / edgeMAE / SAD / IoU / 覆盖率 / `conn` 连通域 / 严重失败）并输出 pred / gt / diff 三联预览。基线（ISNet int8 单遍 + 精修默认）：汇总 MAE 0.0054 / edgeMAE 0.0585 / IoU 0.9929（480 / 1200 / 2000 档 edgeMAE 0.0557 / 0.0573 / 0.0597，IoU 0.9896 / 0.9940 / 0.9953）；单参数消融全线无改善（详见 §22.3），故标准档改为「疑边自动补算翻转 TTA」：边界带概率熵 ≥ 0.55 时补算一次翻转推理（30 level 触发 10 个），实测汇总 edgeMAE 0.0585 → **0.0254**、IoU 0.9929 → **0.9972**、MAE 0.0054 → 0.0021（`BENCH_AUTO=1` 模拟；触发 level 约 2 倍推理耗时，平均 +33%）。`BENCH_TTA=1` 同批样本全指标 0.0000，证明候选 GT 即精细档输出且基准可复现——故单遍 / 自动补算的分数是「与精细档的输出差」，**不是绝对误差**；候选 GT 只支撑相对 A/B，需经 `tools/gt-annotator/index.html`（静态标注工作台：笔刷 / 魔棒 / 缩放平移 / 导出同尺寸 PNG）人工复核写入 `gt/` 并标 `verified` 才可下绝对结论。详见 `docs/ai-cutout-plan.md` §21–§22 与评测集 README。
 
 ### 5.2 基础引擎（`src-tauri/src/cutout.rs`，回退路径）
 
@@ -302,10 +329,12 @@ wardrobe/
 │  ├─ app.js                     主入口：全局渲染 / 事件绑定 / 启动（各模块共享全局词法作用域，按 index.html 顺序 defer 加载）
 │  ├─ package.json               前端脚本：serve / test / test:unit / test:a11y / test:regress / test:v02 / test:v03 / test:p1 / test:p2 / test:p3 / test:p4 / test:p5
 │  ├─ tests/                     零框架测试：serve.js 静态服务、harness.js 启动器、color.test.js 单元、smoke.js 冒烟、
-│  │                             regress.js 回归、v02.js（编年 / 流转 / 备份恢复）、v03.js（多图 / 洗护 / 预算愿望）、a11y.js 可访问性门禁、p1 / p2 / p3 / p4 / p5 / p6 / p7 / p8.js（P1-P8 守护：导航 / 弹窗 / AI 接口 / 抠图精度 / 手动修边 / 细节档位 / 修边体验 / 一键重抠）、fixtures/cutout（抠图基准样本）、run-all.js 一键全跑
+│  │                             regress.js 回归、v02.js（编年 / 流转 / 备份恢复）、v03.js（多图 / 洗护 / 预算愿望）、a11y.js 可访问性门禁、p1 / p2 / p3 / p4 / p5 / p6 / p7 / p8.js（P1-P8 守护：导航 / 弹窗 / AI 接口 / 抠图精度 / 手动修边 / 细节档位 / 修边体验 / 一键重抠）、fixtures/cutout（合成抠图基准样本）、fixtures/cutout-real（真实照片 GT 评测集：raw / gt-candidate / gt，见 §5.1 与 §21）、run-all.js 一键全跑
 │  ├─ fonts/                     离线字体（Noto Serif SC 300/400/600、Cormorant Garamond、Archivo、Noto Sans SC 500）
 │  ├─ media/                     18 件种子藏品透明底成片 + lab/ 示例原片
 │  └─ seed.json                  种子数据（浏览器模式直读）
+├─ tools/                       辅助工具（非运行时）
+│  └─ gt-annotator/index.html   真实照片 GT 标注工作台（静态页：载入样本 / 笔刷魔棒精修 / 缩放平移 / 导出同尺寸 alpha PNG）
 └─ src-tauri/                    Tauri 2 (Rust) 桌面壳
    ├─ Cargo.toml
    ├─ tauri.conf.json            窗口（1480×930，无边框自绘标题栏）、CSP、内嵌 ../app
@@ -318,6 +347,8 @@ wardrobe/
    │  ├─ isnet_probe.rs          ONNX 推理探针（模型契约实测）
    │  ├─ gen_cutout_fixtures.rs  生成带 GT 的抠图基准样本
    │  ├─ cutout_bench.rs         抠图量化基准（classic / isnet）
+   │  ├─ real_gt_gen.rs         真实照片评测集候选 GT 生成（精细档 TTA + 精修 → 原尺寸 alpha）
+   │  ├─ real_bench.rs          真实照片评测集分层基准（manifest / 分辨率 / 难度 / conn / 三联预览）
    │  └─ matting_check.rs        AI 抠图端到端验证
    └─ src/
       ├─ main.rs
@@ -334,7 +365,7 @@ wardrobe/
 |---|---|
 | `bootstrap()` | 首次写入种子库；读取 `wardrobe.json`；把用户成片转 data URL 供前端显示 |
 | `save_db(db)` | 原子写盘（前端 180ms 防抖；Rust 侧保存最近快照，窗口关闭请求时再强制写一次，确保最后改动不丢） |
-| `process_photo(dataB64, mode?, quality?)` | 后台线程抠图（`mode`：`auto` 走设置档位 / `classic` / `isnet` / `fp32` 等，可缺省；`quality`：`standard` / `fine` 翻转 TTA）→ 写原片与成片 → 返回主色、尺寸、耗时、warning、`engine`（`ai:isnet-int8` / `ai:isnet-fp32` / `classic` / `alpha-passthrough`）、`quality`（成片体检分与指标）及预览 data URL；模型缺失/损坏时自动修复内置副本或回退内置 int8 / 基础引擎并在 warning 说明原因 |
+| `process_photo(dataB64, mode?, quality?)` | 后台线程抠图（`mode`：`auto` 走设置档位 / `classic` / `isnet` / `fp32` 等，可缺省；`quality`：`standard`（单遍，疑边自动补算） / `fine` 翻转 TTA）→ 写原片与成片 → 返回主色、尺寸、耗时、warning、`engine`（`ai:isnet-int8` / `ai:isnet-fp32` / `classic` / `alpha-passthrough`）、`quality`（成片体检分与指标）及预览 data URL；模型缺失/损坏时自动修复内置副本或回退内置 int8 / 基础引擎并在 warning 说明原因 |
 | `save_extra(dataB64)` | 保存一张细节档案图：解码校验（非图片或超 40MB 拒绝）→ 等比缩至最长边 1400px → JPEG q84 写入 `media/u-<时间戳>-x<n>.jpg`（`create_new` 防覆盖）→ 返回 `{ name, url, width, height }` |
 | `save_cutout(dataB64, name)` | 手动修边落盘：接收前端 Canvas 导出的 RGBA PNG，先校验 PNG 头与像素数上限（16M，防解压炸弹），仅接受 `u-<毫秒>-cut.png` 文件名白名单（拒绝路径穿越），校验原成片存在、尺寸不变、结果仍为透明底（≥0.5% 透明像素）；与旧成片相比无 alpha 改动时不写盘（`changedPixels=0`）；首次应用前把旧成片另存为 `u-<毫秒>-auto.png`（此后不覆盖），再原子覆盖原成片（藏品 `img` 引用不变、原片不动），按新实心区域重算主色，返回 `{ name, url, width, height, colorHex, colorName, changedPixels, autoSaved }` |
 | `restore_cutout_auto(name)` | 恢复自动抠图结果：把 `u-<毫秒>-auto.png` 写回原成片（备份本身保留），返回与 `save_cutout` 同结构的 `CutoutSaved`（`changedPixels=0`、`autoSaved=true`）；没有备份 / 备份损坏 / 名字非法时报错提示 |
@@ -371,7 +402,7 @@ font-src 'self' data:; script-src 'self'; connect-src 'self' ipc: http://ipc.loc
 
 ```powershell
 cd src-tauri
-cargo test --lib            # 44 项：经典抠图 2 项、matting 20 项（模型注册表 / SHA-256 / 回退 / 精修链 / 连通域 / 噪点块剔除 / 空洞回填 / 空掩膜保护 / 细节档位解析 / 细节二遍 ROI 触发与融合）、种子数据、AI/JSON 解析、坏输入拒绝、原子写入往返、关闭快照、示例抠图落盘、细节图缩放 / 防覆盖 / 坏输入拒绝、修边落盘（文件名白名单 / alpha 覆盖 / 坏输入拒绝）3 项、备份轮转 7 份、备份列表与恢复往返、坏文件名 / 坏备份拒绝、WMO 天气码映射、备份脱敏密钥与导入往返、对话 / 模型地址推导、模型目录解析、OpenCode 域名识别与会话头清洗、错误摘要提取
+cargo test --lib            # 53 项：经典抠图 2 项、matting 21 项（模型注册表 / SHA-256 / 回退 / 精修链 / 连通域 / 噪点块剔除 / 空洞回填 / 空掩膜保护 / 细节档位解析 / 细节二遍 ROI 触发与融合 / 疑边自动补算触发）、种子数据、AI/JSON 解析、坏输入拒绝、原子写入往返、关闭快照、示例抠图落盘、细节图缩放 / 防覆盖 / 坏输入拒绝、修边落盘（文件名白名单 / alpha 覆盖 / 坏输入拒绝）3 项、备份轮转 7 份、备份列表与恢复往返、坏文件名 / 坏备份拒绝、WMO 天气码映射、备份脱敏密钥与导入往返、对话 / 模型地址推导、模型目录解析、OpenCode 域名识别与会话头清洗、错误摘要提取
 cargo clippy --all-targets  # 静态检查
 ```
 
@@ -415,7 +446,7 @@ npm run serve       # 起静态服务器（与 python -m http.server 8765 等价
 
 环境变量：`CHROME_PATH` 指定 Chrome / Edge 可执行文件（默认自动探测 Windows / macOS / Linux 常见路径）；`TEST_PORT` 改测试端口（单独运行某测试时默认 8765，`npm test` 全跑时为各套件分配 8771 / 8772 / 8774 / 8775 / 8773 / 8776 / 8777 / 8778 / 8779 / 8780 / 8781 / 8783 避免端口冲突）。
 
-> 当前最新版本为 [v0.6.0 Release](https://github.com/yuanshipoem/wardrobe/releases/tag/v0.6.0)，可下载 `wardrobe-v0.6.0-win-x64.zip`（Windows x64，解压即用，内置 ISNet int8 模型）；也可按 3.3 节从源码构建。双击运行，数据全部保存在本机。
+> 当前最新版本为 [v0.6.1 Release](https://github.com/yuanshipoem/wardrobe/releases/tag/v0.6.1)，可下载 `wardrobe-v0.6.1-win-x64.zip`（Windows x64，解压即用，内置 ISNet int8 模型）；也可按 3.3 节从源码构建。双击运行，数据全部保存在本机。
 
 > 这些是浏览器预览模式下的回归，覆盖渲染与交互逻辑；桌面专属能力（真实抠图引擎、无边框窗口、Tauri 命令）由 `cargo test` 与打包后的手动冒烟覆盖。
 

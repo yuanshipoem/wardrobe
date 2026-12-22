@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GT 标注工作台 · 衣橱</title>
+<style>
+@font-face{font-family:'Archivo';font-style:normal;font-weight:100 900;font-display:swap;src:url('../../app/fonts/archivo-latin-wght-normal.woff2') format('woff2')}
+@font-face{font-family:'Noto Serif SC';font-style:normal;font-weight:400;font-display:swap;src:url('../../app/fonts/noto-serif-sc-chinese-simplified-400-normal.woff2') format('woff2')}
+@font-face{font-family:'Noto Serif SC';font-style:normal;font-weight:600;font-display:swap;src:url('../../app/fonts/noto-serif-sc-chinese-simplified-600-normal.woff2') format('woff2')}
+@font-face{font-family:'Cormorant Garamond';font-style:normal;font-weight:500;font-display:swap;src:url('../../app/fonts/cormorant-garamond-latin-500-normal.woff2') format('woff2')}
+:root{--ivory:#F3F0E9;--ivory2:#F8F6F1;--ivory3:#EAE6DC;--ink:#191510;--taupe:#665D4F;--taupe-d:#544B3D;--bronze:#735830;--bordeaux:#5E2027;--line:rgba(25,21,16,.15);--line-soft:rgba(25,21,16,.08);--f-display:'Cormorant Garamond','Noto Serif SC',serif;--f-serif:'Noto Serif SC','Songti SC',serif;--f-sans:'Archivo','Noto Serif SC',sans-serif}
+*{box-sizing:border-box}html,body{margin:0;padding:0;height:100%}
+body{background:var(--ivory);color:var(--ink);font-family:var(--f-serif);font-size:13px;line-height:1.6;display:flex;flex-direction:column;overflow:hidden;-webkit-font-smoothing:antialiased}
+button{font-family:var(--f-sans);cursor:pointer}
+.top{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--ivory2);flex:none}
+.brand{font-family:var(--f-display);font-size:18px;letter-spacing:.04em;white-space:nowrap}
+.brand small{font-family:var(--f-sans);font-size:10px;letter-spacing:.18em;color:var(--taupe);display:block;line-height:1}
+.top .sep{width:1px;height:26px;background:var(--line)}
+.top .hint{font-size:11px;color:var(--taupe);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.top .stat{font-family:var(--f-sans);font-size:10.5px;letter-spacing:.06em;color:var(--taupe-d);white-space:nowrap}
+.layout{display:flex;flex:1;min-height:0}
+.side{width:214px;flex:none;border-right:1px solid var(--line);background:var(--ivory2);padding:16px 14px;overflow-y:auto}
+.side h3{font-family:var(--f-sans);font-size:10px;font-weight:600;letter-spacing:.18em;color:var(--taupe);margin:0 0 10px;text-transform:uppercase}
+.side h3:not(:first-child){margin-top:20px}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+button{min-width:0;border:1px solid var(--line);background:transparent;color:var(--ink);padding:7px 10px;border-radius:3px;font-size:11.5px;transition:background .15s,border-color .15s,color .15s}
+button:hover:not(:disabled){background:var(--ivory3)}
+button:disabled{opacity:.4;cursor:not-allowed}
+button.on{background:var(--bronze);border-color:var(--bronze);color:#fff}
+button.primary{background:var(--ink);border-color:var(--ink);color:var(--ivory2)}
+button.primary:hover:not(:disabled){background:var(--bronze);border-color:var(--bronze)}
+button.wide{width:100%}
+label.fld{display:block;font-family:var(--f-sans);font-size:10.5px;letter-spacing:.08em;color:var(--taupe-d);margin:10px 0 4px}
+input[type=range]{width:100%;accent-color:var(--bronze)}
+.val{font-family:var(--f-sans);font-size:11px;color:var(--bronze);float:right}
+.legend{font-size:11px;color:var(--taupe);line-height:1.75}
+.legend b{color:var(--taupe-d);font-weight:600}
+kbd{font-family:var(--f-sans);font-size:10px;border:1px solid var(--line);border-bottom-width:2px;border-radius:3px;padding:1px 5px;background:var(--ivory3);color:var(--taupe-d)}
+.stage{flex:1;min-width:0;position:relative;display:flex;flex-direction:column;background:
+  linear-gradient(45deg,rgba(0,0,0,.035) 25%,transparent 25%),linear-gradient(-45deg,rgba(0,0,0,.035) 25%,transparent 25%),
+  linear-gradient(45deg,transparent 75%,rgba(0,0,0,.035) 75%),linear-gradient(-45deg,transparent 75%,rgba(0,0,0,.035) 75%);
+  background-size:18px 18px;background-position:0 0,0 9px,9px -9px,-9px 0;overflow:hidden}
+.viewport{flex:1;min-height:0;position:relative;touch-action:none;cursor:crosshair}
+.viewport.panning{cursor:grab}
+canvas#view{position:absolute;inset:0;width:100%;height:100%}
+.cursor{position:absolute;border:1px solid var(--bordeaux);border-radius:50%;pointer-events:none;transform:translate(-50%,-50%);display:none}
+.empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;color:var(--taupe);padding:32px}
+.empty .box{max-width:420px}
+.empty .big{font-family:var(--f-display);font-size:26px;color:var(--ink);margin-bottom:8px}
+.empty .num{font-family:var(--f-sans);font-size:11px;letter-spacing:.16em;color:var(--bronze);margin-bottom:14px}
+.empty select{width:100%;padding:8px;margin:8px 0;border:1px solid var(--line);background:var(--ivory2);font-family:var(--f-serif);border-radius:3px}
+.foot{height:34px;flex:none;border-top:1px solid var(--line);background:var(--ivory2);display:flex;align-items:center;gap:14px;padding:0 16px;font-family:var(--f-sans);font-size:10.5px;color:var(--taupe);letter-spacing:.04em}
+.foot .dot{width:6px;height:6px;border-radius:50%;background:var(--taupe);flex:none}
+.foot .dot.ok{background:#4E7A4E}.foot .dot.warn{background:var(--bronze)}
+.foot .grow{flex:1}
+.toast{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--ivory2);padding:8px 16px;border-radius:3px;font-size:12px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:5}
+.toast.show{opacity:1}
+.preview-wrap{width:214px;flex:none;border-left:1px solid var(--line);background:var(--ivory2);padding:16px 14px;overflow-y:auto}
+.preview-wrap canvas{width:100%;border:1px solid var(--line);background:#fff;image-rendering:auto}
+.preview-cap{font-family:var(--f-sans);font-size:10px;letter-spacing:.14em;color:var(--taupe);margin:0 0 8px;text-transform:uppercase}
+.preview-cap:not(:first-child){margin-top:18px}
+.a11y{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+@media(max-width:820px){.side,.preview-wrap{width:160px}.top .hint{display:none}}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="brand">GT 标注工作台<small>Maison Wardrobe · 评测集</small></div>
+  <div class="sep"></div>
+  <div class="hint" id="hint">载入一张样本开始精修 · 候选 GT 仅作起点，复核后导出即为人工真值</div>
+  <div class="stat" id="stat">未载入</div>
+</div>
+
+<div class="layout">
+  <aside class="side">
+    <h3>工具</h3>
+    <div class="row">
+      <button id="toolBrush" class="on" title="笔刷（B）">笔刷</button>
+      <button id="toolWand" title="魔棒（W）">魔棒</button>
+      <button id="toolPan" title="平移（空格 / 中键）">平移</button>
+    </div>
+    <div class="row">
+      <button id="modeErase" class="on" title="擦除为透明（E）">擦除</button>
+      <button id="modeRestore" title="从候选 GT 恢复（R）">恢复</button>
+    </div>
+
+    <label class="fld">笔刷半径 <span class="val" id="brushVal">18 px</span></label>
+    <input type="range" id="brush" min="2" max="120" value="18">
+    <label class="fld">魔棒容差 <span class="val" id="tolVal">32</span></label>
+    <input type="range" id="tol" min="4" max="90" value="32">
+
+    <h3>视图</h3>
+    <div class="row">
+      <button id="viewCut" class="on" title="白底成片">成片</button>
+      <button id="viewMask" title="灰度 alpha 蒙版">蒙版</button>
+      <button id="viewDiff" title="与候选 GT 的差异">差异</button>
+    </div>
+    <div class="row">
+      <button id="zoomFit" class="wide" title="复位视图（0）">适应窗口 · 100%</button>
+    </div>
+
+    <h3>历史</h3>
+    <div class="row">
+      <button id="undo" title="撤销（Ctrl+Z）">撤销</button>
+      <button id="redo" title="重做（Ctrl+Y）">重做</button>
+    </div>
+
+    <h3>产出</h3>
+    <button id="export" class="primary wide" title="导出灰度 alpha GT（Ctrl+S）">导出 GT · PNG</button>
+    <button id="replaceCandidate" class="wide" style="margin-top:6px" title="把当前结果设为新的候选基准">设为新基准</button>
+
+    <h3>说明</h3>
+    <div class="legend">
+      <b>擦除</b>：把误留背景压为透明。<br>
+      <b>恢复</b>：从候选 GT 找回误擦区域。<br>
+      <b>魔棒</b>：按颜色相似度连通清除 / 恢复整块。<br>
+      <span style="display:block;margin-top:8px"><kbd>B</kbd> 笔刷 <kbd>W</kbd> 魔棒 <kbd>E</kbd>/<kbd>R</kbd> 模式</span>
+      <span style="display:block;margin-top:4px"><kbd>[</kbd> <kbd>]</kbd> 笔刷 <kbd>Ctrl+Z</kbd> 撤销 <kbd>0</kbd> 适应</span>
+      <span style="display:block;margin-top:4px"><kbd>空格</kbd>+拖动 / 中键 平移 · 滚轮缩放</span>
+    </div>
+  </aside>
+
+  <main class="stage" id="stage">
+    <div class="viewport" id="viewport">
+      <canvas id="view"></canvas>
+      <div class="cursor" id="cursor"></div>
+      <div class="empty" id="empty">
+        <div class="box">
+          <div class="num">CUTOUT · GT ANNOTATOR</div>
+          <div class="big">把候选 GT 精修成真值</div>
+          <p>选择评测集样本载入原片与候选 alpha。擦除误留背景、恢复误擦区域，核对后导出灰度 PNG 到 <b>gt/</b>，并在 manifest 标记 verified。</p>
+          <select id="sampleSel" aria-label="选择样本"><option value="">— 载入样本 —</option></select>
+          <div style="font-size:11px;color:var(--taupe)">或手动选择文件：</div>
+          <div class="row" style="justify-content:center;margin-top:8px">
+            <button id="pickRaw">选择原片</button>
+            <button id="pickGt">选择候选 GT</button>
+          </div>
+          <input type="file" id="fileRaw" accept="image/*" hidden>
+          <input type="file" id="fileGt" accept="image/*" hidden>
+        </div>
+      </div>
+      <div class="toast" id="toast"></div>
+    </div>
+  </main>
+
+  <aside class="preview-wrap">
+    <div class="preview-cap">原片 RAW</div>
+    <canvas id="pvRaw" width="186" height="186"></canvas>
+    <div class="preview-cap">当前蒙版 ALPHA</div>
+    <canvas id="pvMask" width="186" height="186"></canvas>
+    <div class="preview-cap">候选对照 BASE</div>
+    <canvas id="pvBase" width="186" height="186"></canvas>
+  </aside>
+</div>
+
+<div class="foot">
+  <span class="dot" id="statusDot"></span>
+  <span id="statusText">等待载入</span>
+  <span class="grow"></span>
+  <span id="footSize">—</span>
+  <span id="footZoom">100%</span>
+</div>
+
+<script>
+(function(){
+'use strict';
+const $=s=>document.querySelector(s);
+const view=$('#view'), vctx=view.getContext('2d');
+const viewport=$('#viewport'), emptyEl=$('#empty'), cursor=$('#cursor'), toastEl=$('#toast');
+const pvRaw=$('#pvRaw'), pvMask=$('#pvMask'), pvBase=$('#pvBase');
+
+const st={
+  loaded:false, mode:'brush', op:'erase', viewMode:'cut',
+  brush:18, tol:32, zoom:1, fit:1, panX:0, panY:0,
+  spaceDown:false, drag:false, panning:false, last:null,
+  srcW:0, srcH:0,
+  alpha:null, base:null, raw:null,       // Uint8Array / Uint8ClampedArray
+  hist:[], hi:0, dirty:false,
+  name:''
+};
+const HIST_MAX=24;
+
+function toast(msg){toastEl.textContent=msg;toastEl.classList.add('show');clearTimeout(toast._t);toast._t=setTimeout(()=>toastEl.classList.remove('show'),1600)}
+function status(text,cls){$('#statusText').textContent=text;$('#statusDot').className='dot'+(cls?' '+cls:'')}
+
+function loadFromImages(rawImg, gtImg, name){
+  const c=document.createElement('canvas');c.width=rawImg.naturalWidth;c.height=rawImg.naturalHeight;
+  const cx=c.getContext('2d',{willReadFrequently:true});cx.drawImage(rawImg,0,0);
+  const rawData=cx.getImageData(0,0,c.width,c.height).data;
+  // 候选 GT：按宽度缩放对齐到原片（若尺寸不一致），取灰度作为 alpha
+  const g=document.createElement('canvas');g.width=c.width;g.height=c.height;
+  const gx=g.getContext('2d',{willReadFrequently:true});gx.drawImage(gtImg,0,0,c.width,c.height);
+  const gtData=gx.getImageData(0,0,c.width,c.height).data;
+  const n=c.width*c.height;
+  st.raw=new Uint8ClampedArray(n*4);st.raw.set(rawData);
+  st.base=new Uint8Array(n);st.alpha=new Uint8Array(n);
+  for(let i=0;i<n;i++){const a=gtData[i*4];st.base[i]=a;st.alpha[i]=a}
+  st.srcW=c.width;st.srcH=c.height;st.name=name||'样本';
+  st.hist=[new Uint8Array(st.alpha)];st.hi=0;st.dirty=false;st.loaded=true;
+  emptyEl.style.display='none';
+  fitView();pushSnapshot();renderAll();
+  $('#stat').textContent=st.srcW+'×'+st.srcH;
+  $('#footSize').textContent=st.srcW+' × '+st.srcH;
+  status('已载入 · 待精修','warn');
+  $('#hint').textContent=name+' · 擦除误留背景 / 恢复误擦区域，核对后导出到 gt/';
+}
+
+function imgFromUrl(url){return new Promise((res,rej)=>{const im=new Image();im.onload=()=>res(im);im.onerror=rej;im.src=url})}
+function imgFromFile(file){return new Promise((res,rej)=>{const im=new Image();im.onload=()=>res(im);im.onerror=rej;im.src=URL.createObjectURL(file)})}
+
+async function initSamples(){
+  try{
+    const r=await fetch('../../app/tests/fixtures/cutout-real/manifest.json');
+    if(!r.ok)throw 0;const mf=await r.json();
+    const sel=$('#sampleSel');
+    mf.samples.forEach(s=>s.levels.forEach(l=>{
+      const o=document.createElement('option');
+      o.value=s.id+'/'+l.level;
+      o.textContent=s.title+' · '+l.level+'px ['+l.status+']';
+      sel.appendChild(o);
+    }));
+    sel.addEventListener('change',async()=>{
+      if(!sel.value)return;
+      const [id,lv]=sel.value.split('/');
+      const base='../../app/tests/fixtures/cutout-real/';
+      try{
+        const [ri,gi]=await Promise.all([
+          imgFromUrl(base+'raw/'+id+'_'+lv+'.jpg'),
+          imgFromUrl(base+'gt-candidate/'+id+'_'+lv+'_gt.png')
+        ]);
+        loadFromImages(ri,gi,id+'_'+lv);
+      }catch(e){toast('样本载入失败：'+e.message)}
+    });
+  }catch(e){/* file:// 下无 manifest，走手动选择 */}
+}
+
+function resizeView(){
+  const r=viewport.getBoundingClientRect();
+  view.width=Math.max(1,Math.round(r.width));view.height=Math.max(1,Math.round(r.height));
+}
+function fitView(){
+  if(!st.loaded)return;
+  const r=viewport.getBoundingClientRect();
+  st.fit=Math.min((r.width-24)/st.srcW,(r.height-24)/st.srcH);
+  st.zoom=1;st.panX=(r.width-st.srcW*st.fit)/2;st.panY=(r.height-st.srcH*st.fit)/2;
+  $('#footZoom').textContent='100%';
+}
+function scale(){return st.fit*st.zoom}
+function toSrc(vx,vy){return{x:(vx-st.panX)/scale(),y:(vy-st.panY)/scale()}}
+function localPt(e){const r=viewport.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}}
+
+function renderAll(){if(!st.loaded)return;drawView();drawPreviews()}
+function drawView(){
+  const w=view.width,h=view.height;vctx.clearRect(0,0,w,h);
+  const s=scale(),dw=st.srcW*s,dh=st.srcH*s;
+  // 离屏合成原尺寸成片
+  const off=document.createElement('canvas');off.width=st.srcW;off.height=st.srcH;
+  const oc=off.getContext('2d');const id=oc.createImageData(st.srcW,st.srcH);
+  for(let i=0;i<st.srcW*st.srcH;i++){
+    const a=st.alpha[i];
+    if(st.viewMode==='mask'){id.data[i*4]=id.data[i*4+1]=id.data[i*4+2]=a;id.data[i*4+3]=255}
+    else if(st.viewMode==='diff'){
+      const d=Math.abs(a-st.base[i]);id.data[i*4]=d>8?224:32;id.data[i*4+1]=d>8?80:32;id.data[i*4+2]=d>8?60:32;id.data[i*4+3]=255;
+    }else{
+      const af=a/255;id.data[i*4]=Math.round(st.raw[i*4]*af+250*(1-af));
+      id.data[i*4+1]=Math.round(st.raw[i*4+1]*af+247*(1-af));
+      id.data[i*4+2]=Math.round(st.raw[i*4+2]*af+240*(1-af));id.data[i*4+3]=255;
+    }
+  }
+  oc.putImageData(id,0,0);
+  vctx.imageSmoothingEnabled=s<1;
+  vctx.drawImage(off,st.panX,st.panY,dw,dh);
+  vctx.strokeStyle='rgba(25,21,16,.35)';vctx.lineWidth=1;vctx.strokeRect(st.panX+.5,st.panY+.5,dw,dh);
+}
+function drawPreviews(){
+  if(!st.loaded)return;
+  const put=(cv,mode)=>{
+    const cvx=cv.getContext('2d');const W=cv.width,H=cv.height;
+    const r=Math.min(W/st.srcW,H/st.srcH);const dw=st.srcW*r,dh=st.srcH*r;
+    const off=document.createElement('canvas');off.width=st.srcW;off.height=st.srcH;const oc=off.getContext('2d');
+    const id=oc.createImageData(st.srcW,st.srcH);const n=st.srcW*st.srcH;
+    for(let i=0;i<n;i++){
+      if(mode==='raw'){id.data[i*4]=st.raw[i*4];id.data[i*4+1]=st.raw[i*4+1];id.data[i*4+2]=st.raw[i*4+2];id.data[i*4+3]=255}
+      else if(mode==='base'){id.data[i*4]=id.data[i*4+1]=id.data[i*4+2]=st.base[i];id.data[i*4+3]=255}
+      else{id.data[i*4]=id.data[i*4+1]=id.data[i*4+2]=st.alpha[i];id.data[i*4+3]=255}
+    }
+    oc.putImageData(id,0,0);cvx.clearRect(0,0,W,H);cvx.fillStyle='#fff';cvx.fillRect(0,0,W,H);
+    cvx.drawImage(off,(W-dw)/2,(H-dh)/2,dw,dh);
+  };
+  put(pvRaw,'raw');put(pvMask,'alpha');put(pvBase,'base');
+}
+
+function pushSnapshot(){
+  if(st.hi<st.hist.length-1)st.hist.length=st.hi+1;
+  st.hist.push(new Uint8Array(st.alpha));
+  if(st.hist.length>HIST_MAX)st.hist.shift();
+  st.hi=st.hist.length-1;
+}
+function commit(){st.dirty=true;pushSnapshot();status('已修改 · 待导出','warn');renderAll()}
+function undo(){if(!st.loaded||st.hi<=0)return;st.hi--;st.alpha.set(st.hist[st.hi]);renderAll();status('已撤销','warn')}
+function redo(){if(!st.loaded||st.hi>=st.hist.length-1)return;st.hi++;st.alpha.set(st.hist[st.hi]);renderAll();status('已重做','warn')}
+
+function brushAt(cx,cy){
+  const rad=st.brush,n=st.srcW*st.srcH;
+  const x0=Math.max(0,Math.floor(cx-rad)),x1=Math.min(st.srcW-1,Math.ceil(cx+rad));
+  const y0=Math.max(0,Math.floor(cy-rad)),y1=Math.min(st.srcH-1,Math.ceil(cy+rad));
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+    const d=Math.hypot(x-cx,y-cy);if(d>rad)continue;
+    const w=Math.min(1,(rad-d)/Math.max(2,rad*0.35));
+    const i=y*st.srcW+x;
+    if(st.op==='erase'){st.alpha[i]=Math.round(st.alpha[i]*(1-w))}
+    else{st.alpha[i]=Math.round(st.alpha[i]+(st.base[i]-st.alpha[i])*w)}
+  }
+}
+
+function wandAt(cx,cy){
+  const n=st.srcW*st.srcH;const seed=Math.round(cy)*st.srcW+Math.round(cx);
+  if(seed<0||seed>=n)return;
+  const target=[st.raw[seed*4],st.raw[seed*4+1],st.raw[seed*4+2]];
+  const tol=st.tol*2;const seen=new Uint8Array(n);const q=new Int32Array(n);let head=0,tail=0;
+  q[tail++]=seed;seen[seed]=1;let changed=0;
+  while(head<tail){
+    const i=q[head++];const r=st.raw[i*4],g=st.raw[i*4+1],b=st.raw[i*4+2];
+    const dist=Math.hypot(r-target[0],g-target[1],b-target[2]);
+    if(dist>tol)continue;
+    const keepAlpha=st.alpha[i];
+    if(st.op==='erase'){if(keepAlpha>0){st.alpha[i]=0;changed++}else continue}
+    else{if(keepAlpha>=st.base[i]-2)continue;st.alpha[i]=st.base[i];changed++}
+    const x=i%st.srcW,y=(i/st.srcW)|0;
+    if(x>0&&!seen[i-1]){seen[i-1]=1;q[tail++]=i-1}
+    if(x<st.srcW-1&&!seen[i+1]){seen[i+1]=1;q[tail++]=i+1}
+    if(y>0&&!seen[i-st.srcW]){seen[i-st.srcW]=1;q[tail++]=i-st.srcW}
+    if(y<st.srcH-1&&!seen[i+st.srcW]){seen[i+st.srcW]=1;q[tail++]=i+st.srcW}
+  }
+  if(changed>0){commit();toast('魔棒'+(st.op==='erase'?'清除':'恢复')+' '+changed+' px')}
+}
+
+function setTool(t){st.mode=t;$('#toolBrush').classList.toggle('on',t==='brush');$('#toolWand').classList.toggle('on',t==='wand');$('#toolPan').classList.toggle('on',t==='pan')}
+function setOp(o){st.op=o;$('#modeErase').classList.toggle('on',o==='erase');$('#modeRestore').classList.toggle('on',o==='restore')}
+function setView(m){st.viewMode=m;['viewCut','viewMask','viewDiff'].forEach((id,k)=>$('#'+id).classList.toggle('on',['cut','mask','diff'][k]===m));drawView()}
+function updateCursor(e,p){
+  if(!st.loaded||st.mode!=='brush'){cursor.style.display='none';return}
+  const r=viewport.getBoundingClientRect();const px=st.brush*scale();
+  cursor.style.width=cursor.style.height=Math.max(6,px)+'px';
+  cursor.style.left=(e.clientX-r.left)+'px';cursor.style.top=(e.clientY-r.top)+'px';cursor.style.display='block';
+}
+
+viewport.addEventListener('pointerdown',e=>{
+  if(!st.loaded)return;
+  const p=localPt(e);
+  if(st.mode==='pan'||st.spaceDown||e.button===1){
+    st.panning=true;st.drag=true;st.last=p;viewport.classList.add('panning');
+    try{viewport.setPointerCapture(e.pointerId)}catch(_){};e.preventDefault();return;
+  }
+  if(e.button!==0)return;
+  if(st.mode==='wand'){const s=toSrc(p.x,p.y);wandAt(s.x,s.y);return}
+  st.drag=true;st.last=p;const s=toSrc(p.x,p.y);brushAt(s.x,s.y);
+  try{viewport.setPointerCapture(e.pointerId)}catch(_){};e.preventDefault();
+});
+viewport.addEventListener('pointermove',e=>{
+  if(!st.loaded)return;updateCursor(e);
+  const p=localPt(e);
+  if(!st.drag)return;
+  if(st.panning){st.panX+=p.x-st.last.x;st.panY+=p.y-st.last.y;st.last=p;drawView();return}
+  if(st.mode==='brush'){const s=toSrc(p.x,p.y);brushAt(s.x,s.y);renderAll()}
+});
+function endStroke(){
+  if(st.panning){st.panning=false;viewport.classList.remove('panning')}
+  if(st.drag&&st.mode==='brush')commit();
+  st.drag=false;st.last=null;
+}
+viewport.addEventListener('pointerup',endStroke);
+viewport.addEventListener('pointercancel',endStroke);
+viewport.addEventListener('pointerleave',()=>cursor.style.display='none');
+viewport.addEventListener('pointerenter',e=>updateCursor(e));
+viewport.addEventListener('wheel',e=>{
+  if(!st.loaded)return;e.preventDefault();
+  const p=localPt(e),s=toSrc(p.x,p.y),f=e.deltaY<0?1.12:1/1.12,nz=Math.min(8,Math.max(.25,st.zoom*f));
+  st.zoom=nz;st.panX=p.x-s.x*scale();st.panY=p.y-s.y*scale();
+  $('#footZoom').textContent=Math.round(st.zoom*100)+'%';drawView();
+},{passive:false});
+
+function exportGT(){
+  if(!st.loaded){toast('请先载入样本');return}
+  const c=document.createElement('canvas');c.width=st.srcW;c.height=st.srcH;
+  const cx=c.getContext('2d');const id=cx.createImageData(st.srcW,st.srcH);
+  for(let i=0;i<st.srcW*st.srcH;i++){id.data[i*4]=id.data[i*4+1]=id.data[i*4+2]=st.alpha[i];id.data[i*4+3]=255}
+  cx.putImageData(id,0,0);
+  c.toBlob(b=>{
+    const a=document.createElement('a');a.href=URL.createObjectURL(b);
+    a.download=st.name+'_gt.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+    toast('已导出 '+st.name+'_gt.png');
+  },'image/png');
+}
+
+$('#toolBrush').onclick=()=>setTool('brush');$('#toolWand').onclick=()=>setTool('wand');$('#toolPan').onclick=()=>setTool('pan');
+$('#modeErase').onclick=()=>setOp('erase');$('#modeRestore').onclick=()=>setOp('restore');
+$('#viewCut').onclick=()=>setView('cut');$('#viewMask').onclick=()=>setView('mask');$('#viewDiff').onclick=()=>setView('diff');
+$('#zoomFit').onclick=fitView;$('#undo').onclick=undo;$('#redo').onclick=redo;$('#export').onclick=exportGT;
+$('#replaceCandidate').onclick=()=>{if(!st.loaded)return;st.base.set(st.alpha);pushSnapshot();toast('已把当前结果设为新基准');renderAll()};
+$('#brush').oninput=e=>{st.brush=+e.target.value;$('#brushVal').textContent=st.brush+' px'};
+$('#tol').oninput=e=>{st.tol=+e.target.value;$('#tolVal').textContent=st.tol};
+$('#pickRaw').onclick=()=>$('#fileRaw').click();$('#pickGt').onclick=()=>$('#fileGt').click();
+let rawFile=null,gtFile=null;
+$('#fileRaw').onchange=e=>{rawFile=e.target.files[0];if(rawFile&&gtFile)loadPair()};
+$('#fileGt').onchange=e=>{gtFile=e.target.files[0];if(rawFile&&gtFile)loadPair()};
+function loadPair(){Promise.all([imgFromFile(rawFile),imgFromFile(gtFile)]).then(([r,g])=>loadFromImages(r,g,(rawFile.name||'sample').replace(/\.[^.]+$/,''))).catch(e=>toast('载入失败：'+e.message))}
+
+window.addEventListener('keydown',e=>{
+  const tag=(e.target.tagName||'').toLowerCase();if(tag==='input'||tag==='select'||tag==='textarea')return;
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo();return}
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();redo();return}
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();exportGT();return}
+  if(e.code==='Space'){e.preventDefault();st.spaceDown=true;return}
+  switch(e.key.toLowerCase()){
+    case 'b':setTool('brush');break;case 'w':setTool('wand');break;
+    case 'e':setOp('erase');break;case 'r':setOp('restore');break;
+    case '[':st.brush=Math.max(2,st.brush-2);$('#brush').value=st.brush;$('#brushVal').textContent=st.brush+' px';break;
+    case ']':st.brush=Math.min(120,st.brush+2);$('#brush').value=st.brush;$('#brushVal').textContent=st.brush+' px';break;
+    case '0':fitView();break;
+  }
+});
+window.addEventListener('keyup',e=>{if(e.code==='Space')st.spaceDown=false});
+window.addEventListener('blur',()=>st.spaceDown=false);
+window.addEventListener('resize',()=>{if(st.loaded){const z=st.zoom;fitView();st.zoom=z;$('#footZoom').textContent=Math.round(z*100)+'%';drawView()}});
+
+initSamples();
+})();
+</script>
+</body>
+</html>

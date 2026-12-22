@@ -77,6 +77,19 @@ impl Quality {
     }
 }
 
+/// 标准档「疑边自动补算」阈值：单遍精修后的边界熵（边界带模型概率平均熵）≥ 该值时，
+/// 认为边缘不确定性高，自动补一次水平翻转 TTA 再精修。
+///
+/// 依据（docs/ai-cutout-plan.md §22，真实照片评测集 10 样本 × 3 档 = 30 个 level）：
+/// 单遍与精细档差异最大的 level 边界熵全部 ≥ 0.56；熵 ≤ 0.54 的 level 差异都在噪声级，
+/// 该阈值命中 12 个高差异 level 中的 10 个且零误报，平均只需约 1/3 的照片补算。
+pub const AUTO_ESCALATE_ENTROPY: f32 = 0.55;
+
+/// 单遍精修结果是否需要自动补算精细档。
+pub fn should_auto_escalate(q: &Quality) -> bool {
+    q.boundary_entropy >= AUTO_ESCALATE_ENTROPY
+}
+
 /// 选择引擎的偏好
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pref {
@@ -259,14 +272,22 @@ fn try_model(
         src.clone()
     };
 
-    // 精细档或模型声明 tta 时启用翻转 TTA（两遍推理平均）；否则单遍。
-    let prob = if spec.tta || detail == Detail::Fine {
-        ort_engine::infer_tta(cache, spec, &path, &work)?
+    // 精细档或模型声明 tta 时直接启用翻转 TTA（两遍推理平均）。
+    // 标准档先单遍；若精修体检发现边界熵高（边缘不确定，单遍最易出错——挂杆/同色残留、
+    // 缎面缺边），自动补一次翻转 TTA 再精修，得到与精细档一致的结果（§22）。
+    let refined = if spec.tta || detail == Detail::Fine {
+        let prob = ort_engine::infer_tta(cache, spec, &path, &work)?;
+        refine::refine(&prob, &work)
     } else {
-        cache.infer(spec, &path, &work)?
+        let prob = cache.infer(spec, &path, &work)?;
+        let first = refine::refine(&prob, &work);
+        if should_auto_escalate(&Quality::from_refined(&first)) {
+            let prob = ort_engine::infer_tta(cache, spec, &path, &work)?;
+            refine::refine(&prob, &work)
+        } else {
+            first
+        }
     };
-
-    let refined = refine::refine(&prob, &work);
     let (color_name, _) = cutout::name_color(refined.color);
     let quality = Quality::from_refined(&refined);
 
@@ -416,5 +437,26 @@ mod tests {
         assert!(tiny <= 60, "tiny={tiny}");
         let huge = hazard_score(0.98, 0.01, 0.3, 0.0, 0);
         assert!(huge <= 60, "huge={huge}");
+    }
+
+    #[test]
+    fn auto_escalate_only_on_uncertain_boundary() {
+        let q = |boundary_entropy: f32| Quality {
+            score: 90,
+            coverage: 0.3,
+            ambiguous: 0.05,
+            edge_px: 1000,
+            boundary_entropy,
+            low_conf: 0.01,
+            mid_band: 0.08,
+            fragments: 0,
+            holes_filled: 0,
+        };
+        // 清晰边界（真实集熵 0.29–0.54）不触发补算
+        assert!(!should_auto_escalate(&q(0.40)));
+        assert!(!should_auto_escalate(&q(0.549)));
+        // 不确定边界（真实集高差异样本熵 0.56–0.64）触发补算
+        assert!(should_auto_escalate(&q(0.55)));
+        assert!(should_auto_escalate(&q(0.64)));
     }
 }

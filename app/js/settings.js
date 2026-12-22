@@ -337,7 +337,7 @@ let cutoutImportTarget = '';
 
 /** 抠图精度区块提示：按当前档位（AI / 高清 fp32 / 基础 · 标准 / 精细）生成 */
 function cutoutModeHint() {
-  const fineNote = setDraft.cutoutQuality === 'fine' ? ' 当前为精细档：翻转复核已开启，耗时约 2 倍。' : '';
+  const fineNote = setDraft.cutoutQuality === 'fine' ? ' 当前为精细档：翻转复核已开启，耗时约 2 倍。' : ' 当前为标准档：单遍推理，边缘不确定（边界熵高）时自动补一次翻转复核。';
   let modeNote;
   if (setDraft.cutoutMode === 'classic') {
     modeNote = '当前使用基础引擎：适合纯色棚拍；复杂背景建议切回端侧 AI。';

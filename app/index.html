@@ -547,7 +547,7 @@
       <section class="set-sec" id="setCutoutSec">
         <div class="set-sec-head">
           <h3>抠图精度 <em>Cutout</em></h3>
-          <p>存档室默认用端侧 AI 模型分离背景（ISNet，完全离线、不上传照片）；模型缺失或损坏时会自动从安装资源修复，仍不可用则回退基础引擎并说明原因。下载高清模型（fp32，176 MB）后「端侧 AI」会优先使用它：实测比 int8 更快也更准；选了高清档但未安装时自动退回内置 int8。精细档会对原图与水平翻转图各推理一次取平均，边缘更干净、背景残留更少，耗时约 2 倍。成片下方会给出「成片体检」分与提示，分数偏低时建议进入修边，用相似区擦除清掉同色残留。</p>
+          <p>存档室默认用端侧 AI 模型分离背景（ISNet，完全离线、不上传照片）；模型缺失或损坏时会自动从安装资源修复，仍不可用则回退基础引擎并说明原因。下载高清模型（fp32，176 MB）后「端侧 AI」会优先使用它：实测比 int8 更快也更准；选了高清档但未安装时自动退回内置 int8。精细档会对原图与水平翻转图各推理一次取平均，边缘更干净、背景残留更少，耗时约 2 倍。标准档默认只跑一遍；若成片边界熵偏高（边缘不确定，例如挂杆/同色残留），会自动补一次翻转推理再精修，结果与精细档一致，仅对这类难图多花一遍时间。成片下方会给出「成片体检」分与提示，分数偏低时建议进入修边，用相似区擦除清掉同色残留。</p>
         </div>
         <div class="set-controls">
           <div class="set-row">
@@ -561,7 +561,7 @@
           <div class="set-row">
             <span class="set-lbl">细节档位</span>
             <div class="chips" id="setCutoutQuality" role="group" aria-label="抠图细节档位">
-              <button type="button" class="chip" data-cq="standard" aria-pressed="true">标准 <em>单遍</em></button>
+              <button type="button" class="chip" data-cq="standard" aria-pressed="true">标准 <em>单遍 · 疑边自动复核</em></button>
               <button type="button" class="chip" data-cq="fine" aria-pressed="false">精细 <em>翻转复核</em></button>
             </div>
           </div>

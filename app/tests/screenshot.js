@@ -1,0 +1,48 @@
+/**
+ * 生成 README 用界面截图（无头 Chrome，1480×930）
+ * 运行：cd app && node tests/screenshot.js → 输出到 ../docs/screenshots/*.png
+ * 说明：截图取自浏览器预览模式（与桌面版共用前端，数据落在 localStorage）。
+ */
+const path = require('path');
+const fs = require('fs');
+const { open } = require('./harness');
+
+(async () => {
+  const out = path.resolve(__dirname, '../../docs/screenshots');
+  fs.mkdirSync(out, { recursive: true });
+  const { page, errors, close } = await open({ viewport: { width: 1480, height: 930 } });
+  const shot = async name => {
+    await page.screenshot({ path: path.join(out, name) });
+    console.log('saved', name);
+  };
+  try {
+    await page.waitForTimeout(6500); // 等首启示例提示消失
+    await shot('01-look.png');
+    await page.locator('[data-nav="hall"]').click();
+    await page.waitForTimeout(700);
+    await shot('02-hall.png');
+    await page.locator('[data-nav="lab"]').click();
+    await page.waitForTimeout(900);
+    await page.locator('#tryDemo').click();
+    await page.waitForTimeout(3200);
+    await shot('03-lab.png');
+    await page.locator('#labRetouchToggle').click();
+    await page.waitForTimeout(900);
+    await shot('04-retouch.png');
+    await page.locator('#labModal [data-close]').first().click();
+    await page.waitForTimeout(500);
+    await page.locator('[data-nav="archive"]').click();
+    await page.waitForTimeout(900);
+    await shot('05-archive.png');
+    await page.locator('#archModal [data-close]').first().click();
+    await page.waitForTimeout(400);
+    await page.locator('#openSettings').click();
+    await page.waitForTimeout(900);
+    await page.locator('#setCutoutSec').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400);
+    await shot('06-settings.png');
+    if (errors.length) { console.error('页面异常:', errors); process.exitCode = 1; }
+  } finally {
+    await close();
+  }
+})();
