@@ -1,6 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Wardrobe",
+  "productName": "衣橱",
+  "mainBinaryName": "wardrobe",
   "version": "0.6.4",
   "identifier": "cn.atelier.wardrobe",
   "build": {
@@ -30,9 +31,19 @@
   },
   "bundle": {
     "active": true,
+    "publisher": "衣橱 · MAISON WARDROBE",
     "targets": ["nsis"],
     "resources": {
-      "resources/models/isnet-general-use-int8.onnx": "models/isnet-general-use-int8.onnx"
+      "resources/models/isnet-general-use-int8.onnx": "models/isnet-general-use-int8.onnx",
+      "target/release/DirectML.dll": "DirectML.dll"
+    },
+    "windows": {
+      "nsis": {
+        "languages": ["SimpChinese"],
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      }
     },
     "icon": [
       "icons/32x32.png",

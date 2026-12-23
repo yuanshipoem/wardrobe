@@ -47,9 +47,9 @@
 | 核心功能 | 展厅 / 展签（细节缩略条 + 灯箱）/ 今日着装 / 自定着装 / 存档室 / 编目（多图档案 + 洗护流程）/ 出藏流转 / 穿着志 / 编年日历 / 档案馆五分区（含洗护 / 入藏）/ 愿望清单与预算 / 备份恢复 / 设置 全部可用 |
 | 数据落盘 | 原子写入（临时文件 + 替换）+ 180ms 防抖；关闭窗口前 Rust 侧 `CloseRequested` 强制落盘 |
 | 备份 | 手动 / 每日首次启动自动备份，保留最近 7 份；备份列表一键恢复（结构校验 + 二次确认 + 恢复前自动留一份） |
-| 发布版 | 当前最新版本为 [v0.6.4 `wardrobe-v0.6.4-win-x64.zip`](https://github.com/yuanshipoem/wardrobe/releases/download/v0.6.4/wardrobe-v0.6.4-win-x64.zip)（Windows x64 免安装压缩包 67,229,184 字节，SHA-256 `fda4f58ba7d2571a23e3ff7ced70300c2ccbed02b9136bfdc9f3272a4e96feca`，含 exe + 内置 ISNet int8 模型 + DirectML.dll；也可按 3.3 节本地构建） |
+| 发布版 | 当前最新版本为 [v0.6.4 Release](https://github.com/yuanshipoem/wardrobe/releases/tag/v0.6.4)，提供两种产物：**中文安装版** [v0.6.4 `wardrobe-v0.6.4-win-x64-setup.exe`](https://github.com/yuanshipoem/wardrobe/releases/download/v0.6.4/wardrobe-v0.6.4-win-x64-setup.exe)（Windows x64 NSIS 安装程序 53,111,969 字节，SHA-256 `b7659c73616d902812ccfb3c36a2a4c2278112c5d3d2b626f58e70e6ccb5a93b`，简体中文向导、无需管理员权限，默认装到 `%LOCALAPPDATA%\衣橱`，含 exe + DirectML.dll + 内置 ISNet int8 模型 + 卸载程序）与**免安装版** [v0.6.4 `wardrobe-v0.6.4-win-x64.zip`](https://github.com/yuanshipoem/wardrobe/releases/download/v0.6.4/wardrobe-v0.6.4-win-x64.zip)（67,229,184 字节，SHA-256 `fda4f58ba7d2571a23e3ff7ced70300c2ccbed02b9136bfdc9f3272a4e96feca`，解压即用）；也可按 3.3 节本地构建 |
 | 测试 | Rust `cargo test --lib` 57/57；`cargo clippy --all-targets` 无警告；前端 `cd app && npm test` 18 套件全绿（单元 + 冒烟 + 回归 + v0.2 + v0.3 藏品深度 + 可访问性 + P1 / P2 / P3 / P4 / P5 / P6 / P7 / P8 / P9 / P10 / P11 / P12 守护 + 静态自检）；另有真实照片评测集基线 `real_bench`（30 level，候选 GT，含自动补算对照，§5.1） |
-| 安装包 | 发布版为免安装 zip（解压即用，保持 `models/` 与 exe 同目录）；仓库已配置 NSIS 目标，需自行执行 `cargo tauri build` 生成 |
+| 安装包 | 已提供中文 NSIS 安装程序 `wardrobe-v0.6.4-win-x64-setup.exe`（简体中文向导、安装 / 卸载均无需管理员权限，默认装到 `%LOCALAPPDATA%\衣橱`，开始菜单与桌面快捷方式名为「衣橱」）；仍保留免安装 zip。仓库 `tauri.conf.json` 已配置 NSIS 中文语言与 DirectML.dll 资源，可在 `src-tauri` 执行 `cargo tauri build` 重新生成 |
 | 已知边界 | 见 [第 10 节](#10-说明与边界) |
 
 ### 上一版更新（v0.6.2）
@@ -68,7 +68,8 @@
 
 - **非最大化窗口导航重叠修复**：此前把窗口宽度缩小（未最大化）时，顶栏导航文字会与右侧天气 / 提醒 / 设置等功能区重叠。现在 1440px 以下隐藏顶栏天气，1240px 以下顶栏自动切换为两行布局——第一行放品牌与右侧功能区（允许换行、收紧按钮间距），第二行放完整导航并支持横向滚动；1480px 默认尺寸仍保持原有单行布局。
 - **验证**：可访问性门禁新增 1400 / 1200 / 1000 / 840px 四档窗口的导航与右侧功能区矩形重叠断言，四档均为 0 处重叠、无横向溢出；Rust 57/57、前端 18 套件全绿。
-- **升级兼容**：纯前端样式修复，从 v0.6.3 升级直接覆盖 exe 即可（保留同目录 `DirectML.dll` 与 `models/`），旧数据自动沿用。
+- **中文安装版**：新增 NSIS 安装程序 `wardrobe-v0.6.4-win-x64-setup.exe`（53,111,969 字节，SHA-256 `b7659c73616d902812ccfb3c36a2a4c2278112c5d3d2b626f58e70e6ccb5a93b`）：简体中文向导与卸载确认，窗口标题 / 开始菜单 / 桌面快捷方式 / 控制面板卸载项均为「衣橱」，发布者「衣橱 · MAISON WARDROBE」；按当前用户安装到 `%LOCALAPPDATA%\衣橱`，无需管理员权限；同时安装 `wardrobe.exe`、`DirectML.dll`、内置 ISNet int8 模型与卸载程序；卸载不删除 `%APPDATA%\cn.atelier.wardrobe` 里的衣橱数据。已实测静默安装（含中文路径）→ 启动（加载 DirectML.dll、窗口标题正常）→ 卸载，文件 / 注册表 / 快捷方式清理干净、数据保留。
+- **升级兼容**：纯前端样式修复，从 v0.6.3 升级直接覆盖 exe 即可（保留同目录 `DirectML.dll` 与 `models/`），旧数据自动沿用；使用安装版会自动替换旧安装并保留数据。
 
 ### 上一版更新（v0.6.3）· 洗护费用与扫码批量入藏
 
@@ -151,7 +152,7 @@ git clone https://github.com/yuanshipoem/wardrobe.git
 cd wardrobe
 ```
 
-仓库已用 `.gitignore` 排除 `src-tauri/target/`（约 12 GB 构建缓存）与 `.workbuddy/`（本地工作记录）。当前最新版本为 [v0.6.4 Release](https://github.com/yuanshipoem/wardrobe/releases/tag/v0.6.4)（免安装 zip，解压即用），历史版本见 [Releases](https://github.com/yuanshipoem/wardrobe/releases)。
+仓库已用 `.gitignore` 排除 `src-tauri/target/`（约 12 GB 构建缓存）与 `.workbuddy/`（本地工作记录）。当前最新版本为 [v0.6.4 Release](https://github.com/yuanshipoem/wardrobe/releases/tag/v0.6.4)（中文安装版 `wardrobe-v0.6.4-win-x64-setup.exe` 双击安装；或免安装 zip 解压即用），历史版本见 [Releases](https://github.com/yuanshipoem/wardrobe/releases)。
 
 ### 3.3 从源码构建
 
@@ -186,14 +187,16 @@ python -m http.server 8765
 
 > 也可用 npm 起服务：`cd app && npm run serve`。同一目录下 `npm test` 会串行跑完全部前端测试（见第 9 节）。
 
-### 3.5 打包 NSIS 安装程序（可选）
+### 3.5 打包中文 NSIS 安装程序（可选）
 
 ```powershell
 cd src-tauri
 cargo tauri build
 ```
 
-`tauri.conf.json` 已声明 `targets: ["nsis"]` 与图标集，产物在 `src-tauri/target/release/bundle/nsis/`。
+`tauri.conf.json` 已声明 `targets: ["nsis"]`、产品名「衣橱」、发布者「衣橱 · MAISON WARDROBE」、NSIS 简体中文语言（`languages: ["SimpChinese"]`，不弹语言选择）、安装 / 卸载图标，以及 `DirectML.dll` 与内置模型两项安装资源；产物在 `src-tauri/target/release/bundle/nsis/`（形如 `衣橱_0.6.4_x64-setup.exe`），向导各页与卸载确认均为简体中文，默认按当前用户安装到 `%LOCALAPPDATA%\衣橱`，无需管理员权限。
+
+> 若 `app/node_modules/` 存在（跑过前端测试），Tauri CLI 会拒绝把它当前端资源打包：可先移除 `node_modules`，或用 `--config` 指向一份只含 `index.html`、`app.js`、`styles.css`、`js/`、`fonts/`、`media/`、`seed.json` 的干净副本目录。
 
 ---
 
@@ -507,7 +510,7 @@ npm run serve       # 起静态服务器（与 python -m http.server 8765 等价
 
 环境变量：`CHROME_PATH` 指定 Chrome / Edge 可执行文件（默认自动探测 Windows / macOS / Linux 常见路径）；`TEST_PORT` 改测试端口（单独运行某测试时默认 8765，`npm test` 全跑时为各套件分配 8771 / 8772 / 8774 / 8775 / 8773 / 8776 / 8777 / 8778 / 8779 / 8780 / 8781 / 8782 / 8783 / 8784 / 8785 / 8786 / 8787 避免端口冲突）。
 
-> 当前最新版本为 [v0.6.4 Release](https://github.com/yuanshipoem/wardrobe/releases/tag/v0.6.4)，可下载 `wardrobe-v0.6.4-win-x64.zip`（Windows x64，解压即用，内置 ISNet int8 模型）；也可按 3.3 节从源码构建。双击运行，数据全部保存在本机。
+> 当前最新版本为 [v0.6.4 Release](https://github.com/yuanshipoem/wardrobe/releases/tag/v0.6.4)，推荐下载中文安装包 `wardrobe-v0.6.4-win-x64-setup.exe`（双击按向导安装，开始菜单 / 桌面出现「衣橱」快捷方式，可在设置 → 应用里正常卸载）；也可下载免安装 `wardrobe-v0.6.4-win-x64.zip`（解压即用，内置 ISNet int8 模型）或按 3.3 节从源码构建。数据全部保存在本机。
 
 > 这些是浏览器预览模式下的回归，覆盖渲染与交互逻辑；桌面专属能力（真实抠图引擎、无边框窗口、Tauri 命令）由 `cargo test` 与打包后的手动冒烟覆盖。
 
@@ -528,7 +531,7 @@ npm run serve       # 起静态服务器（与 python -m http.server 8765 等价
 - **细节图存储边界**：桌面端细节图经 Rust `save_extra` 缩到最长边 1400px 写入 `media/u-*.jpg`，备份 `backup_db` 只备份 `wardrobe.json` 不含图片；浏览器预览模式没有文件系统，细节图压缩后以 data URL 直接存在 `localStorage` 中，条目多或图片多时会更快逼近浏览器存储配额。单张细节图上限 40MB，非图片文件会被拒绝并提示。
 - **洗护流转边界**：洗护状态只在展签与编目里手动推进（待洗 → 送洗中 → 已归位），不会自动改状态；「预计取回日」默认送出日 +4 天、可手改；护理日志可记备注与费用（0 – 100000 元，保留 2 位小数），费用计入单次着装成本、洗护累计与流转净回血率，旧数据无费用按 0 处理。出藏藏品仍保留原洗护字段与护理费用，但不计入洗护分区与「洗护中」统计。
 - **预算与愿望清单边界**：预算只统计在藏藏品的 `price` 之和，未填价格（0）不计；入藏年月优先取 `acquired`，缺失时用 `addedAt`；预算 0 视为不设限。愿望清单保存在本机 `wardrobe.json`，不会自动同步价格；「买下 · 转入藏」只预填表单，仍需在存档室点「纳入馆藏」才会真正入藏并从清单移出。缺口分析为内置规则 / 色系匹配，不是 AI 判断，也不掌握未登记的藏品。
-- **打包安装程序**：`tauri.conf.json` 已配置 NSIS 目标与图标；安装 [Tauri CLI](https://v2.tauri.app/start/) 后可在 `src-tauri` 下执行 `cargo tauri build` 生成安装包。
+- **打包安装程序**：`tauri.conf.json` 已配置 NSIS 目标、中文向导（SimpChinese）、图标与 `DirectML.dll` / 内置模型资源；安装 [Tauri CLI](https://v2.tauri.app/start/) 后可在 `src-tauri` 下执行 `cargo tauri build` 生成中文安装包（见 3.5 节）。
 - **首次运行**：会写入 18 件示例藏品与示例穿着日志；这些只是初始数据，可自由编辑或删除。
 
 ---
