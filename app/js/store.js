@@ -7,7 +7,7 @@
 /* ================= 3. 运行时状态 ================= */
 let db = null;
 const mediaMap = Object.create(null); // 文件名 → dataURL（用户新增藏品成片）
-const state = { cat: CAT_FULL, room: ROOM_FULL, quick: null, q: '', sort: 'curated', selected: null, outfit: 0, appVersion: '0.6.3', aiBusy: false };
+const state = { cat: CAT_FULL, room: ROOM_FULL, quick: null, q: '', sort: 'curated', selected: null, outfit: 0, appVersion: '0.9.0', aiBusy: false };
 
 const getItem = id => (db ? db.items.find(i => i.id === id) : null);
 // 出藏（v0.2）：归档保留档案与日志，但不再出现在展厅、推荐、自定搭配与在藏统计中
@@ -45,11 +45,36 @@ const toastEl = $('#toast');
 
 /* ================= 5. Toast / Modal 基础设施 ================= */
 let toastTimer = null;
-function toast(html) {
+function toast(html, ms) {
+  const dur = Math.max(1200, Number(ms) || 3000);
   toastEl.innerHTML = html;
+  toastEl.classList.remove('is-error');
+  // 含「撤销」等限时操作时，底部附一条与停留时长同步的进度线（v0.9.0 动效第一批）
+  const withTimer = /class="[^"]*\btoast-undo\b/.test(String(html));
+  toastEl.classList.toggle('has-timer', withTimer);
+  if (withTimer) {
+    toastEl.style.setProperty('--toast-ms', dur + 'ms');
+    const bar = document.createElement('span');
+    bar.className = 'toast-timer';
+    bar.setAttribute('aria-hidden', 'true');
+    toastEl.appendChild(bar);
+  } else {
+    toastEl.style.removeProperty('--toast-ms');
+  }
   toastEl.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3000);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), dur);
+}
+// P2-5：Toast 可点击立即关闭；撤销类按钮（.toast-undo）触发的点击不在此处提前关闭
+if (toastEl) toastEl.addEventListener('click', e => {
+  if (e.target.closest && e.target.closest('.toast-undo')) return;
+  clearTimeout(toastTimer);
+  toastEl.classList.remove('show');
+});
+// P1-8：保存失败走统一可见错误（停留更久、红色边）
+function toastError(msg) {
+  toast(msg, 6000);
+  toastEl.classList.add('is-error');
 }
 
 // 每个弹窗各自记住打开前的焦点元素：嵌套弹窗（档案馆 → 穿着志 → 编辑某天）
@@ -135,7 +160,7 @@ async function flushSave() {
     await api.saveDb(snapshot);
   } catch (err) {
     dirty = true;
-    toast('保存失败：' + esc(String(err && err.message ? err.message : err)));
+    toastError('保存失败：' + esc(String(err && err.message ? err.message : err)) + ' · 稍后自动重试'); 
     saveTimer = setTimeout(flushSave, 800);
   } finally {
     saving = false;
@@ -166,6 +191,7 @@ function normalizeDb() {
   if (!SORT_ORDER.includes(s.prefs.sort)) s.prefs.sort = 'curated';
   if (s.weatherAuto == null) s.weatherAuto = true;
   if (s.autoBackup == null) s.autoBackup = true;
+  if (!['light', 'night', 'auto'].includes(s.theme)) s.theme = 'light';
   if (s.cutoutMode !== 'classic' && s.cutoutMode !== 'auto' && s.cutoutMode !== 'fp32') s.cutoutMode = 'auto';
   if (s.cutoutQuality !== 'fine') s.cutoutQuality = 'standard';
   if (!s.ai || typeof s.ai !== 'object') s.ai = {};
@@ -207,6 +233,43 @@ function normalizeDb() {
       };
     }).slice(-30);
   s.trips.forEach(t => { t.days = Math.max(1, Math.min(30, Math.round((Date.parse(t.end + 'T00:00:00') - Date.parse(t.start + 'T00:00:00')) / 86400000) + 1)); });
+  // 一周穿搭计划（v0.7.5）：settings.planner 按 YYYY-MM-DD 存当天搭配，不改动 logs[]；
+  // 到当天在计划里点「今日着此套」才写入穿着志并标记 done。
+  if (!s.planner || typeof s.planner !== 'object' || Array.isArray(s.planner)) s.planner = {};
+  if (!s.plannerTemps || typeof s.plannerTemps !== 'object' || Array.isArray(s.plannerTemps)) s.plannerTemps = {};
+  const planLo = isoPlusDays(TODAY_ISO, -30), planHi = isoPlusDays(TODAY_ISO, 30);
+  const cleanPlanner = {};
+  Object.keys(s.planner).forEach(k => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || k < planLo || k > planHi) return;
+    const v = s.planner[k];
+    if (!v || typeof v !== 'object') return;
+    const ids = [...new Set((Array.isArray(v.pieceIds) ? v.pieceIds : []).filter(x => typeof x === 'string' && x))].slice(0, 4);
+    const note = String(v.note || '').trim().slice(0, 40);
+    if (!ids.length && !note) return;
+    const entry = { pieceIds: ids, note, done: !!v.done };
+    if (v.lookId) entry.lookId = String(v.lookId).slice(0, 64);
+    if (v.doneAt) entry.doneAt = String(v.doneAt).slice(0, 10);
+    cleanPlanner[k] = entry;
+  });
+  s.planner = cleanPlanner;
+  Object.keys(s.plannerTemps).forEach(k => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || k < planLo || k > planHi) { delete s.plannerTemps[k]; return; }
+    const n = Number(s.plannerTemps[k]);
+    if (!Number.isFinite(n) || n < -30 || n > 50) { delete s.plannerTemps[k]; return; }
+    s.plannerTemps[k] = Math.round(n);
+  });
+  // 7 天天气预报表（Open-Meteo daily）：只保留合法日期与数值范围，最多 7 天
+  if (!Array.isArray(s.forecast)) s.forecast = [];
+  s.forecast = s.forecast
+    .filter(f => f && typeof f === 'object' && /^\d{4}-\d{2}-\d{2}$/.test(String(f.date || '')))
+    .map(f => ({
+      date: String(f.date),
+      tmin: Math.max(-40, Math.min(50, Math.round(Number(f.tmin) || 0))),
+      tmax: Math.max(-40, Math.min(50, Math.round(Number(f.tmax) || 0))),
+      precip: Math.max(0, Math.min(100, Math.round(Number(f.precip) || 0))),
+      condition: String(f.condition || '阴').slice(0, 8)
+    }))
+    .slice(0, 7);
   db.items.forEach((it, idx) => {
     if (it.no == null) it.no = idx + 1;
     if (!it.name) it.name = '未命名藏品';
@@ -240,6 +303,17 @@ function normalizeDb() {
         return { d: String(e.d || '').slice(0, 10), kind: String(e.kind || '护理').slice(0, 8), note: String(e.note || '').slice(0, 60), cost };
       })
       .slice(-40);
+    // 批量重抠（v0.7.5）：记录成片由哪个引擎 / 档位生成，旧数据缺省视为「未知」以纳入候选
+    if (it.cutoutMeta && typeof it.cutoutMeta === 'object') {
+      it.cutoutMeta = {
+        engine: String(it.cutoutMeta.engine || '').slice(0, 24),
+        mode: String(it.cutoutMeta.mode || '').slice(0, 16),
+        quality: String(it.cutoutMeta.quality || '').slice(0, 16),
+        at: String(it.cutoutMeta.at || '').slice(0, 32)
+      };
+    } else {
+      delete it.cutoutMeta;
+    }
     // v0.3 多图档案：细节 / 洗标 / 小票
     if (!Array.isArray(it.extras)) it.extras = [];
     it.extras = it.extras
@@ -251,7 +325,18 @@ function normalizeDb() {
         name: String(x.name || '').slice(0, 40)
       }));
   });
-  db.looks.forEach(l => { if (!Array.isArray(l.pieces)) l.pieces = []; });
+  db.looks.forEach(l => {
+    if (!Array.isArray(l.pieces)) l.pieces = [];
+    // v0.9.0 造型集：收入图录的搭配带 book { note, scene, season, keptAt }
+    if (l.book && typeof l.book === 'object' && !Array.isArray(l.book)) {
+      const scene = ['日常', '通勤', '约会', '正式', '旅行', '居家'].includes(l.book.scene) ? l.book.scene : '日常';
+      const season = ['四季', '春秋', '春夏', '秋冬'].includes(l.book.season) ? l.book.season : '四季';
+      const keptAt = /^\d{4}-\d{2}-\d{2}$/.test(String(l.book.keptAt || '')) ? String(l.book.keptAt) : TODAY_ISO;
+      l.book = { note: String(l.book.note || '').trim().replace(/\s+/g, ' ').slice(0, 60), scene, season, keptAt };
+    } else {
+      delete l.book;
+    }
+  });
   db.wishlist = db.wishlist
     .filter(w => w && typeof w === 'object' && String(w.name || '').trim())
     .map((w, i) => ({
@@ -262,6 +347,28 @@ function normalizeDb() {
       price: Math.max(0, Math.round(Number(w.price) || 0)),
       scene: String(w.scene || '').slice(0, 24),
       reason: String(w.reason || '').slice(0, 40),
+      // v0.8 P2-1：衣橱顾问「存为备注」写入愿望清单条目的顾问意见
+      advice: String(w.advice || '').slice(0, 160),
       createdAt: String(w.createdAt || TODAY_ISO).slice(0, 10)
     }));
 }
+
+/* ================= 主题（v0.9.0 P2-3：浅色象牙 / 夜览 / 跟随系统） ================= */
+function resolvedTheme() {
+  const pref = (db && db.settings && db.settings.theme) || 'light';
+  if (pref === 'auto') {
+    try { return window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'light'; } catch (_) { return 'light'; }
+  }
+  return pref === 'night' ? 'night' : 'light';
+}
+function applyTheme() {
+  const theme = resolvedTheme();
+  document.documentElement.setAttribute('data-theme', theme);
+}
+try {
+  if (window.matchMedia) {
+    const mq = matchMedia('(prefers-color-scheme: dark)');
+    const onScheme = () => { if (db) applyTheme(); };
+    if (mq.addEventListener) mq.addEventListener('change', onScheme); else if (mq.addListener) mq.addListener(onScheme);
+  }
+} catch (_) {}

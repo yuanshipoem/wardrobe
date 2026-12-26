@@ -14,7 +14,7 @@ const ARCH_TABS = [
   ['care', '洗护', 'Care'],
   ['intake', '入藏', 'Intake']
 ];
-const archState = { tab: 'overview', calYM: TODAY_ISO.slice(0, 7), wishCat: '外套' };
+const archState = { tab: 'overview', calYM: TODAY_ISO.slice(0, 7), wishCat: '外套', includeOut: false };
 
 function archTabBtn(tab, label, en) {
   const on = archState.tab === tab;
@@ -137,7 +137,43 @@ function renderArchOverview() {
     <div class="arch-notes">
       <div class="arch-h">整理建议 <em>To-do</em></div>
       ${notes}
+    </div>
+    <div class="arch-health">
+      <div class="arch-h">衣橱健康度 <em>Wardrobe Health</em></div>
+      <div class="health-grid">${healthCardsHtml(typeof wardrobeHealth === 'function' ? wardrobeHealth(list) : null)}</div>
+    </div>
+    <div class="arch-export">
+      <div class="arch-h">清单导出 <em>Take it with you</em></div>
+      <div class="arch-export-row">
+        <p>把馆藏导出为 CSV 表格（Excel 可直接打开），或生成 A4 打印清单用于盘点、投保与转卖。CSV 列含编号、名称、品牌、材质、价格、入藏年月、洗护状态、穿着次数与单次成本。</p>
+        <div class="arch-export-acts">
+          <label class="arch-check"><input type="checkbox" id="archIncludeOut" ${archState.includeOut ? 'checked' : ''}> 含已出藏（${outCount} 件）</label>
+          <button type="button" class="btn-line" data-arch-export="csv">导出清单 CSV</button>
+          <button type="button" class="btn-line" data-arch-export="print">查看打印清单</button>
+        </div>
+      </div>
     </div>`;
+}
+// v0.8 P2-2：衣橱健康度四张指标卡（数据来自 health.js 的 wardrobeHealth；口径只算在藏）
+function healthCardHtml(label, en, pct, advice, note) {
+  const p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+  return `<div class="hcard">
+    <div class="hcard-top"><span class="hcard-lbl">${esc(label)} <em>${esc(en)}</em></span><b class="hcard-val">${p}<small>%</small></b></div>
+    <span class="hcard-bar" aria-hidden="true"><i style="width:${p}%"></i></span>
+    ${note ? `<span class="hcard-note">${esc(note)}</span>` : ''}
+    <p class="hcard-adv">${esc(advice)}</p>
+  </div>`;
+}
+function healthCardsHtml(h) {
+  if (!h || !h.total) {
+    return healthCardHtml('衣橱健康度', 'Wardrobe Health', 0, '暂无在藏藏品，入藏第一件后这里会开始记录利用率、闲置率、重复度与洗护及时率。', '');
+  }
+  return [
+    healthCardHtml('衣橱利用率', 'Utilisation', h.util.pct, h.util.advice, `近 90 天穿过 ${h.util.recent} / ${h.total} 件`),
+    healthCardHtml('闲置率', 'Idle', h.idle.pct, h.idle.advice, `${h.idle.count} 件超 90 天未穿 · 不含换季箱`),
+    healthCardHtml('重复度', 'Overlap', h.dup.pct, h.dup.advice, `${h.dup.count} 件落在同类别同色系 3 件以上的组里`),
+    healthCardHtml('洗护及时率', 'Care on time', h.care.pct, h.care.advice, `${h.care.delayed} 件待洗超 7 天或逾期未取`)
+  ].join('');
 }
 function bestValue(list) {
   const cand = list.filter(i => i.wears > 0 && Number(i.price) > 0).map(i => ({ i, cpw: costPerWearOf(i) })).filter(x => x.cpw != null);
@@ -438,6 +474,7 @@ function renderArchIntake() {
         <div class="wish-title"><b>${esc(w.name)}</b><span>记于 ${esc(w.createdAt || '—')}</span></div>
         <div class="wish-facts">${facts}</div>
         ${w.reason ? `<p class="wish-reason">${esc(w.reason)}</p>` : ''}
+        ${w.advice ? `<p class="wish-advice">顾问备注 · ${esc(w.advice)}</p>` : ''}
       </div>
       <div class="wish-actions">
         <button type="button" class="btn-line wish-buy" data-wish-buy="${esc(w.id)}">买下 · 转入藏</button>
@@ -502,6 +539,7 @@ function addWishFromForm() {
     price: Number.isFinite(priceRaw) && priceRaw > 0 ? Math.round(priceRaw) : 0,
     scene: $('#wishScene', root).value.trim().slice(0, 24),
     reason: $('#wishReason', root).value.trim().slice(0, 40),
+    advice: '',
     createdAt: TODAY_ISO
   };
   db.wishlist.push(w);

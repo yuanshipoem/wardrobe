@@ -1546,6 +1546,13 @@ labFormEl.addEventListener('submit', e => {
     care: labCareEl.value.trim(),
     img: res.cutName || 'lab/camel-layer.webp',
     orig: res.origName || '',
+    // v0.7.5：记录成片由哪个引擎 / 档位生成，供「旧藏品批量重抠」判断是否落后
+    cutoutMeta: {
+      engine: String(res.engine || ''),
+      mode: lab.reTier === 'classic' ? 'classic' : ((db.settings && db.settings.cutoutMode) || 'auto'),
+      quality: lab.reTier === 'fine' ? 'fine' : ((db.settings && db.settings.cutoutQuality) || 'standard'),
+      at: new Date().toISOString().slice(0, 19)
+    },
     addedAt: TODAY_ISO
   };
   if (res.cutName && res.cutUrl) mediaMap[res.cutName] = res.cutUrl;

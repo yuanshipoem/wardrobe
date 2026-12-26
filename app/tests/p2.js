@@ -314,13 +314,14 @@ const { open } = require('./harness');
     const smallBase = await page.evaluate(() => {
       const bad = [];
       document.querySelectorAll('button').forEach(b => {
+        if (b.closest('.modal:not(.is-open)')) return;
         const r = b.getBoundingClientRect();
         if (!b.offsetParent || r.width < 2 || r.height < 2) return;
-        if (r.height < 32) bad.push({ cls: String(b.className || '').slice(0, 30), txt: b.textContent.trim().slice(0, 12), h: Math.round(r.height) });
+        if (r.height < 44) bad.push({ cls: String(b.className || '').slice(0, 30), txt: b.textContent.trim().slice(0, 12), h: Math.round(r.height) });
       });
       return bad;
     });
-    check('390px 首页所有可见按钮触控高度 ≥ 32px', smallBase.length === 0, smallBase.slice(0, 8));
+    check('390px 首页所有可见按钮触控高度 ≥ 44px', smallBase.length === 0, smallBase.slice(0, 8));
     // 弹窗内同样检查：设置 + 搭配管理
     await page.locator('#openSettings').click();
     await page.waitForTimeout(600);
@@ -329,11 +330,11 @@ const { open } = require('./harness');
       document.querySelectorAll('#setModal button').forEach(b => {
         const r = b.getBoundingClientRect();
         if (!b.offsetParent || r.width < 2 || r.height < 2) return;
-        if (r.height < 32) bad.push({ cls: String(b.className || '').slice(0, 30), txt: b.textContent.trim().slice(0, 12), h: Math.round(r.height) });
+        if (r.height < 44) bad.push({ cls: String(b.className || '').slice(0, 30), txt: b.textContent.trim().slice(0, 12), h: Math.round(r.height) });
       });
       return bad;
     });
-    check('390px 设置弹窗可见按钮触控高度 ≥ 32px', smallSet.length === 0, smallSet.slice(0, 8));
+    check('390px 设置弹窗可见按钮触控高度 ≥ 44px', smallSet.length === 0, smallSet.slice(0, 8));
     await page.keyboard.press('Escape');
     await page.waitForTimeout(520);
     await page.locator('#openLooksHero').click();
@@ -343,11 +344,11 @@ const { open } = require('./harness');
       document.querySelectorAll('#looksModal button, #looksModal input').forEach(b => {
         const r = b.getBoundingClientRect();
         if (!b.offsetParent || r.width < 2 || r.height < 2) return;
-        if (r.height < 32) bad.push({ cls: String(b.className || '').slice(0, 30), txt: b.textContent.trim().slice(0, 12), h: Math.round(r.height) });
+        if (r.height < 44) bad.push({ cls: String(b.className || '').slice(0, 30), txt: b.textContent.trim().slice(0, 12), h: Math.round(r.height) });
       });
       return bad;
     });
-    check('390px 搭配管理弹窗控件高度 ≥ 32px', smallLooks.length === 0, smallLooks.slice(0, 8));
+    check('390px 搭配管理弹窗控件高度 ≥ 44px', smallLooks.length === 0, smallLooks.slice(0, 8));
     await page.keyboard.press('Escape');
     await page.waitForTimeout(420);
 

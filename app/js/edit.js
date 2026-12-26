@@ -387,7 +387,7 @@ $('#edCareLog').addEventListener('click', e => {
   renderEditCare(it);
   renderArchive();
   // 轻量撤销：5 秒内点 toast 里的「撤销」把这条护理记录放回原位置。
-  toast(`已移除这条护理记录 <button type="button" class="toast-undo" id="toastUndoCare" aria-label="撤销这次删除，恢复护理记录">撤销</button>`);
+  toast(`已移除这条护理记录 <button type="button" class="toast-undo" id="toastUndoCare" aria-label="撤销这次删除，恢复护理记录">撤销</button>`, 6000);
   const undo = $('#toastUndoCare');
   if (undo) undo.addEventListener('click', () => {
     const cur = getItem(edit.id);

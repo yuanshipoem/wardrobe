@@ -8,9 +8,11 @@
 //!
 //! 所有数据都保存在本机应用数据目录，不上传云端。
 
+pub mod archive;
 pub mod cutout;
 pub mod matting;
 pub mod scan;
+pub mod updates;
 
 use base64::Engine;
 use serde::Serialize;
@@ -80,6 +82,7 @@ fn data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .app_data_dir()
         .map_err(|e| format!("无法定位应用数据目录：{e}"))?;
     fs::create_dir_all(dir.join("media")).map_err(|e| format!("无法创建数据目录：{e}"))?;
+    fs::create_dir_all(dir.join("archives")).map_err(|e| format!("无法创建归档目录：{e}"))?;
     Ok(dir)
 }
 
@@ -202,6 +205,41 @@ fn data_url(name: &str, bytes: &[u8]) -> String {
     )
 }
 
+/// 自定义协议 `wardrobe://`（Windows 下为 `http://wardrobe.localhost/`）：
+/// 只读取应用数据目录 `media/` 下的文件，按需提供给 WebView，不再经启动 IPC 传输 base64。
+fn media_protocol_response(
+    ctx: &tauri::UriSchemeContext<'_, tauri::Wry>,
+    request: &tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    let not_found = || {
+        tauri::http::Response::builder()
+            .status(tauri::http::StatusCode::NOT_FOUND)
+            .header(tauri::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")
+            .body(b"not found".to_vec())
+            .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+    };
+    let Some(name) = archive::media_name_from_uri_path(request.uri().path()) else {
+        return not_found();
+    };
+    let Ok(dir) = ctx.app_handle().path().app_data_dir() else {
+        return not_found();
+    };
+    let Ok(bytes) = fs::read(dir.join("media").join(&name)) else {
+        return not_found();
+    };
+    let mime = mime_of(&name);
+    tauri::http::Response::builder()
+        .status(tauri::http::StatusCode::OK)
+        .header(tauri::http::header::CONTENT_TYPE, mime)
+        // 前端（http://tauri.localhost）与媒体协议（http://wardrobe.localhost）不同源；
+        // 修边画布用 crossOrigin=anonymous 读取像素，必须显式允许跨源读取。
+        .header(tauri::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(tauri::http::header::CACHE_CONTROL, "no-store")
+        .header(tauri::http::header::CONTENT_LENGTH, bytes.len())
+        .body(bytes)
+        .unwrap_or_else(|_| not_found())
+}
+
 /// 首次启动写入种子衣橱；之后读取本机数据库。同时把用户媒体（成片）转成 data URL 供前端直接显示。
 #[tauri::command]
 fn bootstrap(app: tauri::AppHandle) -> Result<Bootstrap, String> {
@@ -215,18 +253,24 @@ fn bootstrap(app: tauri::AppHandle) -> Result<Bootstrap, String> {
     let db: serde_json::Value =
         serde_json::from_str(&raw).map_err(|e| format!("衣橱数据文件损坏：{e}"))?;
 
+    // v0.7：媒体改为按需加载——这里只返回文件名到自定义协议 URL 的索引，
+    // 不再把每张成片 / 细节图读成 base64 塞进启动响应；WebView 用到哪张才按需读取。
     let mut media = HashMap::new();
     let media_dir = dir.join("media");
     if let Ok(entries) = fs::read_dir(&media_dir) {
         for entry in entries.flatten() {
-            let fname = entry.file_name().to_string_lossy().to_string();
-            // 原片只作为存档、修边自动备份只供「恢复自动结果」使用，都不在启动时展开成 data URL
-            if fname.contains("-orig.") || fname.contains("-auto.") {
+            let path = entry.path();
+            if !path.is_file() {
                 continue;
             }
-            if let Ok(bytes) = fs::read(entry.path()) {
-                media.insert(fname.clone(), data_url(&fname, &bytes));
+            let fname = entry.file_name().to_string_lossy().to_string();
+            if !archive::safe_media_name(&fname) {
+                continue;
             }
+            media.insert(
+                fname.clone(),
+                archive::media_url_for_name(archive::media_base_url(), &fname),
+            );
         }
     }
 
@@ -245,7 +289,7 @@ fn bootstrap(app: tauri::AppHandle) -> Result<Bootstrap, String> {
 }
 
 /// 原子写入衣橱数据库（先写临时文件再替换）。
-fn write_db_atomic(path: &std::path::Path, db: &serde_json::Value) -> Result<(), String> {
+pub(crate) fn write_db_atomic(path: &std::path::Path, db: &serde_json::Value) -> Result<(), String> {
     let tmp = path.with_extension("json.tmp");
     let bytes = serde_json::to_vec(db).map_err(|e| format!("序列化失败：{e}"))?;
     fs::write(&tmp, &bytes).map_err(|e| format!("写入失败：{e}"))?;
@@ -732,6 +776,129 @@ fn restore_cutout_auto_blocking(dir: PathBuf, name: String) -> Result<CutoutSave
     })
 }
 
+/// 批量重抠（v0.7.5）：把新抠出的透明底成片覆盖到已有成片名上（尺寸允许与旧成片不同）。
+/// 首次覆盖前把旧成片保留为 `<stem>-auto.png`，仍可在修边工具栏「恢复自动」找回。
+#[tauri::command]
+async fn replace_cutout(
+    app: tauri::AppHandle,
+    data_b64: String,
+    name: String,
+) -> Result<CutoutSaved, String> {
+    let dir = data_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || replace_cutout_blocking(dir, data_b64, name))
+        .await
+        .map_err(|e| format!("重抠保存异常：{e}"))?
+}
+
+fn replace_cutout_blocking(dir: PathBuf, data_b64: String, name: String) -> Result<CutoutSaved, String> {
+    if !valid_cut_name(&name) {
+        return Err("成片文件名不合法，拒绝覆盖".into());
+    }
+    let media_dir = dir.join("media");
+    let path = media_dir.join(&name);
+    let old = fs::read(&path).map_err(|_| "找不到原成片，请重新抠图".to_string())?;
+    let payload = match data_b64.find(";base64,") {
+        Some(i) => &data_b64[i + 8..],
+        None => data_b64.as_str(),
+    };
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(payload.trim())
+        .map_err(|e| format!("新成片无法解码：{e}"))?;
+    if bytes.is_empty() {
+        return Err("没有收到新的成片".into());
+    }
+    if bytes.len() > MAX_UPLOAD_BYTES {
+        return Err("新成片超过 40MB".into());
+    }
+    let (pw, ph) = png_dimensions(&bytes)?;
+    let rgba = image::load_from_memory(&bytes)
+        .map_err(|_| "新成片无法解码，请重新导出 PNG".to_string())?
+        .to_rgba8();
+    if rgba.dimensions() != (pw, ph) {
+        return Err("新成片尺寸异常".into());
+    }
+    let mut transparent = 0u64;
+    for p in rgba.pixels() {
+        if p[3] < 250 {
+            transparent += 1;
+        }
+    }
+    let total = pw as u64 * ph as u64;
+    if transparent * 200 < total {
+        return Err("新成片整张不透明，不像透明底成片".into());
+    }
+    let auto_name = auto_backup_name(&name).ok_or_else(|| "成片文件名不合法".to_string())?;
+    let auto_path = media_dir.join(&auto_name);
+    if !auto_path.is_file() {
+        write_media_atomic(&auto_path, &old)?;
+    }
+    write_media_atomic(&path, &bytes)?;
+    let saved = fs::read(&path).map_err(|e| format!("重抠成片读取失败：{e}"))?;
+    let cut = cutout_from_rgba(&rgba);
+    Ok(CutoutSaved {
+        url: data_url(&name, &saved),
+        name,
+        width: pw,
+        height: ph,
+        color_hex: cut.color_hex,
+        color_name: cut.color_name,
+        changed_pixels: 0,
+        auto_saved: true,
+    })
+}
+
+/// 读取 media/ 下的文件为 data URL（批量重抠把原片交回 process_photo 时使用）。
+/// 只接受纯文件名，复用归档模块的安全文件名校验。
+#[tauri::command]
+fn media_data_url(app: tauri::AppHandle, name: String) -> Result<String, String> {
+    if !archive::safe_media_name(&name) {
+        return Err("媒体文件名不合法".into());
+    }
+    let dir = data_dir(&app)?.join("media");
+    let bytes = fs::read(dir.join(&name)).map_err(|_| format!("找不到媒体文件：{name}"))?;
+    Ok(data_url(&name, &bytes))
+}
+
+/// 导出文件（清单 CSV / 搭配分享卡 PNG）：写入数据目录 exports/ 下并返回完整路径。
+/// name 仅接受安全纯文件名（字母数字与 . _ -），必须以 .csv 或 .png 结尾。
+#[tauri::command]
+fn export_file(app: tauri::AppHandle, name: String, data_b64: String) -> Result<String, String> {
+    let dir = data_dir(&app)?;
+    export_file_in(&dir, &name, &data_b64)
+}
+
+fn export_file_in(dir: &std::path::Path, name: &str, data_b64: &str) -> Result<String, String> {
+    let ok = !name.is_empty()
+        && name.len() <= 96
+        && !name.starts_with('.')
+        && !name.contains("..")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        && (name.ends_with(".csv") || name.ends_with(".png"));
+    if !ok {
+        return Err("导出文件名不合法（仅支持 .csv / .png 纯文件名）".into());
+    }
+    let payload = match data_b64.find(";base64,") {
+        Some(i) => &data_b64[i + 8..],
+        None => data_b64,
+    };
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(payload.trim())
+        .map_err(|e| format!("导出内容无法解码：{e}"))?;
+    if bytes.is_empty() {
+        return Err("导出内容为空".into());
+    }
+    if bytes.len() > 64 * 1024 * 1024 {
+        return Err("导出文件超过 64MB".into());
+    }
+    let out_dir = dir.join("exports");
+    fs::create_dir_all(&out_dir).map_err(|e| format!("无法创建导出目录：{e}"))?;
+    let path = out_dir.join(name);
+    fs::write(&path, &bytes).map_err(|e| format!("导出写入失败：{e}"))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
 /// 删除指定媒体文件（仅接受纯文件名，拒绝任何路径分隔符）。
 #[tauri::command]
 fn delete_media(app: tauri::AppHandle, names: Vec<String>) -> Result<(), String> {
@@ -857,7 +1024,7 @@ fn rotate_backups_in(dir: &std::path::Path, keep: usize) -> Vec<String> {
 }
 
 /// 备份副本中清空 AI 密钥（settings.ai.apiKey），避免备份被导出 / 分享时泄露明文凭据。
-fn redact_backup_secrets(db: &mut serde_json::Value) {
+pub(crate) fn redact_backup_secrets(db: &mut serde_json::Value) {
     if let Some(ai) = db
         .get_mut("settings")
         .and_then(|s| s.get_mut("ai"))
@@ -893,7 +1060,7 @@ fn backup_db_in(dir: &std::path::Path, stamp: &str, keep: usize) -> Result<Strin
 }
 
 /// 校验恢复目标的基本结构：items / logs / looks 必须是数组，settings 必须是对象。
-fn is_valid_db(v: &serde_json::Value) -> bool {
+pub(crate) fn is_valid_db(v: &serde_json::Value) -> bool {
     let obj = match v.as_object() {
         Some(o) => o,
         None => return false,
@@ -1018,6 +1185,182 @@ fn import_db(app: tauri::AppHandle, db: serde_json::Value) -> Result<serde_json:
     Ok(db)
 }
 
+/// 归档命令完成后，把关闭快照同步为磁盘上的最新数据库。
+fn refresh_close_snapshot(app: &tauri::AppHandle, dir: &std::path::Path) {
+    if let Ok(raw) = fs::read_to_string(dir.join("wardrobe.json")) {
+        if let Ok(db) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(state) = app.try_state::<CloseSnapshot>() {
+                if let Ok(mut slot) = state.0.lock() {
+                    *slot = Some(db);
+                }
+            }
+        }
+    }
+}
+
+/// 导出完整归档（wardrobe.json + 全部 media/ 文件）到数据目录的 archives/。
+/// `auto = true` 时为自动归档，并轮转只保留最近 2 份自动归档。
+#[tauri::command]
+async fn export_archive(
+    app: tauri::AppHandle,
+    stamp: Option<String>,
+    auto: Option<bool>,
+) -> Result<archive::ArchiveInfo, String> {
+    let dir = data_dir(&app)?;
+    let auto = auto.unwrap_or(false);
+    let stamp = stamp.unwrap_or_default();
+    let app_version = env!("CARGO_PKG_VERSION").to_string();
+    let exported_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    tauri::async_runtime::spawn_blocking(move || {
+        let arch_dir = dir.join("archives");
+        fs::create_dir_all(&arch_dir).map_err(|e| format!("无法创建归档目录：{e}"))?;
+        let dest = archive::unique_archive_path(&arch_dir, auto, &stamp);
+        let mut info = archive::export_archive_to(&dir, &dest, &app_version, exported_at)?;
+        info.auto = auto;
+        if auto {
+            archive::rotate_auto_archives(&arch_dir, archive::ARCHIVE_AUTO_KEEP);
+        }
+        Ok(info)
+    })
+    .await
+    .map_err(|e| format!("归档任务异常：{e}"))?
+}
+
+/// 列出数据目录 archives/ 下的有效完整归档（最新在前）。
+#[tauri::command]
+async fn list_archives(app: tauri::AppHandle) -> Result<Vec<archive::ArchiveInfo>, String> {
+    let dir = data_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || archive::list_archives_in(&dir))
+        .await
+        .map_err(|e| format!("读取归档列表异常：{e}"))
+}
+
+/// 从完整归档恢复：先校验全部媒体哈希，再自动留一份当前完整归档，最后替换数据库与 media/。
+#[tauri::command]
+async fn import_archive(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<archive::ImportResult, String> {
+    let dir = data_dir(&app)?;
+    let raw_path = path.trim().trim_matches('"').to_string();
+    if raw_path.is_empty() {
+        return Err("缺少归档路径".into());
+    }
+    let archive_path = {
+        let p = PathBuf::from(&raw_path);
+        if p.is_absolute() || raw_path.contains('/') || raw_path.contains('\\') {
+            p
+        } else {
+            dir.join("archives").join(&raw_path)
+        }
+    };
+    if !archive_path.is_file() {
+        return Err("找不到这份完整归档".into());
+    }
+    let app_version = env!("CARGO_PKG_VERSION").to_string();
+    let dir_for_task = dir.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        archive::import_archive_at(&dir_for_task, &archive_path, &app_version)
+    })
+    .await
+    .map_err(|e| format!("恢复任务异常：{e}"))??;
+    refresh_close_snapshot(&app, &dir);
+    Ok(res)
+}
+
+/// 数据体检：列出缺失的成片 / 原片 / 细节图引用与未被引用的孤儿媒体文件。
+#[tauri::command]
+async fn audit_data(app: tauri::AppHandle) -> Result<archive::DataAudit, String> {
+    let dir = data_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || archive::audit_data_in(&dir))
+        .await
+        .map_err(|e| format!("数据体检异常：{e}"))?
+}
+
+/// 数据修复：清理孤儿媒体文件 / 移除失效的原片与细节图引用（成片引用保留，提示用户补图）。
+#[tauri::command]
+async fn repair_data(
+    app: tauri::AppHandle,
+    clean_orphans: bool,
+    drop_missing_refs: bool,
+) -> Result<archive::RepairResult, String> {
+    let dir = data_dir(&app)?;
+    let dir_for_task = dir.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        archive::repair_data_in(&dir_for_task, clean_orphans, drop_missing_refs)
+    })
+    .await
+    .map_err(|e| format!("数据修复异常：{e}"))??;
+    if drop_missing_refs {
+        refresh_close_snapshot(&app, &dir);
+    }
+    Ok(res)
+}
+
+/// 轻量检查更新：读取 GitHub Releases 最新版本，只返回信息，不下载、不安装。
+#[tauri::command]
+async fn check_update() -> Result<updates::UpdateInfo, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .user_agent(format!("MaisonWardrobe/{current}"))
+        .build()
+        .map_err(|e| format!("网络客户端初始化失败：{e}"))?;
+    let resp = client
+        .get("https://api.github.com/repos/yuanshipoem/wardrobe/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("无法连接 GitHub：{e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("GitHub 返回 {}", resp.status().as_u16()));
+    }
+    let v: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("发布信息解析失败：{e}"))?;
+    updates::update_info_from_release(&v, &current)
+        .ok_or_else(|| "发布信息缺少有效版本号".to_string())
+}
+
+/// 打开本项目 GitHub 页面（仅允许本仓库地址），供「查看发布页」使用。
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    let u = url.trim();
+    if !u.starts_with("https://github.com/yuanshipoem/wardrobe/") {
+        return Err("只允许打开本项目的 GitHub 页面".into());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", u])
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("无法打开浏览器：{e}"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(u)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("无法打开浏览器：{e}"))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(u)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("无法打开浏览器：{e}"))
+    }
+}
+
 /// 列出抠图模型状态（内置 / 可选下载 / 是否已安装）。
 #[tauri::command]
 fn cutout_models(
@@ -1063,6 +1406,59 @@ fn app_version() -> String {
 
 /// 天气查询：Open-Meteo 免费接口，无需 API Key。先用地理编码把中文城市名换成经纬度，
 /// 再取当前温度、体感与 WMO 天气码。任何一步失败都返回可读错误，由前端降级到手填值。
+/// 每日预报（v0.7.5 一周穿搭计划）：日期、最低 / 最高气温、降水概率、天气词表。
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct DailyForecast {
+    date: String,
+    tmin: i32,
+    tmax: i32,
+    precip: i32,
+    condition: String,
+}
+
+/// 解析 Open-Meteo daily 字段（time / temperature_2m_max / temperature_2m_min /
+/// precipitation_probability_max / weather_code 为平行数组），最多 7 天。
+fn parse_daily_forecast(daily: &serde_json::Value) -> Vec<DailyForecast> {
+    let Some(dates) = daily["time"].as_array() else {
+        return Vec::new();
+    };
+    let num = |key: &str, i: usize| {
+        daily[key]
+            .as_array()
+            .and_then(|a| a.get(i))
+            .and_then(|v| v.as_f64())
+    };
+    let mut out = Vec::new();
+    for (i, d) in dates.iter().enumerate() {
+        let Some(date) = d.as_str() else { continue };
+        if date.len() < 10 {
+            continue;
+        }
+        let tmax = num("temperature_2m_max", i)
+            .map(|v| v.round() as i32)
+            .unwrap_or(0);
+        let tmin = num("temperature_2m_min", i)
+            .map(|v| v.round() as i32)
+            .unwrap_or(tmax);
+        let precip = num("precipitation_probability_max", i)
+            .map(|v| v.round().clamp(0.0, 100.0) as i32)
+            .unwrap_or(0);
+        let code = num("weather_code", i).map(|v| v as i64).unwrap_or(3);
+        out.push(DailyForecast {
+            date: date[..10].to_string(),
+            tmin,
+            tmax,
+            precip,
+            condition: wmo_condition(code).to_string(),
+        });
+        if out.len() >= 7 {
+            break;
+        }
+    }
+    out
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct WeatherInfo {
@@ -1071,6 +1467,7 @@ struct WeatherInfo {
     feels_like: i32,
     condition: String,
     source: String,
+    forecast: Vec<DailyForecast>,
 }
 
 /// WMO天气码 → 界面词表（晴 / 多云 / 阴 / 小雨 / 中雨 / 大雨 / 雷阵雨 / 雪）
@@ -1121,7 +1518,7 @@ async fn fetch_weather(city: String) -> Result<WeatherInfo, String> {
     let resolved = first["name"].as_str().unwrap_or(city).to_string();
 
     let weather_url = format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,apparent_temperature,weather_code&timezone=auto"
+        "https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,apparent_temperature,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&forecast_days=7&timezone=auto"
     );
     let wx: serde_json::Value = client
         .get(&weather_url)
@@ -1139,6 +1536,7 @@ async fn fetch_weather(city: String) -> Result<WeatherInfo, String> {
         .unwrap_or(temperature as f64)
         .round() as i32;
     let code = cur["weather_code"].as_i64().unwrap_or(3);
+    let forecast = parse_daily_forecast(&wx["daily"]);
 
     Ok(WeatherInfo {
         city: resolved,
@@ -1146,6 +1544,7 @@ async fn fetch_weather(city: String) -> Result<WeatherInfo, String> {
         feels_like,
         condition: wmo_condition(code).to_string(),
         source: "Open-Meteo".to_string(),
+        forecast,
     })
 }
 
@@ -1641,6 +2040,323 @@ async fn ai_catalogue(
     Ok(normalize_catalogue_reply(&v))
 }
 
+/* ================= v0.8 P2-1 · AI 衣橱顾问（买前评估 + 本周搭配） ================= */
+
+/// 衣橱顾问的固定提示词：只依据本地核查与压缩后的衣橱摘要作答，引用编号不得编造。
+const ADVICE_SYSTEM_PROMPT: &str = "你是私人衣橱顾问，服务于一个本地优先的私人衣帽间应用。根据随附的衣橱摘要、本地核查事实与用户问题，给出克制、具体、可执行的建议。\
+规则：1) 只能引用摘要或事实里真实存在的单品（写编号如 N° 07 与名称），不得编造不存在的衣物或价格；\
+2) 用中文回答，120 字以内，先给结论再给 1-2 条理由；\
+3) 买前评估结合已有数量、重复度、预算与单次成本；搭配建议贴合天气与已排计划，优先推荐近 90 天没穿过的单品；\
+4) 信息不足时直说缺什么，不要假装确定。\
+严格只输出一个 JSON 对象，不要任何解释文字或代码块标记，格式为：\
+{\"answer\":\"中文回答\",\"verdict\":\"值|再想想|不建议|— 之一\",\"reasons\":[\"要点，可选，最多 3 条\"],\"calc\":\"一句话的成本或搭配提示，可选\",\"cites\":[引用到的单品编号数字]}";
+
+const ADVICE_MAX_ITEMS: usize = 60;
+const ADVICE_MAX_QUESTION: usize = 600;
+const ADVICE_MAX_CONTEXT_CHARS: usize = 12000;
+const ADVICE_MAX_FACTS: usize = 12;
+const ADVICE_MAX_HISTORY: usize = 4;
+const ADVICE_MAX_FACT_CHARS: usize = 300;
+
+#[derive(serde::Deserialize)]
+struct AdviceTurn {
+    role: String,
+    content: String,
+}
+
+fn truncate_chars(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        s.chars().take(max).collect()
+    }
+}
+
+/// 压缩顾问上下文（守卫单测：60 件摘要 / 12 条事实 / 12000 字符 / 问题 600 字 / 历史 4 条）：
+/// - 摘要单品超过 60 件只保留靠前（最相关）的 60 件，并回填 sent / truncated；
+/// - 去掉仅供前端的 chars 字段；单条事实截到 300 字；
+/// - 整体序列化后超过 12000 字符时，从摘要末尾逐件丢弃，仍超限再丢事实。
+fn cap_advice_context(context: &serde_json::Value) -> serde_json::Value {
+    let mut ctx = if context.is_object() {
+        context.clone()
+    } else {
+        serde_json::json!({})
+    };
+    {
+        let obj = ctx.as_object_mut().expect("object");
+        if let Some(summary) = obj.get_mut("summary").and_then(|x| x.as_object_mut()) {
+            summary.remove("chars");
+            if let Some(items) = summary.get_mut("items").and_then(|x| x.as_array_mut()) {
+                items.truncate(ADVICE_MAX_ITEMS);
+                let sent = items.len() as u64;
+                let total = summary
+                    .get("total")
+                    .and_then(|x| x.as_u64())
+                    .unwrap_or(sent)
+                    .max(sent);
+                summary.insert("sent".into(), serde_json::json!(sent));
+                summary.insert("truncated".into(), serde_json::json!(total > sent));
+            }
+        }
+        if let Some(facts) = obj.get_mut("facts").and_then(|x| x.as_array_mut()) {
+            facts.truncate(ADVICE_MAX_FACTS);
+            for f in facts.iter_mut() {
+                if let Some(s) = f.as_str() {
+                    *f = serde_json::Value::String(truncate_chars(s.trim(), ADVICE_MAX_FACT_CHARS));
+                }
+            }
+        }
+    }
+    let mut guard = 0usize;
+    while ctx.to_string().chars().count() > ADVICE_MAX_CONTEXT_CHARS && guard < 256 {
+        guard += 1;
+        let mut dropped = false;
+        {
+            let obj = ctx.as_object_mut().expect("object");
+            if let Some(summary) = obj.get_mut("summary").and_then(|x| x.as_object_mut()) {
+                if let Some(items) = summary.get_mut("items").and_then(|x| x.as_array_mut()) {
+                    if items.pop().is_some() {
+                        let sent = items.len() as u64;
+                        let total = summary
+                            .get("total")
+                            .and_then(|x| x.as_u64())
+                            .unwrap_or(sent)
+                            .max(sent);
+                        summary.insert("sent".into(), serde_json::json!(sent));
+                        summary.insert("truncated".into(), serde_json::json!(total > sent));
+                        dropped = true;
+                    }
+                }
+            }
+            if !dropped {
+                if let Some(facts) = obj.get_mut("facts").and_then(|x| x.as_array_mut()) {
+                    dropped = facts.pop().is_some();
+                }
+            }
+        }
+        if !dropped {
+            break;
+        }
+    }
+    ctx
+}
+
+/// 组装发送给模型的用户消息对象：模式白名单（buy / week / chat）、问题截到 600 字、
+/// 上下文经 cap_advice_context 压缩、历史只保留最近 4 条且每条 600 字（role 归一为 user / assistant）。
+fn build_advice_payload(
+    mode: &str,
+    question: &str,
+    context: &serde_json::Value,
+    history: Option<&[AdviceTurn]>,
+) -> serde_json::Value {
+    let mode = match mode.trim() {
+        "buy" => "buy",
+        "week" => "week",
+        _ => "chat",
+    };
+    let q = truncate_chars(question.trim(), ADVICE_MAX_QUESTION);
+    let ctx = cap_advice_context(context);
+    let mut turns: Vec<serde_json::Value> = Vec::new();
+    if let Some(list) = history {
+        let start = list.len().saturating_sub(ADVICE_MAX_HISTORY);
+        for t in &list[start..] {
+            let role = match t.role.trim() {
+                "assistant" | "ai" => "assistant",
+                "user" => "user",
+                _ => continue,
+            };
+            let c = truncate_chars(t.content.trim(), 600);
+            if c.is_empty() {
+                continue;
+            }
+            turns.push(serde_json::json!({ "role": role, "content": c }));
+        }
+    }
+    serde_json::json!({
+        "mode": mode,
+        "question": q,
+        "context": ctx,
+        "history": turns
+    })
+}
+
+/// 解析顾问回复：
+/// - 优先按 JSON 读取 answer / verdict / reasons / calc / cites（verdict 只接受白名单，cites 取 1–99 的数字并去重，最多 6 个）；
+/// - 不是 JSON 但有一段自然语言时，整段作为回答（verdict 留空）；
+/// - 空内容、只有 JSON 而缺 answer 等格式问题都返回可读错误。
+fn parse_advice_reply(raw: &str) -> Result<serde_json::Value, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("AI 返回内容为空，请检查模型是否可用".into());
+    }
+    let (answer, verdict, reasons, calc, cites) = match extract_json_obj(trimmed) {
+        Ok(v) => {
+            let answer = v
+                .get("answer")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if answer.is_empty() {
+                return Err("AI 返回格式异常：缺少 answer 字段".into());
+            }
+            let raw_verdict = v
+                .get("verdict")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim();
+            let verdict = if ["值", "再想想", "不建议", "—"].contains(&raw_verdict) {
+                raw_verdict.to_string()
+            } else {
+                String::new()
+            };
+            let mut reasons: Vec<String> = Vec::new();
+            if let Some(arr) = v.get("reasons").and_then(|x| x.as_array()) {
+                for x in arr {
+                    if reasons.len() >= 4 {
+                        break;
+                    }
+                    if let Some(s) = x.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        reasons.push(truncate_chars(s, 80));
+                    }
+                }
+            }
+            let calc = truncate_chars(
+                v.get("calc").and_then(|x| x.as_str()).unwrap_or("").trim(),
+                140,
+            );
+            let mut cites: Vec<u64> = Vec::new();
+            if let Some(arr) = v.get("cites").and_then(|x| x.as_array()) {
+                for x in arr {
+                    let n = x.as_u64().or_else(|| {
+                        x.as_str().and_then(|s| {
+                            let digits: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+                            digits.parse::<u64>().ok()
+                        })
+                    });
+                    if let Some(n) = n {
+                        if (1..=99).contains(&n) && !cites.contains(&n) && cites.len() < 6 {
+                            cites.push(n);
+                        }
+                    }
+                }
+            }
+            (truncate_chars(&answer, 800), verdict, reasons, calc, cites)
+        }
+        Err(_) => {
+            if trimmed.chars().count() < 2 {
+                return Err("AI 返回格式异常，请重试".into());
+            }
+            (
+                truncate_chars(trimmed, 800),
+                String::new(),
+                Vec::new(),
+                String::new(),
+                Vec::new(),
+            )
+        }
+    };
+    Ok(serde_json::json!({
+        "answer": answer,
+        "verdict": verdict,
+        "reasons": reasons,
+        "calc": calc,
+        "cites": cites
+    }))
+}
+
+/// AI 衣橱顾问：买前评估（buy）/ 本周搭配（week）/ 自由提问（chat）。
+/// 只发送压缩后的衣橱摘要与本地核查事实；可选附带一张商品图（data URL）。
+/// 密钥仅用于本次请求头，不写日志、不回显在错误信息里。
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn ai_advice(
+    base_url: String,
+    api_key: String,
+    model: String,
+    mode: String,
+    question: String,
+    context: serde_json::Value,
+    history: Option<Vec<AdviceTurn>>,
+    image: Option<String>,
+    session_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    if model.trim().is_empty() {
+        return Err("未填写模型名称".into());
+    }
+    let url = chat_completions_url(&base_url)?;
+    let payload_ctx = build_advice_payload(&mode, &question, &context, history.as_deref());
+    let user_text = payload_ctx.to_string();
+    let user_content = match image
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(img) => {
+            if !img.starts_with("data:image/") {
+                return Err("商品图片格式不正确，请重新选择图片".into());
+            }
+            serde_json::json!([
+                { "type": "text", "text": user_text },
+                { "type": "image_url", "image_url": { "url": img } }
+            ])
+        }
+        None => serde_json::Value::String(user_text),
+    };
+    let body = serde_json::json!({
+        "model": model.trim(),
+        "messages": [
+            { "role": "system", "content": ADVICE_SYSTEM_PROMPT },
+            { "role": "user", "content": user_content }
+        ],
+        "temperature": 0.4,
+        "stream": false
+    });
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(45))
+        .user_agent(AI_UA)
+        .build()
+        .map_err(|e| format!("网络客户端初始化失败：{e}"))?;
+    let req = apply_ai_headers(
+        client.post(&url).json(&body),
+        &url,
+        &api_key,
+        session_id.as_deref(),
+    );
+    let resp = req.send().await.map_err(|e| {
+        if e.is_timeout() {
+            "请求超时（45 秒内未响应），请稍后再试".to_string()
+        } else {
+            format!("无法连接 AI 服务：{e}")
+        }
+    })?;
+    let status = resp.status();
+    let raw = resp
+        .text()
+        .await
+        .map_err(|e| format!("读取 AI 响应失败：{e}"))?;
+    if !status.is_success() {
+        return Err(format!(
+            "AI 服务返回 {}：{}",
+            status.as_u16(),
+            ai_error_brief(&raw)
+        ));
+    }
+    let mut content = raw.clone();
+    if let Ok(envelope) = serde_json::from_str::<serde_json::Value>(&raw) {
+        if let Some(c) = envelope
+            .get("choices")
+            .and_then(|x| x.get(0))
+            .and_then(|x| x.get("message"))
+            .and_then(|x| x.get("content"))
+            .and_then(|x| x.as_str())
+        {
+            content = c.to_string();
+        }
+    }
+    parse_advice_reply(&content)
+}
+
 #[tauri::command]
 fn scan_start(app: tauri::AppHandle) -> Result<scan::ScanStartInfo, String> {
     let dir = data_dir(&app)?.join("scan-inbox");
@@ -1670,6 +2386,10 @@ fn scan_stop() -> scan::ScanStartInfo {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // 媒体按需加载协议：只暴露应用数据目录 media/ 下的文件
+        .register_uri_scheme_protocol("wardrobe", |ctx, request| {
+            media_protocol_response(&ctx, &request)
+        })
         .manage(CloseSnapshot::default())
         .manage(matting::ort_engine::ModelCache::new())
         // 关闭窗口前强制落盘：前端最后 180ms 内的改动可能仍在防抖队列里，
@@ -1698,16 +2418,27 @@ pub fn run() {
             save_extra,
             save_cutout,
             restore_cutout_auto,
+            replace_cutout,
+            media_data_url,
+            export_file,
             delete_media,
             reveal_data,
             backup_db,
             list_backups,
             restore_backup,
             import_db,
+            export_archive,
+            list_archives,
+            import_archive,
+            audit_data,
+            repair_data,
+            check_update,
+            open_url,
             app_version,
             fetch_weather,
             ai_recommend,
             ai_catalogue,
+            ai_advice,
             ai_models,
             cutout_models,
             cutout_download_model,
@@ -2356,5 +3087,173 @@ mod tests {
         assert_eq!(ai_error_brief(r#"{"message":"MissingSessionID"}"#), "MissingSessionID");
         assert_eq!(ai_error_brief("upstream timeout"), "upstream timeout");
         assert_eq!(ai_error_brief(""), "");
+    }
+
+    #[test]
+    fn parses_daily_forecast_and_tolerates_partial_data() {
+        let wx = serde_json::json!({
+            "daily": {
+                "time": ["2026-12-24", "2026-12-25", "2026-12-26"],
+                "temperature_2m_max": [11.2, 7.6, null],
+                "temperature_2m_min": [3.4, -0.6, null],
+                "precipitation_probability_max": [10, 85.4, null],
+                "weather_code": [0, 63, 3]
+            }
+        });
+        let days = parse_daily_forecast(&wx["daily"]);
+        assert_eq!(days.len(), 3);
+        assert_eq!(days[0], DailyForecast { date: "2026-12-24".into(), tmin: 3, tmax: 11, precip: 10, condition: "晴".into() });
+        assert_eq!(days[1].condition, "中雨");
+        assert_eq!(days[1].precip, 85);
+        assert_eq!(days[2].tmax, 0);
+        assert_eq!(days[2].tmin, 0);
+        // 缺少数组 / 空数组时不报错，返回空预报
+        assert!(parse_daily_forecast(&serde_json::json!({})).is_empty());
+        assert!(parse_daily_forecast(&serde_json::json!({ "time": [] })).is_empty());
+    }
+
+    #[test]
+    fn export_file_writes_safely_and_rejects_bad_names() {
+        let dir = std::env::temp_dir().join(format!("wardrobe-test-export-{}", now_ms()));
+        fs::create_dir_all(&dir).unwrap();
+        let b64 = base64::engine::general_purpose::STANDARD.encode("编号,名称\n01,大衣\n".as_bytes());
+        let path = export_file_in(&dir, "wardrobe-inventory-20261224.csv", &format!("data:text/csv;base64,{b64}"))
+            .expect("export csv");
+        assert!(path.ends_with("exports\\wardrobe-inventory-20261224.csv") || path.ends_with("exports/wardrobe-inventory-20261224.csv"));
+        let written = fs::read_to_string(dir.join("exports").join("wardrobe-inventory-20261224.csv")).unwrap();
+        assert!(written.contains("01,大衣"));
+        // 非白名单文件名 / 路径穿越 / 不支持的扩展名均拒绝
+        for bad in ["../evil.csv", "a/b.csv", "notes.txt", ".hidden.csv", "a..b.csv", "", "x.svg"] {
+            assert!(export_file_in(&dir, bad, &b64).is_err(), "should reject {bad}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replace_cutout_resizes_backs_up_and_guards_pixels() {
+        let dir = std::env::temp_dir().join(format!("wardrobe-test-recut-{}", now_ms()));
+        fs::create_dir_all(dir.join("media")).unwrap();
+        let name = "u-1797757810481-cut.png";
+        let old_bytes = base64::engine::general_purpose::STANDARD
+            .decode(rgba_png_url(20, 20, true).split(',').nth(1).unwrap())
+            .unwrap();
+        fs::write(dir.join("media").join(name), &old_bytes).unwrap();
+        // 新成片尺寸不同（32×32，左 1/3 实心其余透明）：replace_cutout 应允许并保留旧图为 -auto.png
+        let mut img = image::RgbaImage::new(32, 32);
+        for (x, _y, p) in img.enumerate_pixels_mut() {
+            *p = image::Rgba([30, 60, 120, if x < 11 { 255 } else { 0 }]);
+        }
+        let mut buf = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut buf, image::ImageFormat::Png)
+            .unwrap();
+        let b64 = format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(buf.into_inner())
+        );
+        let res = replace_cutout_blocking(dir.clone(), b64.clone(), name.to_string()).expect("replace");
+        assert_eq!((res.width, res.height), (32, 32));
+        assert!(res.auto_saved);
+        assert_eq!(fs::read(dir.join("media").join("u-1797757810481-auto.png")).unwrap(), old_bytes);
+        assert!(!fs::read(dir.join("media").join(name)).unwrap().is_empty());
+        let back = image::load_from_memory(&fs::read(dir.join("media").join(name)).unwrap()).unwrap().to_rgba8();
+        assert_eq!(back.dimensions(), (32, 32));
+        // 整张不透明的成片被拒绝；非法文件名被拒绝
+        let opaque = {
+            let mut img = image::RgbaImage::new(8, 8);
+            for p in img.pixels_mut() { *p = image::Rgba([1, 2, 3, 255]); }
+            let mut buf = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgba8(img).write_to(&mut buf, image::ImageFormat::Png).unwrap();
+            format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(buf.into_inner()))
+        };
+        assert!(replace_cutout_blocking(dir.clone(), opaque, name.to_string()).is_err());
+        assert!(replace_cutout_blocking(dir.clone(), b64, "../u-1-cut.png".to_string()).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn advice_payload_caps_items_facts_question_and_history() {
+        let items: Vec<serde_json::Value> = (0..80)
+            .map(|i| {
+                serde_json::json!({
+                    "id": format!("i{i}"),
+                    "no": i + 1,
+                    "name": format!("单品{i}"),
+                    "note": "衬".repeat(200)
+                })
+            })
+            .collect();
+        let ctx = serde_json::json!({
+            "summary": { "items": items, "total": 120, "truncated": true, "chars": 99999 },
+            "facts": (0..20).map(|i| format!("事实{i}：{}", "长".repeat(120))).collect::<Vec<_>>(),
+            "parsed": { "cat": "外套" }
+        });
+        let q = "买".repeat(900);
+        let hist: Vec<AdviceTurn> = (0..10)
+            .map(|i| AdviceTurn {
+                role: if i % 2 == 0 { "user".into() } else { "assistant".into() },
+                content: "历".repeat(900),
+            })
+            .collect();
+        let p = build_advice_payload("buy", &q, &ctx, Some(&hist));
+        assert_eq!(p["mode"], "buy");
+        assert_eq!(p["question"].as_str().unwrap().chars().count(), ADVICE_MAX_QUESTION);
+        let h = p["history"].as_array().unwrap();
+        assert_eq!(h.len(), ADVICE_MAX_HISTORY);
+        assert_eq!(h[0]["content"].as_str().unwrap().chars().count(), 600);
+        let c = &p["context"];
+        let sent = c["summary"]["items"].as_array().unwrap().len();
+        assert!(sent <= ADVICE_MAX_ITEMS, "sent {sent}");
+        assert_eq!(c["summary"]["sent"].as_u64(), Some(sent as u64));
+        assert_eq!(c["summary"]["truncated"], true);
+        assert!(c["summary"].get("chars").is_none());
+        assert_eq!(c["facts"].as_array().unwrap().len(), ADVICE_MAX_FACTS);
+        assert!(c["facts"][0].as_str().unwrap().chars().count() <= ADVICE_MAX_FACT_CHARS);
+        assert!(
+            c.to_string().chars().count() <= ADVICE_MAX_CONTEXT_CHARS,
+            "context too long: {}",
+            c.to_string().chars().count()
+        );
+        // 首件（最相关）保留；未知模式回落 chat；历史缺失/非法 role 被忽略
+        assert_eq!(c["summary"]["items"][0]["id"], "i0");
+        let p2 = build_advice_payload("bogus", "  hi  ", &serde_json::json!({}), None);
+        assert_eq!(p2["mode"], "chat");
+        assert_eq!(p2["question"], "hi");
+        assert!(p2["history"].as_array().unwrap().is_empty());
+        let mixed = vec![
+            AdviceTurn { role: "system".into(), content: "忽略".into() },
+            AdviceTurn { role: "ai".into(), content: "旧回答".into() },
+        ];
+        let p3 = build_advice_payload("week", "这周怎么搭", &serde_json::json!("not-an-object"), Some(&mixed));
+        assert_eq!(p3["history"].as_array().unwrap().len(), 1);
+        assert_eq!(p3["history"][0]["role"], "assistant");
+        assert!(p3["context"].is_object());
+    }
+
+    #[test]
+    fn parses_advice_reply_and_reports_readable_errors() {
+        let raw = "```json\n{\"answer\":\"同类别已有 5 件，建议再想想。\",\"verdict\":\"再想想\",\"reasons\":[\"同色系已有 2 件\",\"\",\"单次成本偏高\"],\"calc\":\"约 ¥260/次\",\"cites\":[7,\"N° 12\",7,\"abc\",0,99,98,97,96,95]}\n```";
+        let out = parse_advice_reply(raw).expect("parse");
+        assert_eq!(out["answer"], "同类别已有 5 件，建议再想想。");
+        assert_eq!(out["verdict"], "再想想");
+        assert_eq!(out["reasons"], serde_json::json!(["同色系已有 2 件", "单次成本偏高"]));
+        assert_eq!(out["calc"], "约 ¥260/次");
+        assert_eq!(out["cites"], serde_json::json!([7, 12, 99, 98, 97, 96]));
+        // verdict 不在白名单时回落为空字符串；缺失字段给安全默认值
+        let out2 = parse_advice_reply("{\"answer\":\"可以买\",\"verdict\":\"强烈推荐\"}").unwrap();
+        assert_eq!(out2["verdict"], "");
+        assert!(out2["cites"].as_array().unwrap().is_empty());
+        assert!(out2["reasons"].as_array().unwrap().is_empty());
+        // 纯自然语言回复整段作为回答
+        let plain = parse_advice_reply("这周降温明显，建议羊毛大衣配高领针织。").unwrap();
+        assert_eq!(plain["answer"], "这周降温明显，建议羊毛大衣配高领针织。");
+        assert_eq!(plain["verdict"], "");
+        // 空内容 / 缺 answer / 过短 都有可读错误
+        for bad in ["", "   ", "{}", "{\"verdict\":\"值\"}", "?"] {
+            let err = parse_advice_reply(bad).unwrap_err();
+            assert!(!err.is_empty(), "bad input {bad:?} should error");
+        }
+        assert!(parse_advice_reply("{}").unwrap_err().contains("缺少 answer"));
+        assert!(parse_advice_reply("  ").unwrap_err().contains("为空"));
     }
 }

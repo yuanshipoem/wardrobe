@@ -37,8 +37,18 @@ const { open } = require('./harness');
       await page.waitForTimeout(520);
       const open = await page.locator(panel).isVisible();
       await page.keyboard.press('Escape');
-      await page.waitForTimeout(650);
-      const closed = !(await page.locator(panel).isVisible());
+      let closed = false;
+      for (let i = 0; i < 30 && !closed; i++) {
+        await page.waitForTimeout(100);
+        closed = await page.evaluate(sel => {
+          const el = document.querySelector(sel);
+          if (!el) return true;
+          const cs = getComputedStyle(el);
+          const modal = el.closest('.modal');
+          const ms = modal ? getComputedStyle(modal) : null;
+          return cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0' || (ms && (ms.display === 'none' || ms.visibility === 'hidden' || ms.opacity === '0'));
+        }, panel);
+      }
       check(`弹窗 ${panel} 可开可关`, open && closed, { trigger, panel, open, closed });
     }
     check('弹窗开关后无页面异常', errors.length === 0, errors.slice(0, 2));

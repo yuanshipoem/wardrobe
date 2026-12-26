@@ -1,6 +1,6 @@
 {
   "name": "wardrobe-app",
-  "version": "0.6.4",
+  "version": "0.9.0",
   "private": true,
   "description": "衣橱 · 私人衣帽间 — 前端静态资源与回归测试（无构建步骤，浏览器预览模式直接跑 app/index.html）",
   "license": "MIT",
@@ -23,7 +23,14 @@
     "test:p9": "node tests/p9.js",
     "test:p10": "node tests/p10.js",
     "test:p11": "node tests/p11.js",
-    "test:p12": "node tests/p12.js"
+    "test:p12": "node tests/p12.js",
+    "test:p13": "node tests/p13.js",
+    "test:p14": "node tests/p14.js",
+    "test:v07": "node tests/v07.js",
+    "test:p15": "node tests/p15.js",
+    "test:p16": "node tests/p16.js",
+    "test:p17": "node tests/p17.js",
+    "test:anim": "node tests/anim.js"
   },
   "devDependencies": {
     "playwright-core": "^1.66.1"

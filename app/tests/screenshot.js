@@ -5,7 +5,7 @@
  */
 const path = require('path');
 const fs = require('fs');
-const { open } = require('./harness');
+const { open, clickTool } = require('./harness');
 
 (async () => {
   const out = path.resolve(__dirname, '../../docs/screenshots');
@@ -48,17 +48,17 @@ const { open } = require('./harness');
     await shot('07-reminders.jpg');
     await page.locator('#remindersModal [data-close]').first().click();
     await page.waitForTimeout(400);
-    await page.locator('#openAnnual').click();
+    await clickTool(page, '#openAnnual');
     await page.waitForTimeout(500);
     await shot('08-annual.jpg');
     await page.locator('#annualModal [data-close]').first().click();
     await page.waitForTimeout(400);
-    await page.locator('#openTrip').click();
+    await clickTool(page, '#openTrip');
     await page.waitForTimeout(600);
     await shot('09-trip.jpg');
     await page.locator('#tripModal [data-close]').first().click();
     await page.waitForTimeout(400);
-    await page.locator('#openScan').click();
+    await clickTool(page, '#openScan');
     await page.waitForTimeout(700);
     await shot('10-scan.jpg');
     // 模拟手机连拍多张，展示批量入藏队列

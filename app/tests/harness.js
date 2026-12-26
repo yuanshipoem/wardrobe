@@ -60,8 +60,11 @@ async function open(opts = {}) {
     throw new Error('未找到 Chrome/Edge，可设置 CHROME_PATH 环境变量后重试');
   }
   const browser = await chromium.launch({ executablePath, headless: true });
+  // v0.9.0 动效第一批：门禁基线默认按 prefers-reduced-motion: reduce 启动，
+  // 几何 / 对比度测量读取终态而非动画中间帧；动效回归（tests/anim.js）显式传 no-preference。
   const context = await browser.newContext({
-    viewport: opts.viewport || { width: 1480, height: 930 }
+    viewport: opts.viewport || { width: 1480, height: 930 },
+    reducedMotion: opts.reducedMotion || 'reduce'
   });
   const page = await context.newPage();
   const errors = [];
@@ -84,4 +87,18 @@ async function open(opts = {}) {
   };
 }
 
-module.exports = { open, URL, ROOT, PORT };
+/**
+ * 顶栏低频工具（v0.9.0 P1 起收进「更多 ▾」下拉）：目标不可见时先展开菜单再点。
+ * 与真实用户点击路径一致，菜单由页面自身的点击委托收起。
+ */
+async function clickTool(page, sel) {
+  const target = page.locator(sel).first();
+  if (!(await target.isVisible().catch(() => false))) {
+    await page.locator('#headMoreBtn').click();
+    await page.waitForTimeout(180);
+  }
+  await target.click();
+  await page.waitForTimeout(160);
+}
+
+module.exports = { open, clickTool, URL, ROOT, PORT };

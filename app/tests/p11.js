@@ -5,7 +5,7 @@
  * - 二维码渲染与预览态提示、轮询收图、送入存档室抠图、存为细节图、删除、停止 / 重开
  * 运行：node tests/p11.js
  */
-const { open } = require('./harness');
+const { open, clickTool } = require('./harness');
 
 (async () => {
   const { page, errors, close } = await open();
@@ -18,7 +18,7 @@ const { open } = require('./harness');
     await page.waitForTimeout(450);
 
     // —— 1. 行囊入口与首次智能生成 ——
-    await page.locator('#openTrip').click();
+    await clickTool(page, '#openTrip');
     await page.waitForTimeout(450);
     const first = await page.evaluate(() => {
       const t = (db.settings.trips || [])[0];
@@ -99,7 +99,7 @@ const { open } = require('./harness');
     }));
     check('行程与打包勾选状态持久化到 wardrobe.json', persisted.trips === 1 && persisted.packed === 1 && persisted.custom, persisted);
 
-    await page.locator('#openTrip').click();
+    await clickTool(page, '#openTrip');
     await page.waitForTimeout(350);
     await page.locator('[data-trip-create]').click();
     await page.waitForTimeout(300);
@@ -127,7 +127,7 @@ const { open } = require('./harness');
     await page.waitForTimeout(350);
 
     // —— 4. 手机扫码传图：二维码、预览态与收图 ——
-    await page.locator('#openScan').click();
+    await clickTool(page, '#openScan');
     await page.waitForTimeout(500);
     const scan0 = await page.evaluate(() => {
       const svg = document.querySelector('.scan-qr-frame svg');
@@ -186,7 +186,7 @@ const { open } = require('./harness');
     await page.waitForTimeout(350);
 
     // 删除与停止 / 重开
-    await page.locator('#openScan').click();
+    await clickTool(page, '#openScan');
     await page.waitForTimeout(450);
     await page.locator('[data-scan-act="delete"]').first().click();
     await page.waitForTimeout(250);
@@ -208,12 +208,17 @@ const { open } = require('./harness');
     // —— 5. 窄屏无横向溢出 ——
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(300);
-    await page.locator('#openTrip').click();
+    // 窄屏下低频工具收进「更多」菜单
+    await page.locator('#headMoreBtn').click();
+    await page.waitForTimeout(200);
+    await clickTool(page, '#openTrip');
     await page.waitForTimeout(400);
     const tripOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     await page.locator('#tripModal [data-close]').first().click();
     await page.waitForTimeout(300);
-    await page.locator('#openScan').click();
+    await page.locator('#headMoreBtn').click();
+    await page.waitForTimeout(200);
+    await clickTool(page, '#openScan');
     await page.waitForTimeout(400);
     const scanOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     check('390px 窄屏下行囊与扫码传图均无横向溢出', tripOverflow <= 0 && scanOverflow <= 0, { tripOverflow, scanOverflow });

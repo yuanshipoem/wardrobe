@@ -17,7 +17,11 @@ const setAiEnabledEl = $('#setAiEnabled'), setAiBaseEl = $('#setAiBase'), setAiK
 const setAiProviderEl = $('#setAiProvider'), setAiModelsEl = $('#setAiModels'), setAiModelPickWrapEl = $('#setAiModelPickWrap'), setAiModelPickEl = $('#setAiModelPick'), setAiKeyHintEl = $('#setAiKeyHint');
 const setCutoutModeEl = $('#setCutoutMode'), setCutoutQualityEl = $('#setCutoutQuality'), setCutoutModelsEl = $('#setCutoutModels'), setCutoutModelCountEl = $('#setCutoutModelCount'), setCutoutHintEl = $('#setCutoutHint');
 const setCutoutImportEl = $('#setCutoutImport'), setCutoutImportFileEl = $('#setCutoutImportFile');
-const setDraft = { tone: 'none', sort: 'curated', weatherAuto: true, aiEnabled: false, aiProvider: 'custom', autoBackup: true, budgetMonth: 0, budgetYear: 0, cutoutMode: 'auto', cutoutQuality: 'standard' };
+const setArchiveExportEl = $('#setArchiveExport'), setArchiveListEl = $('#setArchiveList'), setArchiveCountEl = $('#setArchiveCount');
+const setAuditEl = $('#setAudit'), auditBoxEl = $('#auditBox');
+const setCheckUpdateEl = $('#setCheckUpdate'), aboutUpdateStateEl = $('#aboutUpdateState'), aboutReleaseLinkEl = $('#aboutReleaseLink');
+const setDraft = { tone: 'none', sort: 'curated', weatherAuto: true, aiEnabled: false, aiProvider: 'custom', autoBackup: true, budgetMonth: 0, budgetYear: 0, cutoutMode: 'auto', cutoutQuality: 'standard', theme: 'light' };
+const setThemeEl = $('#setTheme'), setThemeHintEl = $('#setThemeHint');
 
 /* ---- 智能造型：第三方接口预设（baseUrl / model 只是默认值，保存后仍可手改） ---- */
 const AI_PRESETS = {
@@ -98,6 +102,15 @@ let dataDirText = '';
 let backupListCache = [];
 const backupArm = { name: '', timer: null };
 let restoringBackup = false;
+// v0.7 P0：完整归档 / 数据体检 / 检查更新
+let archiveListCache = [];
+const archiveArm = { name: '', timer: null };
+let archiveBusy = false;
+let lastAudit = null;
+const auditArm = { action: '', timer: null };
+let auditBusy = false;
+let updateInfo = null;
+let updateBusy = false;
 // 从文件恢复：待确认的导入数据（校验通过后才展示确认条）
 let importPending = null;
 const IMPORT_MAX_BYTES = 32 * 1024 * 1024;
@@ -242,9 +255,25 @@ function syncWeatherFields() {
   setFeelsEl.value = s.feelsLike;
   updateSetPreview();
 }
+function syncThemeHint() {
+  if (!setThemeHintEl) return;
+  const pref = setDraft.theme || 'light';
+  const resolved = pref === 'auto'
+    ? (typeof resolvedTheme === 'function' ? resolvedTheme() : 'light')
+    : (pref === 'night' ? 'night' : 'light');
+  const map = { light: '象牙纸面 · 浅色', night: '夜览 · 墨色底 + 古铜', auto: '跟随系统 · 当前' + (resolved === 'night' ? '夜览' : '浅色') };
+  setThemeHintEl.textContent = '当前：' + (map[pref] || map.light) + (pref === 'auto' ? `（已按系统解析为${resolved === 'night' ? '夜览' : '浅色'}）` : '') + ' · 保存后应用';
+}
 function openSettings() {
   const s = db.settings;
   resetImport();
+  archiveArm.name = ''; clearTimeout(archiveArm.timer);
+  auditArm.action = ''; clearTimeout(auditArm.timer);
+  lastAudit = null;
+  renderAuditBox();
+  setDraft.theme = ['light', 'night', 'auto'].includes(s.theme) ? s.theme : 'light';
+  if (setThemeEl) chipSet(setThemeEl, 'data-theme-mode', setDraft.theme);
+  syncThemeHint();
   setDraft.tone = FILTERS[s.prefs.tone] ? s.prefs.tone : 'none';
   setDraft.sort = SORT_ORDER.includes(s.prefs.sort) ? s.prefs.sort : 'curated';
   setDraft.weatherAuto = s.weatherAuto !== false;
@@ -282,6 +311,10 @@ function openSettings() {
   setBackupEl.textContent = IS_TAURI ? '备份一份 wardrobe.json' : '备份并导出 wardrobe.json';
   updateSetPreview();
   renderBackupList();
+  renderArchiveList();
+  renderUpdateState();
+  if (typeof renderRecutSummary === 'function') { renderRecutSummary(); renderRecutBox(); }
+  if (typeof renderAdvisorSettingsInfo === 'function') renderAdvisorSettingsInfo();
   openModal(setModal);
 }
 function saveSettings() {
@@ -297,6 +330,8 @@ function saveSettings() {
   s.feelsLike = Math.round(feels);
   s.summary = ambientSummary(s.temperature);
   s.weatherAuto = setDraft.weatherAuto;
+  s.theme = ['light', 'night', 'auto'].includes(setDraft.theme) ? setDraft.theme : 'light';
+  if (typeof applyTheme === 'function') applyTheme();
   s.autoBackup = setDraft.autoBackup;
   s.cutoutMode = CUTOUT_MODES.includes(setDraft.cutoutMode) ? setDraft.cutoutMode : 'auto';
   s.cutoutQuality = setDraft.cutoutQuality === 'fine' ? 'fine' : 'standard';
@@ -684,6 +719,221 @@ async function backupNow() {
   }
 }
 
+/* ---- v0.7 P0：完整归档（含照片）· 数据体检 · 检查更新 ---- */
+function renderArchiveList() {
+  if (!setArchiveListEl) return;
+  if (setArchiveCountEl) setArchiveCountEl.textContent = '读取中…';
+  api.listArchives().then(list => {
+    archiveListCache = Array.isArray(list) ? list : [];
+    if (setArchiveCountEl) setArchiveCountEl.textContent = archiveListCache.length ? `共 ${archiveListCache.length} 份 · 自动归档保留 2 份` : '暂无归档';
+    if (!archiveListCache.length) {
+      setArchiveListEl.innerHTML = IS_TAURI
+        ? '<p class="backup-empty">还没有完整归档。点上方「导出完整归档」把数据库与全部照片打成一个 zip；换电脑时把 zip 复制到新电脑数据目录的 archives/ 文件夹即可在这里恢复。</p>'
+        : '<p class="backup-empty">浏览器预览模式不读写本机文件；完整归档请在桌面版使用。下方 wardrobe.json 备份仍可正常演示。</p>';
+      return;
+    }
+    setArchiveListEl.innerHTML = archiveListCache.map(a => {
+      const armed = archiveArm.name === a.name;
+      const when = a.modifiedMs || a.exportedAt || 0;
+      const ver = a.appVersion ? ` · v${esc(a.appVersion)}` : '';
+      return `<div class="backup-item">
+        <div class="backup-meta"><b>${esc(fmtBackupTime(when))}</b><span>${Number(a.items) || 0} 件藏品 · ${Number(a.images) || 0} 张图片 · ${fmtBytes(Number(a.size) || 0)} · ${a.auto ? '自动归档' : '手动归档'}${ver}</span><i>${esc(a.name || '')}</i></div>
+        <button type="button" class="btn-line${armed ? ' danger armed' : ''}" data-arestore="${esc(a.name || '')}" data-apath="${esc(a.path || a.name || '')}">${armed ? '再点一次，确认恢复' : '恢复'}</button>
+      </div>`;
+    }).join('');
+  }).catch(err => {
+    if (setArchiveCountEl) setArchiveCountEl.textContent = '读取失败';
+    setArchiveListEl.innerHTML = `<p class="backup-empty">读取归档列表失败：${esc(String(err && err.message ? err.message : err))}</p>`;
+  });
+}
+
+async function exportArchiveNow() {
+  if (archiveBusy) return;
+  archiveBusy = true;
+  if (setArchiveExportEl) { setArchiveExportEl.disabled = true; setArchiveExportEl.dataset.orig = setArchiveExportEl.textContent; setArchiveExportEl.textContent = '正在归档…'; }
+  try {
+    await api.saveDb(JSON.parse(JSON.stringify(db)));
+    dirty = false;
+    const info = await api.exportArchive({ stamp: fileStamp(), auto: false });
+    const miss = info && Array.isArray(info.missing) && info.missing.length ? ` · 有 ${info.missing.length} 处引用缺图` : '';
+    toast(`完整归档已导出 · <b>${Number(info && info.items) || 0}</b> 件藏品 · <b>${Number(info && info.images) || 0}</b> 张图片 · ${fmtBytes(Number(info && info.size) || 0)}${miss}`);
+    renderArchiveList();
+  } catch (err) {
+    toast('导出完整归档失败：' + esc(String(err && err.message ? err.message : err)));
+  } finally {
+    archiveBusy = false;
+    if (setArchiveExportEl) { setArchiveExportEl.disabled = false; setArchiveExportEl.textContent = setArchiveExportEl.dataset.orig || '导出完整归档'; }
+  }
+}
+
+async function restoreFromArchive(name, path) {
+  if (restoringBackup) return;
+  const item = archiveListCache.find(a => a.name === name);
+  if (!item) return;
+  if (archiveArm.name !== name) {
+    archiveArm.name = name;
+    clearTimeout(archiveArm.timer);
+    archiveArm.timer = setTimeout(() => { archiveArm.name = ''; if (setModal.classList.contains('is-open')) renderArchiveList(); }, 3600);
+    renderArchiveList();
+    return;
+  }
+  clearTimeout(archiveArm.timer);
+  archiveArm.name = '';
+  restoringBackup = true;
+  if (setArchiveListEl) setArchiveListEl.querySelectorAll('button').forEach(b => { b.disabled = true; });
+  try {
+    const keepKey = currentAiKey();
+    await api.saveDb(JSON.parse(JSON.stringify(db)));
+    dirty = false;
+    const res = await api.importArchive(path || name);
+    const boot = await api.bootstrap();
+    applyBoot(boot);
+    const keyKept = keepLocalAiKey(keepKey);
+    renderAll();
+    openSettings();
+    const safety = String((res && res.safetyArchive) || '').split(/[\\/]/).pop();
+    toast(`已从完整归档恢复 · <b>${Number(res && res.items) || db.items.length}</b> 件藏品 · ${Number(res && res.images) || 0} 张图片${safety ? ' · 恢复前已自动留档' : ''}${keyKept ? ' · AI 密钥沿用本机原值' : ''}`);
+  } catch (err) {
+    toast('从完整归档恢复失败：' + esc(String(err && err.message ? err.message : err)));
+    renderArchiveList();
+  } finally {
+    restoringBackup = false;
+  }
+}
+
+function renderUpdateState() {
+  if (!aboutUpdateStateEl) return;
+  const cur = 'v' + String(state.appVersion || '').replace(/^v/i, '');
+  if (updateBusy) return;
+  if (updateInfo && updateInfo.hasUpdate) {
+    aboutUpdateStateEl.textContent = `发现新版本 v${updateInfo.latest}（当前 ${cur}）`;
+    if (aboutReleaseLinkEl) aboutReleaseLinkEl.hidden = false;
+  } else if (updateInfo) {
+    aboutUpdateStateEl.textContent = `已是最新版本 ${cur}`;
+    if (aboutReleaseLinkEl) aboutReleaseLinkEl.hidden = true;
+  } else {
+    aboutUpdateStateEl.textContent = `当前 ${cur} · 可手动检查更新（不自动下载）`;
+    if (aboutReleaseLinkEl) aboutReleaseLinkEl.hidden = true;
+  }
+}
+
+async function checkForUpdate() {
+  if (updateBusy) return;
+  updateBusy = true;
+  if (setCheckUpdateEl) { setCheckUpdateEl.disabled = true; setCheckUpdateEl.dataset.orig = setCheckUpdateEl.textContent; setCheckUpdateEl.textContent = '检查中…'; }
+  if (aboutUpdateStateEl) aboutUpdateStateEl.textContent = '正在检查更新…';
+  if (aboutReleaseLinkEl) aboutReleaseLinkEl.hidden = true;
+  try {
+    updateInfo = await api.checkUpdate();
+    updateBusy = false;
+    renderUpdateState();
+    if (updateInfo && updateInfo.hasUpdate) toast(`发现新版本 <b>v${esc(updateInfo.latest)}</b> · 点「查看发布页」了解更新`);
+    else toast(`已是最新版本 · v${esc((updateInfo && updateInfo.current) || String(state.appVersion || '').replace(/^v/i, ''))}`);
+  } catch (err) {
+    updateBusy = false;
+    updateInfo = null;
+    if (aboutUpdateStateEl) aboutUpdateStateEl.textContent = `当前 v${String(state.appVersion || '').replace(/^v/i, '')} · 检查更新失败`;
+    if (aboutReleaseLinkEl) aboutReleaseLinkEl.hidden = true;
+    toast('检查更新失败：' + esc(String(err && err.message ? err.message : err)));
+  } finally {
+    updateBusy = false;
+    if (setCheckUpdateEl) { setCheckUpdateEl.disabled = false; setCheckUpdateEl.textContent = setCheckUpdateEl.dataset.orig || '检查更新 ↻'; }
+  }
+}
+
+function renderAuditBox() {
+  if (!auditBoxEl) return;
+  if (!lastAudit) {
+    auditBoxEl.hidden = true;
+    auditBoxEl.innerHTML = '';
+    auditBoxEl.className = 'audit-box';
+    return;
+  }
+  const a = lastAudit;
+  const missing = Array.isArray(a.missing) ? a.missing : [];
+  const orphans = Array.isArray(a.orphans) ? a.orphans : [];
+  const fixable = missing.filter(m => m && m.field !== 'img').length;
+  const totalFiles = Number(a.totalFiles) || 0;
+  const totalBytes = Number(a.totalBytes) || 0;
+  const orphanBytes = Number(a.orphanBytes) || 0;
+  const refs = Number(a.references) || 0;
+  const present = Number(a.present) || 0;
+  if (!missing.length && !orphans.length) {
+    auditBoxEl.className = 'audit-box';
+    auditBoxEl.innerHTML = `<b>数据完整</b> · ${Number(a.items) || 0} 件藏品 · 媒体引用 ${present}/${refs} 可用 · ${totalFiles} 个文件共 ${fmtBytes(totalBytes)}`;
+    auditBoxEl.hidden = false;
+    return;
+  }
+  const fieldLabel = f => (f === 'img' ? '成片' : f === 'orig' ? '原片' : '细节图');
+  const rows = missing.slice(0, 4).map(m => `<li>《${esc(m.itemName || m.itemId || '未命名')}》${fieldLabel(m.field)}缺失 · <code>${esc(m.name || '')}</code></li>`).join('');
+  const more = missing.length > 4 ? `<li>另有 ${missing.length - 4} 处缺失…</li>` : '';
+  const orphanNames = orphans.slice(0, 3).map(o => o.name).join('、');
+  const parts = [];
+  if (missing.length) parts.push(`缺失引用 <b>${missing.length}</b> 处`);
+  if (orphans.length) parts.push(`孤儿文件 <b>${orphans.length}</b> 个（${fmtBytes(orphanBytes)}）`);
+  const btn = (act, label) => {
+    const armed = auditArm.action === act;
+    return `<button type="button" class="btn-line${armed ? ' danger armed' : ''}" data-audit-act="${act}">${armed ? '再点一次，确认' + (act === 'orphans' ? '清理' : '移除') : label}</button>`;
+  };
+  auditBoxEl.className = 'audit-box is-bad';
+  auditBoxEl.innerHTML = `<span><b>发现数据问题</b> · ${parts.join(' · ')}（媒体引用 ${present}/${refs} 可用）</span>
+    ${missing.length ? `<ul class="audit-list">${rows}${more}</ul>` : ''}
+    ${orphans.length ? `<p class="audit-note">孤儿文件：${esc(orphanNames)}${orphans.length > 3 ? ' 等' : ''}，不被任何藏品引用。</p>` : ''}
+    ${missing.some(m => m.field === 'img') ? '<p class="audit-note">成片缺失不自动清除引用，请到存档室补图或重新入藏；原片与细节图的失效引用可一键移除。</p>' : ''}
+    <div class="audit-acts">
+      ${orphans.length ? btn('orphans', `清理孤儿文件（${orphans.length}）`) : ''}
+      ${fixable ? btn('refs', `移除失效引用（${fixable}）`) : ''}
+    </div>`;
+  auditBoxEl.hidden = false;
+}
+
+async function auditDataNow() {
+  if (auditBusy) return;
+  auditBusy = true;
+  if (setAuditEl) { setAuditEl.disabled = true; setAuditEl.dataset.orig = setAuditEl.textContent; setAuditEl.textContent = '检查中…'; }
+  auditArm.action = '';
+  try {
+    lastAudit = await api.auditData();
+    renderAuditBox();
+    const a = lastAudit || {};
+    if ((a.missing && a.missing.length) || (a.orphans && a.orphans.length)) toast('数据体检完成 · 发现问题，处理建议见设置页');
+    else toast('数据体检完成 · 文件与引用完整');
+  } catch (err) {
+    toast('数据体检失败：' + esc(String(err && err.message ? err.message : err)));
+  } finally {
+    auditBusy = false;
+    if (setAuditEl) { setAuditEl.disabled = false; setAuditEl.textContent = setAuditEl.dataset.orig || '检查数据'; }
+  }
+}
+
+async function runAuditRepair(act) {
+  if (auditBusy) return;
+  auditBusy = true;
+  auditArm.action = '';
+  renderAuditBox();
+  try {
+    await api.saveDb(JSON.parse(JSON.stringify(db)));
+    dirty = false;
+    await api.backupDb(fileStamp(), { auto: true });
+    const res = await api.repairData({ cleanOrphans: act === 'orphans', dropMissingRefs: act === 'refs' });
+    const boot = await api.bootstrap();
+    applyBoot(boot);
+    lastAudit = (res && res.audit) ? res.audit : await api.auditData();
+    renderAll();
+    renderAuditBox();
+    renderBackupList();
+    const parts = [];
+    if (res && res.removedFiles) parts.push(`清理 ${res.removedFiles} 个孤儿文件（${fmtBytes(res.freedBytes || 0)}）`);
+    if (res && res.cleanedFields) parts.push(`移除 ${res.cleanedFields} 处失效引用`);
+    toast('数据已修复' + (parts.length ? ' · ' + parts.join(' · ') : ''));
+  } catch (err) {
+    toast('数据修复失败：' + esc(String(err && err.message ? err.message : err)));
+    renderAuditBox();
+  } finally {
+    auditBusy = false;
+  }
+}
+
 $('#openSettings').addEventListener('click', openSettings);
 [setCityEl, setCondEl, setTempEl, setFeelsEl].forEach(el => {
   el.addEventListener('input', updateSetPreview);
@@ -759,6 +1009,33 @@ setImportArmEl.addEventListener('click', e => {
   if (e.target.closest('#importConfirm')) { confirmImport(); return; }
   if (e.target.closest('#importCancel')) resetImport();
 });
+if (setArchiveExportEl) setArchiveExportEl.addEventListener('click', exportArchiveNow);
+if (setAuditEl) setAuditEl.addEventListener('click', auditDataNow);
+if (setArchiveListEl) setArchiveListEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-arestore]');
+  if (!b || b.disabled) return;
+  restoreFromArchive(b.dataset.arestore, b.dataset.apath);
+});
+if (auditBoxEl) auditBoxEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-audit-act]');
+  if (!b || b.disabled) return;
+  const act = b.dataset.auditAct;
+  if (auditArm.action !== act) {
+    auditArm.action = act;
+    clearTimeout(auditArm.timer);
+    auditArm.timer = setTimeout(() => { auditArm.action = ''; if (setModal.classList.contains('is-open')) renderAuditBox(); }, 3600);
+    renderAuditBox();
+    return;
+  }
+  clearTimeout(auditArm.timer);
+  auditArm.action = '';
+  runAuditRepair(act);
+});
+if (setCheckUpdateEl) setCheckUpdateEl.addEventListener('click', checkForUpdate);
+if (aboutReleaseLinkEl) aboutReleaseLinkEl.addEventListener('click', async () => {
+  if (!updateInfo || !updateInfo.url) return;
+  try { await api.openUrl(updateInfo.url); } catch (err) { toast('打开发布页失败：' + esc(String(err && err.message ? err.message : err))); }
+});
 setSaveEl.addEventListener('click', saveSettings);
 if (setCutoutModeEl) setCutoutModeEl.addEventListener('click', e => {
   const b = e.target.closest('[data-cut]'); if (!b) return;
@@ -791,4 +1068,13 @@ if (setCutoutImportFileEl) setCutoutImportFileEl.addEventListener('change', () =
   cutoutImportFile(file, cutoutImportTarget);
   cutoutImportTarget = '';
   setCutoutImportFileEl.value = '';
+});
+
+/* 外观主题选择（v0.9.0 P2-3）：保存后由 saveSettings 应用并持久化 */
+if (setThemeEl) setThemeEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-theme-mode]');
+  if (!b) return;
+  setDraft.theme = ['light', 'night', 'auto'].includes(b.dataset.themeMode) ? b.dataset.themeMode : 'light';
+  chipSet(setThemeEl, 'data-theme-mode', setDraft.theme);
+  syncThemeHint();
 });

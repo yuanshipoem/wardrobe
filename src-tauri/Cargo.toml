@@ -1,6 +1,6 @@
 [package]
 name = "wardrobe"
-version = "0.6.4"
+version = "0.9.0"
 description = "衣橱 · 私人衣帽间 — 本地优先的个人衣橱、自动抠图与今日着装桌面软件"
 authors = ["衣橱 Wardrobe"]
 edition = "2021"
@@ -34,6 +34,9 @@ reqwest = { version = "0.13", features = ["json", "blocking"] }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-17", "download-binaries", "tls-native", "copy-dylibs"] }
 # 模型文件 SHA-256 校验（已在依赖树中，显式声明以直接使用）
 sha2 = "0.11"
+# 完整归档（zip）与媒体协议 URL 的百分号编码（均已在依赖树 / 缓存中）
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
+percent-encoding = "2"
 
 [profile.release]
 codegen-units = 16

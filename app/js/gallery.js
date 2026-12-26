@@ -126,6 +126,11 @@ function renderHero(animate) {
     const picks = hasItems ? inList.slice().sort((a, b) => b.wears - a.wears).slice(0, 3) : [];
     heroPiecesEl.innerHTML = picks.map((it, i) => `<span><b>${pad(i + 1)}</b>${esc(it.short)}</span>`).join('');
   }
+  const heroStripEl = $('#heroStrip');
+  if (heroStripEl) {
+    heroStripEl.innerHTML = pieces.slice(0, 4).map(it => `<figure class="hs tone-${esc(it.tone || 'paper')}"><img class="${fxCls(it)}" src="${mediaUrl(it.img)}" alt="" draggable="false"></figure>`).join('');
+    heroStripEl.hidden = !pieces.length;
+  }
   $('#heroVert').textContent = (look && look.ai)
     ? `AI ATELIER — ${pad(pieces.length)} PIECES`
     : (look && look.custom)
@@ -215,13 +220,47 @@ function recordLook() {
 }
 
 /* ================= 11. 馆藏墙 ================= */
+// 动效第一批：展墙首次进入视口时卡片依次入列一次（筛选 / 排序 / 重渲染不重播）。
+// 若首屏就能看到展墙，观察器会立刻触发；空态不消耗这次机会，等第一件入藏后再播。
+let wallEnterArmed = true, wallEnterObserver = null;
+// 动效第二批：空态 / 筛选无结果只在「进入空态」那一次淡入上浮，空态下继续筛选不重播
+let wallWasEmpty = false, wallEmptyTimer = null;
+function armWallEnter() {
+  if (!wallEnterArmed || reduceMotion) { wallEnterArmed = false; return; }
+  const play = () => {
+    wallEnterArmed = false;
+    if (wallEnterObserver) { wallEnterObserver.disconnect(); wallEnterObserver = null; }
+    wallEl.classList.add('is-enter');
+    setTimeout(() => wallEl.classList.remove('is-enter'), 700);
+  };
+  if (!wallEl || typeof IntersectionObserver !== 'function') { play(); return; }
+  if (wallEnterObserver) return;
+  wallEnterObserver = new IntersectionObserver(entries => {
+    if (!entries.some(en => en.isIntersecting)) return;
+    if (!wallEl.querySelector('.tile')) return; // 空态：等待第一件入藏
+    play();
+  }, { threshold: 0 });
+  wallEnterObserver.observe(wallEl);
+}
 function renderWall() {
+  armWallEnter();
   const list = visibleItems();
   const featuredOn = state.sort === 'curated' && !isFiltering();
   wallEl.classList.toggle('is-busy', !featuredOn);
 
   const inTotal = inItems().length;
   if (!list.length) {
+    const enteredEmpty = !wallWasEmpty;
+    wallWasEmpty = true;
+    if (enteredEmpty && !reduceMotion) {
+      wallEl.classList.add('is-empty-enter');
+      clearTimeout(wallEmptyTimer);
+      wallEmptyTimer = setTimeout(() => wallEl.classList.remove('is-empty-enter'), 360);
+    } else if (wallEl.classList.contains('is-empty-enter')) {
+      // 仍停留在空态（继续输入筛选）：先摘类再重建空态，新节点不重播淡入
+      clearTimeout(wallEmptyTimer);
+      wallEl.classList.remove('is-empty-enter');
+    }
     wallEl.innerHTML = `
       <div class="empty">
         <div class="zero">0</div>
@@ -230,13 +269,18 @@ function renderWall() {
         <button type="button" class="btn-add" data-empty-add><span>＋</span>入藏一件</button>
       </div>`;
   } else {
+    wallWasEmpty = false;
+    if (wallEl.classList.contains('is-empty-enter')) {
+      clearTimeout(wallEmptyTimer);
+      wallEl.classList.remove('is-empty-enter');
+    }
     wallEl.innerHTML = list.map((it, idx) => {
       const feat = featuredOn && it.featured;
       const sel = state.selected === it.id;
       const sub = [it.brand || it.cat, it.cat, it.color].filter(Boolean).map(esc).join(' · ');
       const wsT = washStateOf(it);
       const flagHtml = wsT === 'atCleaner' ? '<span class="tile-flag">送洗中</span>' : (wsT === 'toWash' ? '<span class="tile-flag">待洗</span>' : (it.isNew ? '<span class="tile-flag">新入藏</span>' : ''));
-      return `<button type="button" class="tile tone-${esc(it.tone)} ${feat ? 'feature' : ''} ${sel ? 'is-sel' : ''}" data-id="${esc(it.id)}" style="--d:${Math.min(idx, 9) * 28}ms" aria-pressed="${sel}" aria-label="${esc(it.name)}，${esc(it.brand || '')}，${esc(it.cat)}，${esc(it.color)}，已穿 ${it.wears} 次${sel ? '，当前展签' : ''}">
+      return `<button type="button" class="tile tone-${esc(it.tone)} ${feat ? 'feature' : ''} ${sel ? 'is-sel' : ''}" data-id="${esc(it.id)}" style="--i:${Math.min(idx, 9)}" aria-pressed="${sel}" aria-label="${esc(it.name)}，${esc(it.brand || '')}，${esc(it.cat)}，${esc(it.color)}，已穿 ${it.wears} 次${sel ? '，当前展签' : ''}">
         <span class="tile-img">
           <img class="${fxCls(it)}" src="${mediaUrl(it.img)}" alt="" draggable="false">
           <span class="tile-no">N° ${pad(it.no)}</span>
@@ -374,6 +418,17 @@ function renderLabel(it) {
     ? `<div class="label-comp"><span>材质详解 · Composition &amp; Care</span>${it.materialDetail ? `<p>${esc(it.materialDetail)}</p>` : ''}${it.care ? `<em>洗护 · ${esc(it.care)}</em>` : ''}</div>`
     : '';
 
+  // v0.8 P2-2：按材质关键字匹配内置面料养护卡；没有对应材质时静默不显示
+  const fabric = typeof fabricCareFor === 'function' ? fabricCareFor(it) : null;
+  const fabricHtml = fabric
+    ? `<div class="label-fabric">
+        <div class="lx-head"><span>面料养护 · Fabric Care</span><span>${esc(fabric.label)} ${esc(fabric.en)}</span></div>
+        <p class="lf-sum">${esc(fabric.summary)}</p>
+        <ul class="lf-tips">${fabric.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul>
+        <p class="lf-avoid"><b>避免</b>${esc(fabric.avoid)}</p>
+      </div>`
+    : '';
+
   const extras = Array.isArray(it.extras) ? it.extras : [];
   const detailsHtml = extras.length
     ? `<div class="label-extras">
@@ -407,6 +462,7 @@ function renderLabel(it) {
       ${it.note ? `<div class="spec"><dt>备注</dt><dd>${esc(it.note)}</dd></div>` : ''}
     </dl>
     ${compHtml}
+    ${fabricHtml}
     ${detailsHtml}
     ${careStrip}
     <div class="wear" aria-label="近 9 周着装 ${bars.total} 次，累计 ${it.wears} 次">
@@ -421,6 +477,8 @@ function renderLabel(it) {
           : ws === 'toWash'
             ? '<button type="button" class="btn-mini is-on" data-act="wash">送洗中 · 标记送出</button>'
             : '<button type="button" class="btn-mini is-on" data-act="wash">已归位 · 完成取回</button>'}
+        <button type="button" class="btn-mini" data-act="ask" title="问问衣橱顾问：这件还能怎么搭">问衣橱</button>
+        <button type="button" class="btn-mini" data-act="card" title="查看这件藏品的入馆履历卡（可打印）">履历</button>
         <button type="button" class="btn-mini" data-act="filter">影调 · ${fx.label}</button>
       </div>
     </div>

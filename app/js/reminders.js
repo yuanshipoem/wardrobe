@@ -11,8 +11,24 @@ const openRemindersBtn = $('#openReminders'), bellBadgeEl = $('#bellBadge');
 const REMINDER_WASH_STALE_DAYS = 7;   // 待洗满 7 天在文案里升级为「已搁置 N 天」
 const REMINDER_DUE_WINDOW = 3;        // 送洗预计取回日前后 3 天进入提醒
 
-const REMINDER_TAG = { overdue: '逾', due: '取', wash: '洗', idle: '闲' };
-const REMINDER_ORDER = { overdue: 0, due: 1, wash: 2, idle: 3 };
+const REMINDER_TAG = { overdue: '逾', due: '取', wash: '洗', season: '换', idle: '闲' };
+const REMINDER_ORDER = { overdue: 0, due: 1, wash: 2, season: 3, idle: 4 };
+
+// v0.8 P2-2 换季提醒：按月份判断「当季不穿但还留在展区」的单品（换季箱里的不再提示）。
+// 冬季（12–2 月）只提示「春秋」单品；夏季（6–8 月）提示「秋冬」与「春秋」；春季与秋季不打扰。
+function seasonWindowOf(d) {
+  const dt = d instanceof Date && !isNaN(d.getTime()) ? d : new Date();
+  const m = dt.getMonth() + 1, y = dt.getFullYear();
+  if (m >= 6 && m <= 8) return { key: `summer-${y}`, label: '盛夏', out: ['秋冬', '春秋'] };
+  if (m === 12 || m <= 2) return { key: `winter-${m <= 2 ? y - 1 : y}`, label: '寒冬', out: ['春秋'] };
+  return null;
+}
+function seasonalBoxCandidates(list, d) {
+  const win = seasonWindowOf(d);
+  if (!win) return { win: null, items: [] };
+  const items = (Array.isArray(list) ? list : []).filter(it => it && !isOut(it) && it.room !== '换季箱' && win.out.includes(it.seasons));
+  return { win, items };
+}
 
 function reminderDismissedMap() {
   if (!db.settings.reminders || typeof db.settings.reminders !== 'object') db.settings.reminders = {};
@@ -63,6 +79,23 @@ function buildReminders() {
       }
     }
   });
+
+  // 换季整理（v0.8 P2-2）：过季单品还在展区 → 提示收进换季箱；近 45 天穿过且未送洗 → 建议先送洗再收纳
+  const season = seasonalBoxCandidates(list, NOW);
+  if (season.win) {
+    season.items.forEach(it => {
+      const key = `season:${it.id}:${season.win.key}`;
+      if (dismissed[key]) return;
+      const lastWorn = it.lastFull ? daysSince(it.lastFull) : Infinity;
+      const needWash = washStateOf(it) === 'clean' && (it.wears || 0) > 0 && lastWorn <= 45;
+      out.push({
+        key, kind: 'season', itemId: it.id, days: 0,
+        action: needWash ? 'care' : 'item', actionLabel: needWash ? '去送洗' : '看看这件',
+        title: '换季整理 · 该收进换季箱',
+        text: `「${it.name}」是${it.seasons}单品，${season.win.label}已不是它的季节${needWash ? `；本季穿过且尚未送洗（最近 ${shortDate(it.lastFull)}），建议先送洗再收纳` : ''}，可收进换季箱。`
+      });
+    });
+  }
 
   list.forEach(it => {
     const s = idleStateOf(it);
@@ -116,6 +149,7 @@ function renderReminders() {
   if (count('overdue')) bits.push(`送洗逾期 <b>${count('overdue')}</b> 件`);
   if (count('due')) bits.push(`即将取回 <b>${count('due')}</b> 件`);
   if (count('wash')) bits.push(`待洗 <b>${count('wash')}</b> 件`);
+  if (count('season')) bits.push(`换季整理 <b>${count('season')}</b> 件`);
   if (count('idle')) bits.push(`闲置 <b>${count('idle')}</b> 件`);
   remindersBodyEl.innerHTML = `
     <div class="rem-head">

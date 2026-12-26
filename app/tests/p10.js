@@ -1,12 +1,12 @@
 /**
  * P10 守护：衣橱备忘（提醒中心）与年度衣橱报告
- * - 顶栏入口与角标：闲置 ≥90 天 / 送洗到期或逾期 / 待洗未送
+ * - 顶栏入口与角标：闲置 ≥90 天 / 送洗到期或逾期 / 待洗未送 / 换季整理
  * - 忽略单条 / 全部忽略、条件变化后自动重新出现、跳转洗护分区或展厅藏品
  * - 闲置判定：换季箱 / 出藏 / 入藏不足 90 天不计入
  * - 年度报告：年份切换、封面 KPI、月度节奏、常穿清单、关键词、构成与衣橱经济、打印入口
  * 运行：node tests/p10.js
  */
-const { open } = require('./harness');
+const { open, clickTool } = require('./harness');
 
 (async () => {
   const { page, errors, close } = await open();
@@ -25,7 +25,7 @@ const { open } = require('./harness');
       badgeHidden: document.querySelector('#bellBadge').hidden,
       kinds: buildReminders().map(r => r.kind)
     }));
-    check('顶栏含年报与提醒入口，示例数据待洗 2 件角标显示 2', init.hasAnnual && init.hasBell && init.badge === '2' && !init.badgeHidden && init.kinds.join(',') === 'wash,wash', init);
+    check('顶栏含年报与提醒入口，示例数据 2 条待洗 + 12 月 1 条换季整理，角标显示 3', init.hasAnnual && init.hasBell && init.badge === '3' && !init.badgeHidden && init.kinds.join(',') === 'wash,wash,season', init);
 
     await page.locator('#openReminders').click();
     await page.waitForTimeout(350);
@@ -33,15 +33,16 @@ const { open } = require('./harness');
       open: document.querySelector('#remindersModal').classList.contains('is-open'),
       rows: document.querySelectorAll('.rem-row').length,
       head: document.querySelector('.rem-head-copy h3').textContent,
-      wash: document.querySelectorAll('.rem-wash').length
+      wash: document.querySelectorAll('.rem-wash').length,
+      season: document.querySelectorAll('.rem-season').length
     }));
-    check('提醒弹窗列出 2 条待洗未送', remOpen.open && remOpen.rows === 2 && remOpen.wash === 2 && /待处理 2 条/.test(remOpen.head), remOpen);
+    check('提醒弹窗列出 2 条待洗未送 + 1 条换季整理', remOpen.open && remOpen.rows === 3 && remOpen.wash === 2 && remOpen.season === 1 && /待处理 3 条/.test(remOpen.head), remOpen);
 
     // —— 2. 忽略单条 / 全部忽略 / 条件变化重新出现 ——
     await page.locator('[data-rem-dismiss]').first().click();
     await page.waitForTimeout(250);
     const oneGone = await page.evaluate(() => ({ rows: document.querySelectorAll('.rem-row').length, badge: document.querySelector('#bellBadge').textContent, dismissed: Object.keys(db.settings.reminders.dismissed).length }));
-    check('忽略单条：行数与角标同步减 1 并写入 dismissed', oneGone.rows === 1 && oneGone.badge === '1' && oneGone.dismissed === 1, oneGone);
+    check('忽略单条：行数与角标同步减 1 并写入 dismissed', oneGone.rows === 2 && oneGone.badge === '2' && oneGone.dismissed === 1, oneGone);
 
     await page.locator('[data-rem-dismiss-all]').click();
     await page.waitForTimeout(250);
@@ -51,7 +52,7 @@ const { open } = require('./harness');
       empty: !!document.querySelector('.rem-empty'),
       dismissed: Object.keys(db.settings.reminders.dismissed).length
     }));
-    check('全部忽略：显示空态且角标隐藏', allGone.rows === 0 && allGone.badgeHidden && allGone.empty && allGone.dismissed === 2, allGone);
+    check('全部忽略：显示空态且角标隐藏', allGone.rows === 0 && allGone.badgeHidden && allGone.empty && allGone.dismissed === 3, allGone);
 
     await page.locator('#remindersModal [data-close]').first().click();
     await page.waitForTimeout(300);
@@ -113,7 +114,7 @@ const { open } = require('./harness');
     check('「看看这件」跳转展厅并选中对应藏品', !jumpedItem.remOpen && jumpedItem.selected === 'camel-coat' && jumpedItem.nav === 'hall', jumpedItem);
 
     // —— 4. 年度衣橱报告 ——
-    await page.locator('#openAnnual').click();
+    await clickTool(page, '#openAnnual');
     await page.waitForTimeout(450);
     const an = await page.evaluate(() => ({
       open: document.querySelector('#annualModal').classList.contains('is-open'),

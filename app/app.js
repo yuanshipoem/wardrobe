@@ -68,6 +68,8 @@ labelPanelEl.addEventListener('click', e => {
   if (!it) return;
   if (act === 'wear') recordSingle(it);
   else if (act === 'wash') advanceCare(it);
+  else if (act === 'ask') { if (typeof openAdvisor === 'function') openAdvisor({ itemId: it.id }); }
+  else if (act === 'card') { if (typeof openArchiveCard === 'function') openArchiveCard(it); }
   else if (act === 'extra') openLightbox(it, Number(btn.dataset.extraIdx) || 0);
   else if (act === 'filter') cycleFilter(it);
   else if (act === 'edit') openEdit(it);
@@ -96,6 +98,54 @@ btnRecordEl.addEventListener('click', recordLook);
 btnShuffleEl.addEventListener('click', shuffleLook);
 $('#brandHome').addEventListener('click', e => { e.preventDefault(); scrollStageTop(); setNavActive('look'); });
 $('#openLabTop').addEventListener('click', () => openLab());
+
+/* 窄屏页头「更多」工具菜单（≤600px 显示；桌面端 .head-tools 直接平铺） */
+const headMoreBtn = $('#headMoreBtn'), headToolsEl = $('#headTools');
+if (headMoreBtn && headToolsEl) {
+  const closeHeadTools = () => { headToolsEl.classList.remove('is-open'); headMoreBtn.setAttribute('aria-expanded', 'false'); };
+  headMoreBtn.addEventListener('click', e => {
+    e.stopPropagation();
+    const on = headToolsEl.classList.toggle('is-open');
+    headMoreBtn.setAttribute('aria-expanded', on ? 'true' : 'false');
+  });
+  headToolsEl.addEventListener('click', closeHeadTools);
+  document.addEventListener('click', e => {
+    if (headToolsEl.classList.contains('is-open') && !e.target.closest('#headTools') && !e.target.closest('#headMoreBtn')) closeHeadTools();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && headToolsEl.classList.contains('is-open')) {
+      closeHeadTools();
+      try { headMoreBtn.focus({ preventScroll: true }); } catch (_) {}
+    }
+  });
+  // 纸纹降级（P2-3）：滚动期间隐藏固定混合层，停止滚动 160ms 后恢复
+  let scrollIdle = 0;
+  const markScrolling = () => {
+    document.documentElement.classList.add('is-scrolling');
+    clearTimeout(scrollIdle);
+    scrollIdle = setTimeout(() => document.documentElement.classList.remove('is-scrolling'), 160);
+  };
+  stageEl.addEventListener('scroll', markScrolling, { passive: true });
+  window.addEventListener('scroll', markScrolling, { passive: true });
+
+  // 弹窗顶栏下滑关闭（P2-4，仅 ≤820px）：在 .modal-bar 上向下拖 ≥70px 关闭当前弹窗
+  const swipeClose = (modal, handle) => {
+    if (!modal || !handle) return;
+    let sx = 0, sy = 0, tracking = false;
+    handle.addEventListener('touchstart', e => {
+      if (window.innerWidth > 820 || !modal.classList.contains('is-open') || topModal() !== modal) return;
+      const t = e.touches && e.touches[0]; if (!t) return;
+      sx = t.clientX; sy = t.clientY; tracking = true;
+    }, { passive: true });
+    handle.addEventListener('touchend', e => {
+      if (!tracking) return; tracking = false;
+      const t = e.changedTouches && e.changedTouches[0]; if (!t) return;
+      const dx = t.clientX - sx, dy = t.clientY - sy;
+      if (dy >= 70 && Math.abs(dy) > Math.abs(dx) * 1.4) closeModal(modal);
+    }, { passive: true });
+  };
+  $$('.modal').forEach(m => swipeClose(m, m.querySelector('.modal-bar')));
+}
 
 /* 顶部导航分区高亮：滚到哪个分区就点亮哪个入口；弹窗打开时不改导航状态 */
 function setNavActive(name) {
@@ -179,6 +229,7 @@ function applyBoot(boot) {
   Object.keys(mediaMap).forEach(k => { delete mediaMap[k]; });
   Object.assign(mediaMap, boot.media || {});
   normalizeDb();
+  if (typeof applyTheme === 'function') applyTheme();
   dataDirText = (boot && boot.dataDir) || '';
   const bootPrefs = db.settings.prefs || {};
   state.sort = SORT_ORDER.includes(bootPrefs.sort) ? bootPrefs.sort : 'curated';
@@ -207,6 +258,19 @@ async function maybeAutoBackup() {
     await api.saveDb(JSON.parse(JSON.stringify(db)));
     dirty = false;
     await api.backupDb(todayStamp(), { auto: true });
+    return true;
+  } catch (_) { return false; }
+}
+/* 完整归档（v0.7 P0）：每周首次启动静默留一份含全部照片的 zip；自动归档只保留最近 2 份。
+ * 在首屏渲染完成后延迟执行，避免几百 MB 的压缩拖慢启动。 */
+async function maybeAutoArchive() {
+  if (!IS_TAURI || !db || db.settings.autoBackup === false) return false;
+  try {
+    const list = await api.listArchives();
+    const now = Date.now();
+    const week = 7 * 24 * 60 * 60 * 1000;
+    if ((list || []).some(a => a && a.auto && (now - (Number(a.modifiedMs) || 0)) < week)) return false;
+    await api.exportArchive({ stamp: fileStamp(), auto: true });
     return true;
   } catch (_) { return false; }
 }
@@ -246,7 +310,7 @@ async function init() {
     renderAll();
     syncNavSpy();
     // 版本号（Tauri 读 Cargo.toml，浏览器用常量）
-    try { state.appVersion = await api.appVersion(); } catch (_) { state.appVersion = '0.6.3'; }
+    try { state.appVersion = await api.appVersion(); } catch (_) { state.appVersion = '0.9.0'; }
     applyVersion();
     // 天气自动获取：静默拉取，失败则保留手填值，不打扰启动
     if (db.settings.weatherAuto !== false) {
@@ -254,8 +318,9 @@ async function init() {
     }
     startDayClock();
     await maybeAutoBackup();
+    if (IS_TAURI) setTimeout(() => { maybeAutoArchive(); }, 1500);
     if (boot.firstRun) {
-      toast(`已为你布置好一间示例衣橱 · <b>${db.items.length}</b> 件藏品，点任意一件翻开展签`);
+      toast(`已为你布置好一间示例衣橱 · <b>${db.items.length}</b> 件藏品，点任意一件翻开展签`, 3800);
     }
   } catch (err) {
     showFatal(err);

@@ -6,7 +6,7 @@
  * 运行：npm run test:a11y
  */
 const assert = require('assert');
-const { open } = require('./harness');
+const { open, clickTool } = require('./harness');
 
 const SCAN = function () {
   function parse(c) {
@@ -104,10 +104,12 @@ const SCAN = function () {
     r.small.forEach(x => allSmall.push({ tag, ...x }));
     r.clipped.forEach(x => allClipped.push({ tag, ...x }));
   };
+  const TOOLS = new Set(['#openAnnual', '#openTrip', '#openScan', '#openAdvisor']);
   const visit = async (sel, tag) => {
     const el = page.locator(sel).first();
     if (!(await el.count())) return false;
-    await el.click({ force: true }).catch(() => {});
+    if (TOOLS.has(sel)) await clickTool(page, sel);
+    else await el.click({ force: true }).catch(() => {});
     await page.waitForTimeout(520);
     await scan(tag);
     await page.keyboard.press('Escape');
@@ -121,14 +123,14 @@ const SCAN = function () {
     await visit('#openTrip', 'trip');
     await visit('#openScan', 'scan');
     // 动态内容态：清单行 / 馆藏选择网格 / 收件箱照片卡片
-    await page.locator('#openTrip').click();
+    await clickTool(page, '#openTrip');
     await page.waitForTimeout(450);
     await page.locator('[data-trip-add]').click();
     await page.waitForTimeout(350);
     await scan('trip-picker');
     await page.keyboard.press('Escape');
     await page.waitForTimeout(400);
-    await page.locator('#openScan').click();
+    await clickTool(page, '#openScan');
     await page.waitForTimeout(450);
     await page.evaluate(() => {
       const cv = document.createElement('canvas');
@@ -289,7 +291,7 @@ const SCAN = function () {
     await page.waitForTimeout(450);
 
     // v0.6.3：扫码批量入藏队列态（暂停条、继续 / 退出按钮）
-    await page.locator('#openScan').click();
+    await clickTool(page, '#openScan');
     await page.waitForTimeout(450);
     await page.evaluate(() => {
       [1, 2].forEach(i => {
@@ -309,13 +311,163 @@ const SCAN = function () {
     await page.waitForFunction(() => document.querySelector('#labModal').classList.contains('is-open'), null, { timeout: 12000 });
     await page.keyboard.press('Escape');
     await page.waitForTimeout(350);
-    await page.locator('#openScan').click();
+    await clickTool(page, '#openScan');
     await page.waitForTimeout(450);
     await scan('scan-batch-paused');
     await page.locator('#scanBatchCancel').click();
     await page.waitForTimeout(250);
     await page.keyboard.press('Escape');
     await page.waitForTimeout(400);
+
+    // v0.7.5：一周穿搭计划（含计划态造型板）/ 分享卡 / 打印清单 / 批量重抠进度区
+    await page.locator('#openPlanner').click();
+    await page.waitForTimeout(520);
+    await scan('planner');
+    await page.locator('#plannerAuto').click();
+    await page.waitForTimeout(540);
+    await scan('planner-planned');
+    await page.locator('#plannerDetail [data-plact="edit"]').click();
+    await page.waitForTimeout(500);
+    await scan('style-plan');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(420);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(420);
+
+    await page.locator('#btnShare').click();
+    await page.waitForFunction(() => typeof shareState !== 'undefined' && !!shareState.dataUrl, null, { timeout: 12000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await scan('share-card');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(420);
+
+    await page.locator('.nav-btn[data-nav="archive"]').click();
+    await page.waitForTimeout(560);
+    await page.locator('[data-arch-tab="overview"]').click();
+    await page.waitForTimeout(420);
+    await page.locator('[data-arch-export="print"]').click();
+    await page.waitForTimeout(560);
+    await scan('inventory-sheet');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(420);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(460);
+
+    await page.locator('#openSettings').click();
+    await page.waitForTimeout(640);
+    await page.evaluate(() => {
+      recutState.running = true; recutState.paused = true; recutState.finished = false;
+      recutState.total = 12; recutState.done = 5; recutState.ok = 5;
+      recutState.currentName = '驼色羊毛长大衣（6 / 12）';
+      renderRecutSummary(); renderRecutBox();
+    });
+    await page.waitForTimeout(220);
+    await scan('settings-recut-paused');
+    await page.evaluate(() => {
+      recutState.running = false; recutState.finished = true; recutState.paused = false;
+      recutState.done = 12; recutState.ok = 10;
+      recutState.failures = [{ id: 'a', name: '测试藏品', reason: '原片缺失' }];
+      renderRecutSummary(); renderRecutBox();
+    });
+    await page.waitForTimeout(220);
+    await scan('settings-recut-done');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(450);
+    await page.evaluate(() => { recutState.finished = false; recutState.total = 0; renderRecutBox(); });
+
+    // v0.8.0：衣橱顾问（三模式 / 本地核查 / AI 回复含结论、理由、引用与存为备注）
+    await clickTool(page, '#openAdvisor');
+    await page.waitForTimeout(520);
+    await scan('advisor-buy');
+    await page.locator('#advisorInput').fill('想买一件黑色羊毛大衣，5200 元');
+    await page.waitForTimeout(320);
+    await scan('advisor-buy-facts');
+    await page.locator('#advisorAsk').click();
+    await page.waitForTimeout(420);
+    await scan('advisor-local-reply');
+    await page.locator('#advisorModal [data-advmode="week"]').click();
+    await page.waitForTimeout(360);
+    await scan('advisor-week');
+    await page.locator('#advisorModal [data-advmode="chat"]').click();
+    await page.waitForTimeout(360);
+    await scan('advisor-chat');
+    await page.evaluate(() => {
+      window.__advOrig = api.aiAdvice;
+      window.__advOrigAi = JSON.stringify(db.settings.ai || {});
+      db.settings.ai = { enabled: true, baseUrl: 'https://example.test/v1', apiKey: 'sk-a11y-test', model: 'a11y-model' };
+      saveDb();
+      api.aiAdvice = async () => ({
+        answer: '同类别已有 3 件大衣，其中 2 件同色系，建议先穿现有藏青与驼色款再决定。',
+        verdict: '再想想',
+        reasons: ['同类别已有 3 件', '同色系已有 2 件', '首年单次成本偏高'],
+        calc: '首年约 ¥260 / 次',
+        cites: [1, 2]
+      });
+    });
+    await page.locator('#advisorModal [data-advmode="buy"]').click();
+    await page.waitForTimeout(300);
+    await page.locator('#advisorInput').fill('想买一件黑色羊毛大衣，5200 元');
+    await page.locator('#advisorAsk').click();
+    await page.waitForTimeout(560);
+    await scan('advisor-ai-reply');
+    await page.evaluate(() => {
+      api.aiAdvice = window.__advOrig; delete window.__advOrig;
+      db.settings.ai = JSON.parse(window.__advOrigAi || '{}'); delete window.__advOrigAi;
+      saveDb();
+    });
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(450);
+
+    // v0.8.0：展签面料养护卡 + 档案馆概览健康度卡 + 提醒中心换季整理项
+    await page.locator('.nav-btn[data-nav="hall"]').click();
+    await page.waitForTimeout(560);
+    await page.locator('.wall .tile').first().click();
+    await page.waitForTimeout(420);
+    await scan('label-fabric');
+    await page.locator('.nav-btn[data-nav="archive"]').click();
+    await page.waitForTimeout(560);
+    await page.locator('[data-arch-tab="overview"]').click();
+    await page.waitForTimeout(460);
+    await scan('archive-health');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(420);
+    await visit('#openReminders', 'reminders-season');
+
+    // v0.9.0：藏品履历卡 / 造型集（含小记编辑态）/ 展厅放映（按藏品与按搭配）
+    await page.locator('.nav-btn[data-nav="hall"]').click();
+    await page.waitForTimeout(520);
+    await page.locator('.wall .tile').first().click();
+    await page.waitForTimeout(360);
+    await page.locator('.label-subacts [data-act="card"]').click();
+    await page.waitForTimeout(520);
+    await scan('archive-card');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(420);
+
+    await page.evaluate(() => {
+      const lk = db.looks[0];
+      lk.book = { note: '降温天见客户，外套撑住气场，围巾收一点情绪。', scene: '通勤', season: '秋冬', keptAt: TODAY_ISO };
+      saveDb();
+    });
+    await page.locator('#openLookbook').click();
+    await page.waitForTimeout(520);
+    await scan('lookbook');
+    await page.locator('[data-lb-act="edit"]').click();
+    await page.waitForTimeout(320);
+    await scan('lookbook-edit');
+    await page.locator('[data-lb-act="cancel-edit"]').click();
+    await page.waitForTimeout(260);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(420);
+
+    await page.locator('#openCinema').click();
+    await page.waitForTimeout(620);
+    await scan('cinema-items');
+    await page.locator('#cinemaModal [data-cine-src="looks"]').click();
+    await page.waitForTimeout(620);
+    await scan('cinema-looks');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(420);
 
     if (allSmall.length) {
       console.error('字号小于 10px 的可见文字：');

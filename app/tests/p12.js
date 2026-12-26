@@ -6,7 +6,7 @@
  * - 暂停 / 继续 / 退出批量模式，390px 窄屏无横向溢出
  * 运行：node tests/p12.js
  */
-const { open } = require('./harness');
+const { open, clickTool } = require('./harness');
 
 (async () => {
   const { page, errors, close } = await open();
@@ -79,7 +79,7 @@ const { open } = require('./harness');
     await page.waitForTimeout(250);
 
     // —— 3. 年度衣橱经济纳入洗护费用 ——
-    await page.locator('#openAnnual').click();
+    await clickTool(page, '#openAnnual');
     await page.waitForTimeout(350);
     const annual = await page.evaluate(() => ({
       caption: [...document.querySelectorAll('.an-econ + .an-caption')].map(x => x.textContent).join(' '),
@@ -131,7 +131,7 @@ const { open } = require('./harness');
     await page.waitForTimeout(250);
 
     // —— 4. 扫码批量入藏 ——
-    await page.locator('#openScan').click();
+    await clickTool(page, '#openScan');
     await page.waitForTimeout(450);
     await page.evaluate(() => {
       ['#8C6A4A', '#3D4A55', '#A9A29A'].forEach((c, i) => {
@@ -204,13 +204,13 @@ const { open } = require('./harness');
         });
       });
     });
-    await page.locator('#openScan').click();
+    await clickTool(page, '#openScan');
     await page.waitForTimeout(1900);
     await page.locator('#scanBatch').click();
     await page.waitForFunction(() => document.querySelector('#labModal').classList.contains('is-open') && !!document.querySelector('#labCut')?.getAttribute('src'), null, { timeout: 12000 });
     await page.locator('#labModal [data-close]').first().click();
     await page.waitForTimeout(250);
-    await page.locator('#openScan').click();
+    await clickTool(page, '#openScan');
     await page.waitForTimeout(400);
     const paused = await page.evaluate(() => ({
       bar: document.querySelector('.scan-batch-bar')?.textContent || '',
@@ -237,14 +237,14 @@ const { open } = require('./harness');
       !manual.active && manual.currentId === '' && manual.labOpen, manual);
     await page.locator('#labModal [data-close]').first().click();
     await page.waitForTimeout(250);
-    await page.locator('#openScan').click();
+    await clickTool(page, '#openScan');
     await page.waitForTimeout(400);
     // 重启一批（此时收件箱还有 2 张）再点退出
     await page.locator('#scanBatch').click();
     await page.waitForFunction(() => document.querySelector('#labModal').classList.contains('is-open') && !!document.querySelector('#labCut')?.getAttribute('src'), null, { timeout: 12000 });
     await page.locator('#labModal [data-close]').first().click();
     await page.waitForTimeout(250);
-    await page.locator('#openScan').click();
+    await clickTool(page, '#openScan');
     await page.waitForTimeout(400);
     await page.locator('#scanBatchCancel').click();
     await page.waitForTimeout(250);

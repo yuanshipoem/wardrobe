@@ -43,7 +43,7 @@ function renderAmbient() {
 
 /* ================= 7b. 版本号与天气自动拉取 ================= */
 function applyVersion() {
-  const v = String(state.appVersion || '0.6.3').replace(/^v/, '');
+  const v = String(state.appVersion || '0.9.0').replace(/^v/, '');
   const fv = $('#footVer'), av = $('#aboutVer');
   if (fv) fv.textContent = `· v${v}`;
   if (av) av.textContent = `v${v} · Tauri 2`;
@@ -67,8 +67,11 @@ async function refreshWeather(city, opts) {
     s.summary = ambientSummary(s.temperature);
     s.weatherSource = w.source || '自动获取';
     s.weatherAt = new Date().toISOString();
+    // v0.7.5：保存 7 天预报表（日期 / 最低 / 最高 / 降水概率 / 天气），供一周穿搭计划使用
+    s.forecast = Array.isArray(w.forecast) ? w.forecast.slice(0, 7) : [];
     saveDb();
     renderAmbient();
+    if (typeof renderPlannerIfOpen === 'function') renderPlannerIfOpen();
     if (opts.silent !== true) {
       renderHero(false);
       if (opts.fromSettings) {

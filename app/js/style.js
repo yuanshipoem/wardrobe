@@ -8,12 +8,23 @@
 const styleModal = $('#styleModal');
 const styleSlotsEl = $('#styleSlots'), styleNameEl = $('#styleName'), styleCatsEl = $('#styleCats'), pickGridEl = $('#pickGrid');
 const stylePickCountEl = $('#stylePickCount'), styleSummaryEl = $('#styleSummary'), styleSubmitEl = $('#styleSubmit');
-const style = { cat: CAT_FULL, picks: [] };
+const styleTitleEl = $('#styleTitle'), styleStepsEl = $('#styleSteps'), styleEyebrowEl = $('#styleEyebrow');
+// mode: 'today' 自定今日着装（默认）｜'plan' 一周计划里的「安排某一天」，同一套造型板逻辑
+const style = { cat: CAT_FULL, picks: [], mode: 'today', planDate: '' };
 const PICK_MAX = 4;
 
 function stylePicks() { return style.picks.map(getItem).filter(it => it && !isOut(it)); }
 function customTitle(label) {
   return label ? esc(label) : CUSTOM_TITLE_DEFAULT;
+}
+function applyStyleMode() {
+  const plan = style.mode === 'plan';
+  if (styleTitleEl) styleTitleEl.innerHTML = plan ? '安排这一天 <em>Plan a Day</em>' : '自定着装 <em>Your Own Edit</em>';
+  if (styleStepsEl) styleStepsEl.textContent = plan ? '为选中的那一天挑 1–4 件 · 保存后不写入穿着志' : '馆藏任选 1–4 件 · 组成今天的着装';
+  if (styleEyebrowEl) styleEyebrowEl.textContent = plan ? 'Look Board　·　计划造型板' : 'Look Board　·　今日造型板';
+  if (styleSubmitEl) styleSubmitEl.innerHTML = plan ? '保存到这一天 <span>→</span>' : '今日着此套 <span>→</span>';
+  const nameFld = styleNameEl ? styleNameEl.closest('.style-name') : null;
+  if (nameFld) nameFld.hidden = plan;
 }
 
 function renderStyleSlots() {
@@ -40,11 +51,14 @@ function renderStylePicks() {
   pickGridEl.innerHTML = list.length ? list.map(it => {
     const idx = style.picks.indexOf(it.id);
     const on = idx >= 0;
-    return `<button type="button" class="pick tone-${esc(it.tone)} ${on ? 'is-on' : ''}" data-pick="${esc(it.id)}" aria-pressed="${on}" aria-label="${esc(it.name)}，${esc(it.brand || it.cat)}${on ? '，已选第 ' + (idx + 1) + ' 件' : ''}">
+    // 计划模式：把送洗中 / 待洗的衣物标出来，提醒用户选择时会与计划冲突
+    const careTag = (style.mode === 'plan' && needsCare(it)) ? `<span class="pick-care">${washStateOf(it) === 'atCleaner' ? '送洗中' : '待洗'}</span>` : '';
+    return `<button type="button" class="pick tone-${esc(it.tone)} ${on ? 'is-on' : ''}" data-pick="${esc(it.id)}" aria-pressed="${on}" aria-label="${esc(it.name)}，${esc(it.brand || it.cat)}${careTag ? '，洗护中' : ''}${on ? '，已选第 ' + (idx + 1) + ' 件' : ''}">
       <span class="pick-img">
         <img class="${fxCls(it)}" src="${mediaUrl(it.img)}" alt="" draggable="false">
         <span class="pick-badge" aria-hidden="true">${on ? pad(idx + 1) : ''}</span>
         <span class="pick-no">N° ${pad(it.no)}</span>
+        ${careTag}
       </span>
       <span class="pick-meta"><b>${esc(it.name)}</b><em>${esc(it.brand || it.cat)}</em></span>
     </button>`;
@@ -74,12 +88,30 @@ function renderStyleFoot() {
     ? `已选 <b>${picks.length}</b> / ${PICK_MAX} 件 · ${picks.map(it => esc(it.short || it.name)).join(' · ')}`
     : `尚未选择单品 · 从右侧馆藏里点选，最多 ${PICK_MAX} 件`;
 }
-function openStyle() {
+function closeStyle() {
+  closeModal(styleModal);
+  // 关掉造型板后把模式复位，避免下次从「自定搭配」打开时残留计划文案
+  if (style.mode === 'plan') {
+    style.mode = 'today';
+    style.planDate = '';
+  }
+}
+function openStyle(opts) {
+  opts = opts || {};
   if (!db || !inItems().length) { toast('馆藏还空着，先入藏一件再来搭配'); return; }
-  const look = currentLook();
+  const plan = opts.mode === 'plan' && /^\d{4}-\d{2}-\d{2}$/.test(String(opts.date || ''));
+  style.mode = plan ? 'plan' : 'today';
+  style.planDate = plan ? String(opts.date) : '';
   style.cat = CAT_FULL;
-  style.picks = lookPieces(look).map(it => it.id);
-  styleNameEl.value = (look && look.custom) ? (look.label || '') : '';
+  if (plan) {
+    style.picks = planItems(style.planDate).map(it => it.id).slice(0, PICK_MAX);
+    styleNameEl.value = '';
+  } else {
+    const look = currentLook();
+    style.picks = lookPieces(look).map(it => it.id);
+    styleNameEl.value = (look && look.custom) ? (look.label || '') : '';
+  }
+  applyStyleMode();
   renderStyleSlots(); renderStylePicks(); renderStyleFoot();
   openModal(styleModal);
 }
@@ -94,6 +126,16 @@ function submitStyle() {
   const picks = stylePicks();
   if (!picks.length) return;
   const ids = picks.map(it => it.id);
+  // 一周计划模式：保存为当天的计划，不写穿着志、不增加穿着次数
+  if (style.mode === 'plan') {
+    const date = style.planDate || TODAY_ISO;
+    savePlanDay(date, ids);
+    const d = new Date(date + 'T00:00:00');
+    const washWarn = picks.filter(needsCare).map(it => it.short || it.name);
+    closeStyle();
+    toast(`已为 <b>${esc(shortDate(date))} ${isNaN(d) ? '' : WEEKDAYS[d.getDay()]}</b> 排好 ${picks.length} 件${washWarn.length ? ` · 注意 ${esc(washWarn.join('、'))} 正在洗护中` : ''}`);
+    return;
+  }
   const key = ids.slice().sort().join('|');
   const label = styleNameEl.value.trim().slice(0, 16);
   const names = picks.map(it => it.short || it.name).join(' · ');
@@ -151,13 +193,16 @@ function lookDisplayName(lk, i) {
   const plain = String(lk.title || '').replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
   return plain || `预设搭配 ${pad((i || 0) + 1)}`;
 }
+let lookStampedIdx = -1; // 刚点「收入图录」的那一行：本轮渲染给它加一次落印动画
 function renderLooks() {
   if (!looksListEl || !db) return;
   const list = db.looks || [];
   if (!list.length) {
+    lookStampedIdx = -1;
     looksListEl.innerHTML = '<p class="looks-empty">还没有任何搭配。点「自定搭配」从馆藏里挑几件，或让 AI 给一套提案，它们会出现在这里。</p>';
     return;
   }
+  const stamped = lookStampedIdx;
   looksListEl.innerHTML = list.map((lk, i) => {
     const pieces = lookPieces(lk);
     const editable = lookIsEditable(lk);
@@ -169,13 +214,16 @@ function renderLooks() {
     const thumbs = pieces.length
       ? pieces.map(it => `<span class="look-thumb tone-${esc(it.tone)}"><img class="${fxCls(it)}" src="${mediaUrl(it.img)}" alt="" draggable="false"></span>`).join('')
       : '<span class="look-thumb is-empty" aria-hidden="true">—</span>';
+    const keepTxt = lk.book ? '已入图录 ✓' : '收入图录';
     const acts = editable
       ? `<div class="look-acts">
           <input type="text" class="look-name" data-look-input="${i}" maxlength="24" value="${esc(name)}" aria-label="第 ${i + 1} 套搭配的新名称" spellcheck="false" autocomplete="off">
           <button type="button" class="btn-line" data-look-rename="${i}">改名</button>
+          <button type="button" class="btn-line${lk.book ? ' is-kept' : ''}${stamped === i ? ' is-stamping' : ''}" data-look-keep="${i}">${keepTxt}</button>
+          <button type="button" class="btn-line" data-look-cine="${i}" title="从这套搭配开始全屏放映">放映 ↗</button>
           <button type="button" class="btn-line danger${armed ? ' armed' : ''}" data-look-del="${i}">${armed ? '再点一次，确认删除' : '删除'}</button>
         </div>`
-      : '<div class="look-acts"><span class="look-preset">预设 · 只读</span></div>';
+      : `<div class="look-acts"><span class="look-preset">预设 · 只读</span><button type="button" class="btn-line${lk.book ? ' is-kept' : ''}${stamped === i ? ' is-stamping' : ''}" data-look-keep="${i}">${keepTxt}</button><button type="button" class="btn-line" data-look-cine="${i}" title="从这套搭配开始全屏放映">放映 ↗</button></div>`;
     return `<div class="look-row${editable ? '' : ' is-preset'}${isCur ? ' is-current' : ''}" data-look-row="${i}">
       <div class="look-thumbs" aria-hidden="true">${thumbs}</div>
       <div class="look-info">
@@ -185,6 +233,7 @@ function renderLooks() {
       ${acts}
     </div>`;
   }).join('');
+  lookStampedIdx = -1;
 }
 function openLooks() {
   if (!db) return;
@@ -234,10 +283,21 @@ function deleteLook(idx) {
   saveDb();
   renderLooks();
   renderHero(false); renderWall(); renderArchive(); renderLabel(getItem(state.selected));
+  // 被删搭配若已收入图录，图录页同步刷新（页码会重新钳制）
+  const lbModal = $('#lookbookModal');
+  if (typeof renderLookbook === 'function' && lbModal && lbModal.classList.contains('is-open')) renderLookbook();
   toast('已移除这套搭配');
 }
 $('#openLooksHero').addEventListener('click', openLooks);
 looksListEl.addEventListener('click', e => {
+  const cineBtn = e.target.closest('[data-look-cine]');
+  if (cineBtn) {
+    const ci = Number(cineBtn.dataset.lookCine);
+    if (typeof openCinema === 'function') { closeModal(looksModal); openCinema({ src: 'looks', index: ci }); }
+    return;
+  }
+  const kp = e.target.closest('[data-look-keep]');
+  if (kp) { if (typeof toggleLookBook === 'function') toggleLookBook(Number(kp.dataset.lookKeep)); return; }
   const rn = e.target.closest('[data-look-rename]');
   if (rn) { renameLook(Number(rn.dataset.lookRename)); return; }
   const del = e.target.closest('[data-look-del]');

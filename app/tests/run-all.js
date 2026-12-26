@@ -25,7 +25,14 @@ const suites = [
   { file: 'p9.js', needsBrowser: true, port: 8784 },
   { file: 'p10.js', needsBrowser: true, port: 8785 },
   { file: 'p11.js', needsBrowser: true, port: 8786 },
-  { file: 'p12.js', needsBrowser: true, port: 8787 }
+  { file: 'p12.js', needsBrowser: true, port: 8787 },
+  { file: 'p13.js', needsBrowser: true, port: 8788 },
+  { file: 'p14.js', needsBrowser: true, port: 8789 },
+  { file: 'v07.js', needsBrowser: true, port: 8790 },
+  { file: 'p15.js', needsBrowser: true, port: 8791 },
+  { file: 'p16.js', needsBrowser: true, port: 8792 },
+  { file: 'p17.js', needsBrowser: true, port: 8793 },
+  { file: 'anim.js', needsBrowser: true, port: 8794 }
 ];
 let failed = 0;
 const hasDeps = (() => { try { require.resolve('playwright-core'); return true; } catch (_) { return false; } })();

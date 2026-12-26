@@ -37,6 +37,25 @@ function aiModelsUrl(baseUrl) {
 }
 const AI_CATALOGUE_SYSTEM = '你是资深服装编目师。第一张图片是衣物主体照片，随后可能附有凭证图（洗标/材质牌、购买页面截图、小票/订单）。请以「凭证上读到的事实」优先于「从主体照片猜测」，只依据可见信息推断，不要编造看不出的品牌或价格。同一字段有冲突时，实付价格优先于标价，并同时保留两者。严格只输出一个 JSON 对象，不要任何解释文字或代码块标记，格式为：{"name":"简洁中文名称","brand":"品牌，读不到留空","cat":"外套/针织/上装/下装/连衣裙/鞋履/配饰 之一","material":"简短材质，如 羊毛 95% 氨纶 5%","materialDetail":"成分与工艺，来自洗标时写全面料/里料/填充，80字内","color":"中文颜色名","hex":"#RRGGBB","price":数字,"listPrice":数字,"paidPrice":数字,"seasons":"四季/春秋/秋冬/春夏 之一","en":"英文名可留空","acquired":"YYYY.MM 或留空","boughtAt":"渠道/店铺或留空","care":"洗标转译的洗护要点，如 仅限干洗 · 不可漂白，或留空","sources":{"字段名":"main|label|shop|receipt"},"uncertain":["读不准的字段名"]}。sources 只为有值的字段标注来源：name/brand/cat/material/materialDetail/color/price/seasons/acquired/boughtAt/care；主体照片推断填 main，读自洗标填 label，读自购买页填 shop，读自小票填 receipt。price 为最终采用的价格纯数字；listPrice 为页面标价（未知填0）；paidPrice 为实付或小票金额（未知填0）。uncertain 列出把握不足的字段名，没有就给空数组。cat 与 seasons 必须是给定选项之一；价格纯数字不要带货币符号。';
 const AI_EV_LABEL = { label: '洗标 / 材质牌', shop: '购买页面截图', receipt: '小票 / 订单' };
+// 衣橱顾问（v0.8.0）提示词与 Rust 侧 ADVICE_SYSTEM_PROMPT 保持一致
+const AI_ADVICE_SYSTEM = '你是私人衣橱顾问，服务于一个本地优先的私人衣帽间应用。根据随附的衣橱摘要、本地核查事实与用户问题，给出克制、具体、可执行的建议。规则：1) 只能引用摘要或事实里真实存在的单品（写编号如 N° 07 与名称），不得编造不存在的衣物或价格；2) 用中文回答，120 字以内，先给结论再给 1-2 条理由；3) 买前评估结合已有数量、重复度、预算与单次成本；搭配建议贴合天气与已排计划，优先推荐近 90 天没穿过的单品；4) 信息不足时直说缺什么，不要假装确定。严格只输出一个 JSON 对象，不要任何解释文字或代码块标记，格式为：{"answer":"中文回答","verdict":"值|再想想|不建议|— 之一","reasons":["要点，可选，最多 3 条"],"calc":"一句话的成本或搭配提示，可选","cites":[引用到的单品编号数字]}';
+// 浏览器预览组装顾问请求消息：历史只取最近 4 条、每条 400 字；问题截到 600 字；摘要已由前端截到 60 件
+function advisorRequestMessages(mode, question, context, history) {
+  const msgs = [{ role: 'system', content: AI_ADVICE_SYSTEM }];
+  (Array.isArray(history) ? history : []).slice(-4).forEach(t => {
+    const role = t && (t.role === 'assistant' || t.role === 'ai') ? 'assistant' : (t && t.role === 'user' ? 'user' : '');
+    const c = role ? String(t.content || '').trim().slice(0, 400) : '';
+    if (role && c) msgs.push({ role, content: c });
+  });
+  const payload = {
+    mode: mode === 'buy' || mode === 'week' ? mode : 'chat',
+    question: String(question || '').trim().slice(0, 600),
+    context: context && typeof context === 'object' ? context : {},
+    history: []
+  };
+  msgs.push({ role: 'user', content: JSON.stringify(payload) });
+  return msgs;
+}
 function catalogueNum(x) {
   const n = Number(String(x == null ? '' : x).replace(/[¥￥,\s]/g, ''));
   return Number.isFinite(n) && n > 0 ? n : 0;
@@ -133,6 +152,9 @@ const api = IS_TAURI ? {
   processPhoto: (dataUrl, mode, quality) => TAURI.core.invoke('process_photo', { dataB64: dataUrl, mode: mode || null, quality: quality || null }),
   saveCutout: (dataUrl, name) => TAURI.core.invoke('save_cutout', { dataB64: dataUrl, name }),
   restoreCutoutAuto: name => TAURI.core.invoke('restore_cutout_auto', { name }),
+  replaceCutout: (dataUrl, name) => TAURI.core.invoke('replace_cutout', { dataB64: dataUrl, name }),
+  mediaDataUrl: name => TAURI.core.invoke('media_data_url', { name }),
+  exportFile: (name, dataB64) => TAURI.core.invoke('export_file', { name, dataB64 }),
   saveExtra: dataUrl => TAURI.core.invoke('save_extra', { dataB64: dataUrl }),
   deleteMedia: names => TAURI.core.invoke('delete_media', { names }),
   revealData: () => TAURI.core.invoke('reveal_data'),
@@ -140,6 +162,19 @@ const api = IS_TAURI ? {
   listBackups: () => TAURI.core.invoke('list_backups'),
   restoreBackup: name => TAURI.core.invoke('restore_backup', { name }),
   importDb: next => TAURI.core.invoke('import_db', { db: next }),
+  exportArchive: opts => TAURI.core.invoke('export_archive', {
+    stamp: opts && opts.stamp ? opts.stamp : null,
+    auto: opts && opts.auto ? true : null
+  }),
+  listArchives: () => TAURI.core.invoke('list_archives'),
+  importArchive: path => TAURI.core.invoke('import_archive', { path }),
+  auditData: () => TAURI.core.invoke('audit_data'),
+  repairData: opts => TAURI.core.invoke('repair_data', {
+    cleanOrphans: !!(opts && opts.cleanOrphans),
+    dropMissingRefs: !!(opts && opts.dropMissingRefs)
+  }),
+  checkUpdate: () => TAURI.core.invoke('check_update'),
+  openUrl: url => TAURI.core.invoke('open_url', { url }),
   appVersion: () => TAURI.core.invoke('app_version'),
   fetchWeather: city => TAURI.core.invoke('fetch_weather', { city }),
   aiRecommend: cfg => TAURI.core.invoke('ai_recommend', {
@@ -148,6 +183,11 @@ const api = IS_TAURI ? {
   aiCatalogue: cfg => TAURI.core.invoke('ai_catalogue', {
     baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model, image: cfg.image,
     evidence: Array.isArray(cfg.evidence) ? cfg.evidence : [], sessionId: AI_SESSION_ID
+  }),
+  aiAdvice: cfg => TAURI.core.invoke('ai_advice', {
+    baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model,
+    mode: cfg.mode || 'chat', question: cfg.question || '', context: cfg.context || {},
+    history: Array.isArray(cfg.history) ? cfg.history : [], image: cfg.image || null, sessionId: AI_SESSION_ID
   }),
   aiModels: cfg => TAURI.core.invoke('ai_models', {
     baseUrl: cfg.baseUrl, apiKey: cfg.apiKey
@@ -163,7 +203,7 @@ const api = IS_TAURI ? {
   scanStop: () => TAURI.core.invoke('scan_stop')
 } : {
   bootstrap: browserBootstrap,
-  async saveDb(db) { try { localStorage.setItem(LS_DB, JSON.stringify(db)); } catch (_) { /* ignore quota */ } },
+  async saveDb(db) { try { localStorage.setItem(LS_DB, JSON.stringify(db)); } catch (err) { throw new Error('无法写入本机存储：空间可能已满或被浏览器禁用'); } },
   // 浏览器预览模式没有 Rust 抠图引擎：用预置示例成片走通完整交互，并在界面标注“预览模式”。
   // 主色不再写死：从上传的原片真实取平均色并命名，至少让“主色”与用户选的照片对应；
   // 仍有提示说明成片是示例，完整抠图请用桌面版。
@@ -186,6 +226,49 @@ const api = IS_TAURI ? {
   async restoreCutoutAuto() {
     throw new Error('浏览器预览模式不会保存自动结果备份，请用桌面版');
   },
+  // 批量重抠（v0.7.5）：浏览器预览没有可覆盖的成片文件，只把新成片放进内存映射
+  async replaceCutout(dataUrl, name) {
+    if (typeof dataUrl !== 'string' || !dataUrl) throw new Error('重抠结果为空');
+    if (name) mediaMap[name] = dataUrl;
+    return { name: name || '', url: dataUrl, width: 0, height: 0, colorHex: '', colorName: '', changedPixels: 0, autoSaved: false, preview: true };
+  },
+  async mediaDataUrl(name) {
+    const s = String(name || '');
+    if (/^data:/.test(s)) return s;
+    const mapped = mediaMap[s] || '';
+    if (/^data:/.test(mapped)) return mapped;
+    if (/^https?:/.test(mapped)) {
+      const resp = await fetch(mapped);
+      if (!resp.ok) throw new Error('找不到原片');
+      const blob = await resp.blob();
+      return await new Promise((res, rej) => {
+        const fr = new FileReader();
+        fr.onload = () => res(String(fr.result));
+        fr.onerror = () => rej(new Error('原片读取失败'));
+        fr.readAsDataURL(blob);
+      });
+    }
+    throw new Error('浏览器预览模式读不到原片文件，请用桌面版');
+  },
+  // 导出文件（清单 CSV / 分享卡 PNG）：浏览器预览走 <a download>，返回文件名
+  async exportFile(name, dataB64) {
+    const safe = String(name || '');
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,90}\.(csv|png)$/.test(safe)) throw new Error('导出文件名不合法');
+    const payload = String(dataB64 || '');
+    const raw = atob(payload.slice(payload.indexOf(',') + 1));
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    const type = safe.endsWith('.csv') ? 'text/csv;charset=utf-8' : 'image/png';
+    const blob = new Blob([bytes], { type });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = safe;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    return safe;
+  },
   // 细节图（v0.3）：浏览器预览没有 Rust 媒体管线，压缩为 JPEG data URL 直接留在细节档案
   async saveExtra(dataUrl) {
     if (typeof dataUrl !== 'string' || !/^data:image\//.test(dataUrl)) throw new Error('只支持 JPG / PNG / WebP 图片');
@@ -194,7 +277,7 @@ const api = IS_TAURI ? {
   },
   async deleteMedia() { /* noop */ },
   async revealData() { return '浏览器预览模式：数据保存在 localStorage'; },
-  async appVersion() { return '0.6.3'; },
+  async appVersion() { return '0.9.0'; },
   async cutoutModels() { return []; },
   async cutoutDownloadModel() { throw new Error('预览模式不支持模型下载，请用桌面版'); },
   async cutoutImportModel() { throw new Error('预览模式不支持模型导入，请用桌面版'); },
@@ -206,16 +289,31 @@ const api = IS_TAURI ? {
     const g = await (await fetch(geoUrl)).json();
     const first = g.results && g.results[0];
     if (!first) throw new Error('找不到城市「' + name + '」');
-    const wUrl = 'https://api.open-meteo.com/v1/forecast?latitude=' + first.latitude + '&longitude=' + first.longitude + '&current=temperature_2m,apparent_temperature,weather_code&timezone=auto';
+    const wUrl = 'https://api.open-meteo.com/v1/forecast?latitude=' + first.latitude + '&longitude=' + first.longitude + '&current=temperature_2m,apparent_temperature,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&forecast_days=7&timezone=auto';
     const w = await (await fetch(wUrl)).json();
     const cur = w.current || {};
     const cond = wmoCondition(cur.weather_code);
+    const daily = w.daily || {};
+    const forecast = [];
+    if (Array.isArray(daily.time)) {
+      for (let i = 0; i < daily.time.length && forecast.length < 7; i++) {
+        const date = String(daily.time[i] || '').slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+        const tmax = Math.round(Number((daily.temperature_2m_max || [])[i]));
+        const tminRaw = (daily.temperature_2m_min || [])[i];
+        const tmin = tminRaw == null ? tmax : Math.round(Number(tminRaw));
+        const precipRaw = (daily.precipitation_probability_max || [])[i];
+        const precip = precipRaw == null ? 0 : Math.max(0, Math.min(100, Math.round(Number(precipRaw) || 0)));
+        forecast.push({ date, tmin: Number.isFinite(tmin) ? tmin : 0, tmax: Number.isFinite(tmax) ? tmax : 0, precip, condition: wmoCondition((daily.weather_code || [])[i]) });
+      }
+    }
     return {
       city: first.name || name,
       temperature: Math.round(cur.temperature_2m),
       feelsLike: Math.round(cur.apparent_temperature != null ? cur.apparent_temperature : cur.temperature_2m),
       condition: cond,
-      source: 'Open-Meteo'
+      source: 'Open-Meteo',
+      forecast
     };
   },
   async aiRecommend(cfg) {
@@ -279,6 +377,33 @@ const api = IS_TAURI ? {
     const a = inner.indexOf('{'), b = inner.lastIndexOf('}');
     inner = inner.slice(a, b + 1);
     return normalizeCatalogueOut(JSON.parse(inner));
+  },
+  // 衣橱顾问（浏览器预览）：与桌面端同样的消息结构；跨域被拦或返回异常时给出可读错误
+  async aiAdvice(cfg) {
+    const url = aiChatUrl(cfg.baseUrl);
+    const messages = advisorRequestMessages(cfg.mode, cfg.question, cfg.context, cfg.history);
+    if (cfg.image) {
+      const last = messages[messages.length - 1];
+      last.content = [{ type: 'text', text: last.content }, { type: 'image_url', image_url: { url: cfg.image } }];
+    }
+    let resp, text;
+    try {
+      resp = await fetch(url, {
+        method: 'POST', headers: aiHeaders(url, cfg.apiKey, true),
+        body: JSON.stringify({ model: cfg.model, messages, temperature: 0.4, stream: false })
+      });
+      text = await resp.text();
+    } catch (e) {
+      throw new Error('浏览器直接请求 AI 接口被拦截（跨域限制），请在桌面版中使用');
+    }
+    if (!resp.ok) throw new Error('AI 服务返回 ' + resp.status + '：' + text.slice(0, 180));
+    let content = text;
+    try {
+      const env = JSON.parse(text);
+      const c = env && env.choices && env.choices[0] && env.choices[0].message && env.choices[0].message.content;
+      if (c) content = c;
+    } catch (_) { /* 纯文本 / 直接返回 JSON 的网关 */ }
+    return normalizeAdviceReply(String(content));
   },
   // 浏览器预览读模型列表：与桌面端同样推导地址；跨域被拦时给出可操作的提示
   async aiModels(cfg) {
@@ -361,6 +486,53 @@ const api = IS_TAURI ? {
     const copy = JSON.parse(JSON.stringify(next));
     try { localStorage.setItem(LS_DB, JSON.stringify(copy)); } catch (_) { /* ignore quota */ }
     return copy;
+  },
+  // 完整归档依赖本机数据目录与 Rust 压缩/校验管线，浏览器预览只保留 wardrobe.json 备份；
+  // 这里的占位实现让设置页的按钮与列表在预览模式下仍能给出明确说明（测试可替换 api 方法）。
+  async exportArchive() {
+    throw new Error('完整归档含本机照片文件，仅桌面版可用；浏览器预览请用「备份并导出 wardrobe.json」');
+  },
+  async listArchives() { return []; },
+  async importArchive() {
+    throw new Error('完整归档恢复仅桌面版可用');
+  },
+  async auditData() {
+    const items = (db && Array.isArray(db.items)) ? db.items.length : 0;
+    return { items, references: 0, present: 0, missing: [], orphans: [], totalFiles: 0, totalBytes: 0, orphanBytes: 0 };
+  },
+  async repairData() {
+    const audit = await api.auditData();
+    return { removedFiles: 0, freedBytes: 0, cleanedFields: 0, audit };
+  },
+  async checkUpdate() {
+    const current = String(state.appVersion || '0.9.0').replace(/^v/i, '');
+    let resp;
+    try {
+      resp = await fetch('https://api.github.com/repos/yuanshipoem/wardrobe/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
+    } catch (_) {
+      throw new Error('浏览器请求 GitHub 受网络或跨域限制，请用桌面版检查更新');
+    }
+    if (!resp.ok) throw new Error('GitHub 返回 ' + resp.status);
+    const v = await resp.json();
+    const latest = String((v && v.tag_name) || '').replace(/^v/i, '');
+    const nums = s => String(s).split(/[-+]/)[0].split('.').slice(0, 3).map(x => parseInt(x, 10) || 0);
+    const a = nums(latest), b = nums(current);
+    const hasUpdate = /^\d+(\.\d+)*$/.test(latest) && (a[0] > b[0] || (a[0] === b[0] && (a[1] > b[1] || (a[1] === b[1] && a[2] > b[2]))));
+    return {
+      current,
+      latest: latest || current,
+      hasUpdate,
+      url: (v && typeof v.html_url === 'string' && v.html_url.indexOf('https://github.com/yuanshipoem/wardrobe/releases/') === 0)
+        ? v.html_url : ('https://github.com/yuanshipoem/wardrobe/releases/tag/v' + (latest || current)),
+      name: String((v && v.name) || ''),
+      publishedAt: String((v && v.published_at) || ''),
+      notes: String((v && v.body) || '').slice(0, 1200)
+    };
+  },
+  async openUrl(url) {
+    const u = String(url || '');
+    if (!/^https:\/\/github\.com\/yuanshipoem\/wardrobe\//.test(u)) throw new Error('只允许打开本项目的 GitHub 页面');
+    window.open(u, '_blank', 'noopener');
   },
   // 浏览器预览模式没有本机网络服务：用内存收件箱模拟整个「扫码 → 收图 → 送入存档室」流程，
   // 界面会明确标注预览态；真实局域网直传仅在桌面版启用。
