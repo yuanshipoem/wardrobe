@@ -18,6 +18,10 @@ jobs:
     defaults:
       run:
         working-directory: src-tauri
+    env:
+      # 测试 / clippy 不打包：清空 bundle.resources，避免校验 / 复制不入库的 DirectML.dll
+      # （发布打包仍用 tauri.conf.json 的完整资源清单）。
+      TAURI_CONFIG: '{"bundle":{"resources":[]}}'
     steps:
       - uses: actions/checkout@v4
 
@@ -30,15 +34,6 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
-
-      # tauri.conf.json 的 bundle.resources 声明了 target/release/DirectML.dll（发布打包用，不入库）。
-      # Tauri 的 build script 只校验该路径存在；单元测试 / clippy 不加载它，这里放一个空占位文件即可。
-      - name: Provide DirectML.dll placeholder for resource check
-        run: |
-          New-Item -ItemType Directory -Force -Path target/release | Out-Null
-          if (-not (Test-Path target/release/DirectML.dll)) {
-            New-Item -ItemType File -Path target/release/DirectML.dll | Out-Null
-          }
 
       - name: cargo test --lib
         run: cargo test --lib
