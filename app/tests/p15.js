@@ -82,7 +82,8 @@ const { open, clickTool } = require('./harness');
       headline: document.querySelector('#advisorFacts .adv-local b')?.textContent || '',
       lines: [...document.querySelectorAll('#advisorFacts .adv-local-list li')].map(x => x.textContent)
     }));
-    check('「本周搭配」：文案切换并列出天气 / 计划 / 可穿单品 / 久未上身', week.mode === 'week' && week.pressed === 'false,true,false' && week.label === '这周的问题' && week.ask === '这周怎么搭' && /点「这周怎么搭」/.test(week.empty) && week.facts.length === 4 && /^7 天天气\|暂无 7 天预报/.test(week.facts[0]) && /^本周计划\|本周还没有排任何一天/.test(week.facts[1]) && /^可穿单品\|在藏 18 件，其中可穿 14 件（洗护中 2 件、换季箱 2 件已排除）/.test(week.facts[2]) && /^久未上身\|在藏每一件近 90 天都穿过/.test(week.facts[3]) && /本周搭配要点/.test(week.headline) && week.lines.some(x => /还有 7 天没排/.test(x)), week);
+    // 天气由 Rust `fetch_weather` 经外网拉取：有网环境会带真实预报，离线 / 本地环境无预报，两种都算通过本断言。
+    check('「本周搭配」：文案切换并列出天气 / 计划 / 可穿单品 / 久未上身', week.mode === 'week' && week.pressed === 'false,true,false' && week.label === '这周的问题' && week.ask === '这周怎么搭' && /点「这周怎么搭」/.test(week.empty) && week.facts.length === 4 && /^7 天天气\|(暂无 7 天预报|-?\d+°)/.test(week.facts[0]) && /^本周计划\|本周还没有排任何一天/.test(week.facts[1]) && /^可穿单品\|在藏 18 件，其中可穿 14 件（洗护中 2 件、换季箱 2 件已排除）/.test(week.facts[2]) && /^久未上身\|在藏每一件近 90 天都穿过/.test(week.facts[3]) && /本周搭配要点/.test(week.headline) && week.lines.some(x => /还有 7 天没排/.test(x)), week);
 
     // 自由提问
     await page.locator('#advisorModal [data-advmode="chat"]').click();
