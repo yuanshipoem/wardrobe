@@ -166,10 +166,38 @@ function buildArchiveCardHtml(it) {
   </article>`;
 }
 
+/**
+ * 打印页脚（仅打印履历卡时生效）：A4 页边空白区内的 running footer——
+ * 左「MAISON WARDROBE · 藏品履历」，右「日期 · 当前页 / 总页」。
+ * 用命名页 @page provenance-card，避免影响年报 / 行囊 / 清单的打印；
+ * 日期写进 margin box 的 content（counter(page) / counter(pages) 由浏览器分页时填入）。
+ */
+function syncCardPrintFoot() {
+  // 动态创建的节点，不走 $('#…')（静态自检要求 $('#…') 对应模板里的 id）
+  let el = document.getElementById('cardPrintFootStyle');
+  if (!el) {
+    el = document.createElement('style');
+    el.id = 'cardPrintFootStyle';
+    document.head.appendChild(el);
+  }
+  const iso = typeof TODAY_ISO === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(TODAY_ISO) ? TODAY_ISO : '';
+  const day = iso ? iso.replace(/-/g, '.') : `${NOW.getFullYear()}.${pad(NOW.getMonth() + 1)}.${pad(NOW.getDate())}`;
+  const font = "font-family:'Archivo','Noto Sans SC',sans-serif;font-weight:500;font-size:8.5pt;letter-spacing:.12em;color:#544B3D;vertical-align:top;padding-top:4mm";
+  el.textContent = `@media print{
+  @page provenance-card{
+    size:A4;margin:12mm 12mm 18mm;
+    @bottom-left{content:"MAISON WARDROBE · 藏品履历";${font}}
+    @bottom-right{content:"${day}  ·  " counter(page) " / " counter(pages);${font}}
+  }
+  body.printing-card .ac-sheet{page:provenance-card}
+}`;
+}
+
 function renderArchiveCard(it) {
   if (!cardBodyEl || !it) return;
   if (cardHeadEl) cardHeadEl.textContent = `N° ${pad(it.no || 0)} · ${it.name}`;
   cardBodyEl.innerHTML = buildArchiveCardHtml(it);
+  syncCardPrintFoot();
   // 动效第一批：打开履历卡时柱图由基线依次生长一次（减动效直接终态，打印不参与）
   const bars = $('.ac-bars', cardBodyEl);
   if (bars && !reduceMotion) {

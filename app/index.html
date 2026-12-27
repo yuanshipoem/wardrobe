@@ -11,6 +11,7 @@
 <script src="js/core.js" defer></script>
 <script src="js/runtime.js" defer></script>
 <script src="js/store.js" defer></script>
+<script src="js/taxonomy.js" defer></script>
 <script src="js/ambient.js" defer></script>
 <script src="js/materials.js" defer></script>
 <script src="js/health.js" defer></script>
@@ -42,7 +43,7 @@
 
 <header class="masthead" data-tauri-drag-region>
   <div class="head-left">
-    <a class="brand" href="#" id="brandHome" aria-label="衣橱 · 回到今日着装">
+    <a class="brand" href="#" id="brandHome" aria-label="衣橱 · 回到顶部">
       <svg class="brand-mark" viewBox="0 0 48 48" fill="none" aria-hidden="true">
         <circle cx="24" cy="4.6" r="1" fill="currentColor"/>
         <path d="M10 42.5V22.3C10 14.1 16.2 7.8 24 7.8s14 6.3 14 14.5v20.2" stroke="currentColor" stroke-width="1.1"/>
@@ -58,19 +59,20 @@
     <span class="brand-sub" aria-hidden="true">私人衣帽间</span>
   </div>
   <nav class="nav" aria-label="主导航">
-    <button class="nav-btn" data-nav="hall">馆藏</button>
-    <button class="nav-btn is-active" data-nav="look" aria-current="location">今日着装</button>
+    <button class="nav-btn is-active" data-nav="hall" aria-current="location">衣橱</button>
     <button class="nav-btn" data-nav="lab">存档室</button>
     <button class="nav-btn" data-nav="archive">档案馆</button>
   </nav>
   <div class="head-right">
     <span class="head-weather" id="headWeather">上海 <b>8°</b> 阴</span>
-    <button class="btn-quiet head-more" id="headMoreBtn" type="button" aria-expanded="false" aria-controls="headTools" aria-haspopup="true" aria-label="更多工具" title="更多工具 · 问衣橱 / 行囊 / 年报 / 扫码传图">更多 <span aria-hidden="true">▾</span></button>
-    <div class="head-tools" id="headTools">
-      <button class="btn-quiet" id="openAdvisor" type="button" aria-label="衣橱顾问" title="衣橱顾问 · 买前评估与本周搭配建议">问衣橱</button>
-      <button class="btn-quiet" id="openTrip" type="button" aria-label="旅行打包清单" title="旅行打包清单 · 按天数与气温从衣橱生成行囊">行囊</button>
-      <button class="btn-quiet" id="openAnnual" type="button" aria-label="年度衣橱报告" title="年度衣橱报告 · 可打印或存为 PDF">年报</button>
-      <button class="btn-quiet" id="openScan" type="button" aria-label="手机扫码传图" title="手机扫码传图 · 用手机拍照直接送入存档室">扫码传图</button>
+    <div class="head-more-wrap">
+      <button class="btn-quiet head-more" id="headMoreBtn" type="button" aria-expanded="false" aria-controls="headTools" aria-haspopup="true" aria-label="更多工具" title="更多工具 · 问衣橱 / 行囊 / 年报 / 扫码传图">更多 <span aria-hidden="true">▾</span></button>
+      <div class="head-tools" id="headTools">
+        <button class="btn-quiet" id="openAdvisor" type="button" aria-label="衣橱顾问" title="衣橱顾问 · 买前评估与本周搭配建议">问衣橱</button>
+        <button class="btn-quiet" id="openTrip" type="button" aria-label="旅行打包清单" title="旅行打包清单 · 按天数与气温从衣橱生成行囊">行囊</button>
+        <button class="btn-quiet" id="openAnnual" type="button" aria-label="年度衣橱报告" title="年度衣橱报告 · 可打印或存为 PDF">年报</button>
+        <button class="btn-quiet" id="openScan" type="button" aria-label="手机扫码传图" title="手机扫码传图 · 用手机拍照直接送入存档室">扫码传图</button>
+      </div>
     </div>
     <button class="icon-btn rem-bell" id="openReminders" type="button" aria-label="提醒" title="提醒">
       <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.6a4.3 4.3 0 0 0-4.3 4.3v3.1L4 12.6h12l-1.7-2.6V6.9A4.3 4.3 0 0 0 10 2.6Z" fill="none" stroke="currentColor" stroke-width="1"/><path d="M8.3 14.6a1.7 1.7 0 0 0 3.4 0" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg>
@@ -129,6 +131,8 @@
           <div class="ha ha-card slot-3"><span class="ha-tag">N° 04</span><img alt=""></div>
           <span class="stamp" id="heroStamp">已着 · 12.19</span>
         </div>
+      </div>
+      <button type="button" class="hero-down" id="heroToCollection">下看馆藏 <span id="heroColN">0</span> 件 <span aria-hidden="true">↓</span></button>
     </section>
 
     <section class="collection" id="collection" aria-label="馆藏">
@@ -150,6 +154,7 @@
         </div>
       </div>
       <div class="filter-note" id="filterNote"></div>
+      <div class="room-banner" id="roomBanner" hidden></div>
       <div class="wall" id="wall"></div>
       <footer class="stage-foot">
         <span id="footLeft">衣橱 · 私人衣帽间 / MAISON WARDROBE — 2026 冬</span>
@@ -660,6 +665,55 @@
       <button class="modal-x" type="button" data-close aria-label="关闭设置">×</button>
     </div>
     <div class="set-body">
+      <section class="set-sec" id="setProfileSec">
+        <div class="set-sec-head">
+          <h3>个人档案 <em>Profile</em></h3>
+          <p>称呼、体型与常用尺码，全部选填、只保存在本机 wardrobe.json。用于入藏时对照尺码、行囊厚度微调，以及让衣橱顾问在搭配时参考身高与冷暖偏好；不计算 BMI，不做身材评分，也不设目标。</p>
+        </div>
+        <div class="set-controls">
+          <div class="set-fields profile-fields">
+            <label class="fld"><span>称呼 NAME</span><input id="pfName" type="text" maxlength="12" placeholder="选填 · 仅本机使用" spellcheck="false" autocomplete="off"></label>
+            <label class="fld"><span>出生年份 BIRTH YEAR</span><input id="pfBirth" type="number" min="1900" max="2026" step="1" inputmode="numeric" placeholder="如 1992"></label>
+            <div class="fld fld-full"><span>性别 GENDER</span><div class="chips" id="pfGender" role="group" aria-label="性别">
+              <button type="button" class="chip" data-pfgender="female" aria-pressed="false">女</button>
+              <button type="button" class="chip" data-pfgender="male" aria-pressed="false">男</button>
+              <button type="button" class="chip" data-pfgender="nonbinary" aria-pressed="false">多元</button>
+              <button type="button" class="chip" data-pfgender="undisclosed" aria-pressed="false">不愿透露</button>
+            </div></div>
+            <label class="fld"><span>身高 HEIGHT (cm)</span><input id="pfHeight" type="number" min="120" max="230" step="1" inputmode="numeric" placeholder="如 168"></label>
+            <label class="fld"><span>体重 WEIGHT (kg)</span><input id="pfWeight" type="number" min="30" max="200" step="1" inputmode="numeric" placeholder="如 54"></label>
+            <label class="fld"><span>上装 TOP</span><input id="pfTop" type="text" maxlength="8" placeholder="如 M / 165/88A" spellcheck="false" autocomplete="off"></label>
+            <label class="fld"><span>下装 BOTTOM</span><input id="pfBottom" type="text" maxlength="8" placeholder="如 28 / S" spellcheck="false" autocomplete="off"></label>
+            <label class="fld"><span>连衣裙 DRESS</span><input id="pfDress" type="text" maxlength="8" placeholder="如 S / 38" spellcheck="false" autocomplete="off"></label>
+            <label class="fld"><span>鞋码 SHOE</span><input id="pfShoe" type="text" maxlength="8" placeholder="如 38 / 245" spellcheck="false" autocomplete="off"></label>
+          </div>
+          <details class="profile-more" id="pfMore">
+            <summary>更多 · 三围 / 肩宽 / 肤色季型 / 冷暖偏好 / 风格自述（选填）</summary>
+            <div class="set-fields profile-fields">
+              <label class="fld"><span>胸围 BUST (cm)</span><input id="pfBust" type="number" min="40" max="200" step="1" inputmode="numeric"></label>
+              <label class="fld"><span>腰围 WAIST (cm)</span><input id="pfWaist" type="number" min="40" max="200" step="1" inputmode="numeric"></label>
+              <label class="fld"><span>臀围 HIP (cm)</span><input id="pfHip" type="number" min="40" max="200" step="1" inputmode="numeric"></label>
+              <label class="fld"><span>肩宽 SHOULDER (cm)</span><input id="pfShoulder" type="number" min="30" max="80" step="1" inputmode="numeric"></label>
+              <div class="fld fld-full"><span>肤色季型 SKIN TONE</span><div class="chips" id="pfSkin" role="group" aria-label="肤色季型">
+                <button type="button" class="chip" data-pfskin="cool" aria-pressed="false">冷调</button>
+                <button type="button" class="chip" data-pfskin="warm" aria-pressed="false">暖调</button>
+                <button type="button" class="chip" data-pfskin="light" aria-pressed="false">浅调</button>
+                <button type="button" class="chip" data-pfskin="deep" aria-pressed="false">深调</button>
+              </div></div>
+              <div class="fld fld-full"><span>冷暖偏好 THERMO</span><div class="chips" id="pfThermo" role="group" aria-label="冷暖偏好">
+                <button type="button" class="chip" data-pfthermo="cold" aria-pressed="false">怕冷</button>
+                <button type="button" class="chip" data-pfthermo="normal" aria-pressed="false">正常</button>
+                <button type="button" class="chip" data-pfthermo="warm" aria-pressed="false">怕热</button>
+              </div></div>
+              <label class="fld fld-full"><span>风格自述 STYLE NOTE</span><input id="pfStyle" type="text" maxlength="60" placeholder="如：偏通勤，喜欢利落肩线，少穿高饱和色" spellcheck="false" autocomplete="off"></label>
+            </div>
+          </details>
+          <div class="profile-foot">
+            <p class="set-preview" id="setProfileHint">—</p>
+            <button type="button" class="btn-line" id="pfClear">清空档案</button>
+          </div>
+        </div>
+      </section>
       <section class="set-sec">
         <div class="set-sec-head">
           <h3>环境手记 <em>Climate</em></h3>
@@ -737,6 +791,14 @@
             </div>
           </div>
           <p class="set-preview" id="setAiHint">—</p>
+          <div class="set-row" id="setAiProfileRow">
+            <span class="set-lbl">顾问参考档案</span>
+            <div class="chips" id="setAiProfile" role="group" aria-label="顾问是否参考身体档案">
+              <button type="button" class="chip" data-aiprofile="on" aria-pressed="true">随提问发送 <em>ON</em></button>
+              <button type="button" class="chip" data-aiprofile="off" aria-pressed="false">不发送 <em>OFF</em></button>
+            </div>
+          </div>
+          <p class="set-preview" id="setAiProfileHint">—</p>
           <p class="set-preview" id="setAdvSummary">—</p>
           <p class="ai-key-note" id="setAiKeyHint">密钥只保存在本机 wardrobe.json，仅在请求时发送给你填写的接口，备份文件不含密钥。</p>
         </div>
@@ -1123,6 +1185,35 @@
       <button type="button" class="btn-line cine-btn" id="cinemaPlay" aria-pressed="true">暂停</button>
       <button type="button" class="btn-line cine-btn" id="cinemaNext">下一页 ›</button>
       <span class="cinema-hint">← → 切换 · 空格 播放 / 暂停 · Esc 退出</span>
+    </div>
+  </div>
+</div>
+
+<!-- ============ TAXONOMY MODAL · 陈列管理（v0.10.0） ============ -->
+<div class="modal" id="taxModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="taxTitle">
+  <div class="modal-panel tax-panel">
+    <div class="modal-bar">
+      <div class="modal-title" id="taxTitle">陈列管理 <em>Taxonomy</em></div>
+      <div class="steps" aria-hidden="true"><b>类别 · 展区</b><i>—</i><b class="hot">改名自动同步</b></div>
+      <button class="modal-x" type="button" data-close aria-label="关闭陈列管理">×</button>
+    </div>
+    <div class="tax-body">
+      <p class="tax-intro">名称改动会同步到全部藏品、愿望清单、行囊与筛选；<b>移除仍有藏品的类别或展区时，需先选一个迁移目标</b>。展区可补封面图与介绍文案，选中该展区时会展示在展墙上方。换季箱可改名，但不能移除。</p>
+      <section class="tax-sec">
+        <div class="tax-sec-head"><h3>衣物类别 <em>Categories</em></h3><span class="tax-count" id="taxCatCount">—</span></div>
+        <div class="tax-list" id="taxCatList"></div>
+        <button type="button" class="btn-line tax-add" data-tax-add="cat">＋ 新增类别</button>
+      </section>
+      <section class="tax-sec">
+        <div class="tax-sec-head"><h3>展区 <em>Rooms</em></h3><span class="tax-count" id="taxRoomCount">—</span></div>
+        <div class="tax-list" id="taxRoomList"></div>
+        <button type="button" class="btn-line tax-add" data-tax-add="room">＋ 新增展区</button>
+      </section>
+      <div class="tax-confirm" id="taxConfirm" role="alertdialog" aria-hidden="true" hidden></div>
+    </div>
+    <div class="modal-foot">
+      <div class="left" id="taxFootNote">改动即时保存到本机 wardrobe.json · 只影响本机档案</div>
+      <div class="right"><button type="button" class="btn-ink" data-close>完成</button></div>
     </div>
   </div>
 </div>

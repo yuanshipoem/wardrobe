@@ -7,7 +7,7 @@
 /* ================= 3. 运行时状态 ================= */
 let db = null;
 const mediaMap = Object.create(null); // 文件名 → dataURL（用户新增藏品成片）
-const state = { cat: CAT_FULL, room: ROOM_FULL, quick: null, q: '', sort: 'curated', selected: null, outfit: 0, appVersion: '0.9.0', aiBusy: false };
+const state = { cat: CAT_FULL, room: ROOM_FULL, quick: null, q: '', sort: 'curated', selected: null, outfit: 0, appVersion: '0.10.0', aiBusy: false };
 
 const getItem = id => (db ? db.items.find(i => i.id === id) : null);
 // 出藏（v0.2）：归档保留档案与日志，但不再出现在展厅、推荐、自定搭配与在藏统计中
@@ -36,7 +36,7 @@ const recordedLook = () => {
 };
 
 /* ================= 4. DOM 引用 ================= */
-const railEl = $('#rail'), catbarEl = $('#catbar'), stageEl = $('#stage'), wallEl = $('#wall');
+const railEl = $('#rail'), catbarEl = $('#catbar'), stageEl = $('#stage'), wallEl = $('#wall'), roomBannerEl = $('#roomBanner');
 const labelPanelEl = $('#labelPanel'), filterNoteEl = $('#filterNote'), colCountEl = $('#colCount');
 const searchEl = $('#search'), clearSearchEl = $('#clearSearch'), sortBtnEl = $('#sortBtn');
 const heroCopyEl = $('#heroCopy'), heroArtEl = $('#heroArt'), heroTitleEl = $('#heroTitle'), heroNoteEl = $('#heroNote'), heroPiecesEl = $('#heroPieces');
@@ -169,6 +169,119 @@ async function flushSave() {
 }
 window.addEventListener('beforeunload', () => { if (dirty && db) { try { api.saveDb(JSON.parse(JSON.stringify(db))); } catch (_) {} } });
 
+/* ---------- v0.10.0 陈列体系与个人档案：校验、旧数据补齐 ---------- */
+function normalizeTaxonomy() {
+  const raw = db.taxonomy && typeof db.taxonomy === 'object' && !Array.isArray(db.taxonomy) ? db.taxonomy : {};
+  const defaults = taxDefaults();
+  const normName = (v, kind) => String(v == null ? '' : v).trim().replace(/\s+/g, ' ').slice(0, kind === 'cat' ? TAX_CAT_NAME_MAX : TAX_ROOM_NAME_MAX);
+  const clean = (arr, fallback, kind) => {
+    const out = [];
+    const ids = new Set(), names = new Set();
+    const cap = kind === 'cat' ? TAX_MAX_CATS : TAX_MAX_ROOMS;
+    const take = (o, i) => {
+      if (out.length >= cap) return;
+      const name = normName(o.name, kind);
+      if (!name || TAX_RESERVED.includes(name) || names.has(name)) return;
+      let id = String(o.id || '').trim().slice(0, 40);
+      if (!id || ids.has(id)) {
+        id = `${kind}-x-${i}`;
+        let k = 0;
+        while (ids.has(id)) id = `${kind}-x-${i}-${++k}`;
+      }
+      ids.add(id); names.add(name);
+      if (kind === 'cat') {
+        out.push({ id, name, en: String(o.en || '').trim().slice(0, 24) });
+      } else {
+        const covRaw = String(o.cover || '').trim();
+        const cover = /^data:image\//i.test(covRaw) ? covRaw.slice(0, 2000000) : covRaw.slice(0, 120);
+        out.push({
+          id, name,
+          note: String(o.note || '').trim().slice(0, 16),
+          desc: String(o.desc || '').trim().replace(/\r\n?/g, '\n').slice(0, 160),
+          cover,
+          seasonal: !!o.seasonal
+        });
+      }
+    };
+    const rawList = Array.isArray(arr) ? arr : [];
+    rawList.forEach((o, i) => { if (o && typeof o === 'object' && !Array.isArray(o)) take(o, i); });
+    if (!out.length) fallback.slice(0, cap).forEach((o, i) => take(o, i));
+    return out;
+  };
+  const cats = clean(raw.cats, defaults.cats, 'cat');
+  const rooms = clean(raw.rooms, defaults.rooms, 'room');
+  // 换季箱全库唯一：只保留第一个 seasonal 标记；旧数据没有标记时认「换季箱」这个名字，仍没有则指定最后一项
+  let hasSeasonal = false;
+  rooms.forEach(r => { if (r.seasonal && !hasSeasonal) hasSeasonal = true; else r.seasonal = false; });
+  if (!hasSeasonal) {
+    const legacy = rooms.find(r => r.name === '换季箱') || rooms[rooms.length - 1];
+    if (legacy) legacy.seasonal = true;
+  }
+  // 旧数据 / 导入数据里的未知类别与展区：还能再加就补进清单，否则归到第一项，避免藏品「消失」
+  const catIds = new Set(cats.map(c => c.id));
+  const newCatId = i => { let id = `cat-x-${i}`; let k = 0; while (catIds.has(id)) id = `cat-x-${i}-${++k}`; catIds.add(id); return id; };
+  const roomIds = new Set(rooms.map(r => r.id));
+  const newRoomId = i => { let id = `room-x-${i}`; let k = 0; while (roomIds.has(id)) id = `room-x-${i}-${++k}`; roomIds.add(id); return id; };
+  const catNames = new Set(cats.map(c => c.name));
+  const roomNames = new Set(rooms.map(r => r.name));
+  db.items.forEach((it, i) => {
+    if (!it || typeof it !== 'object') return;
+    const nm = normName(it.cat, 'cat') || (catNames.has('上装') ? '上装' : cats[0].name);
+    if (!catNames.has(nm)) {
+      if (cats.length < TAX_MAX_CATS) { cats.push({ id: newCatId(i), name: nm, en: '' }); catNames.add(nm); }
+      it.cat = cats[0].name;
+    } else {
+      it.cat = nm;
+    }
+    const rm = normName(it.room, 'room');
+    if (!rm) {
+      it.room = rooms[0].name;
+    } else if (!roomNames.has(rm)) {
+      if (rooms.length < TAX_MAX_ROOMS) { rooms.push({ id: newRoomId(i), name: rm, note: '', desc: '', cover: '', seasonal: false }); roomNames.add(rm); }
+      it.room = roomNames.has(rm) ? rm : rooms[0].name;
+    } else {
+      it.room = rm;
+    }
+  });
+  (Array.isArray(db.wishlist) ? db.wishlist : []).forEach((w, i) => {
+    if (!w || typeof w !== 'object') return;
+    const nm = normName(w.cat, 'cat') || cats[0].name;
+    if (!catNames.has(nm)) {
+      if (cats.length < TAX_MAX_CATS) { cats.push({ id: newCatId('w' + i), name: nm, en: '' }); catNames.add(nm); }
+      w.cat = catNames.has(nm) ? nm : cats[0].name;
+    } else {
+      w.cat = nm;
+    }
+  });
+  db.taxonomy = { cats, rooms };
+  syncTaxonomyNames();
+}
+function normalizeProfile() {
+  const src = db.profile && typeof db.profile === 'object' && !Array.isArray(db.profile) ? db.profile : {};
+  const year = THIS_YEAR || new Date().getFullYear();
+  const numIn = (v, lo, hi) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= lo && n <= hi ? n : 0; };
+  const text = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  const oneOf = (v, list) => (typeof v === 'string' && list.includes(v)) ? v : '';
+  db.profile = {
+    name: text(src.name, 12),
+    gender: oneOf(src.gender, ['female', 'male', 'nonbinary', 'undisclosed']),
+    birthYear: numIn(src.birthYear, 1900, year),
+    heightCm: numIn(src.heightCm, 120, 230),
+    weightKg: numIn(src.weightKg, 30, 200),
+    topSize: text(src.topSize, 8),
+    bottomSize: text(src.bottomSize, 8),
+    dressSize: text(src.dressSize, 8),
+    shoeSize: text(src.shoeSize, 8),
+    bust: numIn(src.bust, 40, 200),
+    waist: numIn(src.waist, 40, 200),
+    hip: numIn(src.hip, 40, 200),
+    shoulder: numIn(src.shoulder, 30, 80),
+    skinTone: oneOf(src.skinTone, ['cool', 'warm', 'light', 'deep']),
+    thermo: oneOf(src.thermo, ['cold', 'normal', 'warm']),
+    styleNote: text(src.styleNote, 60)
+  };
+}
+
 function normalizeDb() {
   if (!db || typeof db !== 'object') throw new Error('衣橱数据为空');
   if (!Array.isArray(db.items)) db.items = [];
@@ -199,6 +312,11 @@ function normalizeDb() {
   if (s.ai.baseUrl == null) s.ai.baseUrl = '';
   if (s.ai.apiKey == null) s.ai.apiKey = '';
   if (s.ai.model == null) s.ai.model = 'gpt-4o-mini';
+  // 身体档案随顾问请求发送给模型（默认开启；关闭后顾问只收到衣橱摘要与核查事实）
+  if (s.ai.useProfile == null) s.ai.useProfile = true;
+  // v0.10.0：类别 / 展区 / 个人档案在其余字段之前校验，后续条目与愿望清单都引用归一后的 CATS / ROOMS
+  normalizeTaxonomy();
+  normalizeProfile();
   // 旅行打包清单（v0.6.2）：每个行程保存条件与逐件勾选状态
   if (!Array.isArray(s.trips)) s.trips = [];
   s.trips = s.trips
@@ -343,7 +461,7 @@ function normalizeDb() {
       id: String(w.id || ('w-' + i)),
       name: String(w.name).trim().slice(0, 18),
       brand: String(w.brand || '').trim().slice(0, 24),
-      cat: CATS.includes(w.cat) ? w.cat : '外套',
+      cat: CATS.includes(w.cat) ? w.cat : (CATS[0] || '外套'),
       price: Math.max(0, Math.round(Number(w.price) || 0)),
       scene: String(w.scene || '').slice(0, 24),
       reason: String(w.reason || '').slice(0, 40),

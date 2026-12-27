@@ -100,6 +100,31 @@ function advisorFriendlyError(err) {
   return raw ? `顾问请求失败：${raw.slice(0, 160)}` : '顾问请求失败，请稍后再试。';
 }
 
+/* ---------- 身体档案（v0.10.0）：仅在 AI 顾问启用且用户允许时随提问发送 ----------
+ * 只带与合身 / 保暖 / 配色相关的字段；称呼不上传，未填写或关闭开关时返回 null。 */
+function advisorProfilePayload() {
+  const ai = (db && db.settings && db.settings.ai) || {};
+  if (ai.useProfile === false) return null;
+  const p = (db && db.profile) || {};
+  const out = {};
+  if (p.gender && PROFILE_GENDER_LABEL[p.gender]) out.gender = PROFILE_GENDER_LABEL[p.gender];
+  if (p.birthYear > 0) out.birthYear = p.birthYear;
+  if (p.heightCm > 0) out.heightCm = p.heightCm;
+  if (p.weightKg > 0) out.weightKg = p.weightKg;
+  if (p.topSize) out.topSize = p.topSize;
+  if (p.bottomSize) out.bottomSize = p.bottomSize;
+  if (p.dressSize) out.dressSize = p.dressSize;
+  if (p.shoeSize) out.shoeSize = p.shoeSize;
+  if (p.bust > 0) out.bust = p.bust;
+  if (p.waist > 0) out.waist = p.waist;
+  if (p.hip > 0) out.hip = p.hip;
+  if (p.shoulder > 0) out.shoulder = p.shoulder;
+  if (p.skinTone && PROFILE_SKIN_LABEL[p.skinTone]) out.skinTone = PROFILE_SKIN_LABEL[p.skinTone];
+  if (p.thermo && PROFILE_THERMO_LABEL[p.thermo]) out.thermo = PROFILE_THERMO_LABEL[p.thermo];
+  if (p.styleNote) out.styleNote = p.styleNote;
+  return Object.keys(out).length ? out : null;
+}
+
 /* ---------- 商品描述解析（本地规则） ---------- */
 function advParseProduct(text) {
   const t = String(text || '').trim();
@@ -141,7 +166,7 @@ function advSummary(mode, parsed, refItem) {
   const list = inItems();
   const scored = list.map(it => {
     let score = 0;
-    const clean = washStateOf(it) === 'clean' && it.room !== '换季箱';
+    const clean = washStateOf(it) === 'clean' && !isSeasonalRoom(it.room);
     if (mode === 'buy' && parsed) {
       if (parsed.cat && it.cat === parsed.cat) score += 4;
       if (parsed.colorKey && COLOR_FAMILIES.some(f => f.key === parsed.colorKey && f.re.test(it.color || ''))) score += 2;
@@ -292,10 +317,10 @@ function advisorBuildContext(mode, text, opts) {
       : '本周还没有排任何一天，可先用「按天气排一周」', !plannedDates.length);
     local.planned = plannedDates.length;
     local.free = freeDates.length;
-    const cleanIn = list.filter(i => washStateOf(i) === 'clean' && i.room !== '换季箱');
+    const cleanIn = list.filter(i => washStateOf(i) === 'clean' && !isSeasonalRoom(i.room));
     const inCare = list.filter(i => needsCare(i)).length;
-    const inBox = list.filter(i => i.room === '换季箱').length;
-    push('pool', '可穿单品', `在藏 ${total} 件，其中可穿 ${cleanIn.length} 件（洗护中 ${inCare} 件、换季箱 ${inBox} 件已排除）`, false);
+    const inBox = list.filter(i => isSeasonalRoom(i.room)).length;
+    push('pool', '可穿单品', `在藏 ${total} 件，其中可穿 ${cleanIn.length} 件（洗护中 ${inCare} 件、${seasonalRoomName()} ${inBox} 件已排除）`, false);
     const stale = list.filter(i => !i.lastFull || daysSince(i.lastFull) > 90);
     push('unworn', '久未上身', stale.length
       ? `近 90 天没穿过 ${stale.length} 件：${stale.slice(0, 3).map(i => `「${i.name}」`).join('、')}${stale.length > 3 ? ' 等' : ''}`
@@ -527,18 +552,23 @@ function renderAdvisorSendInfo() {
   const ready = advisorAiReady();
   if (advisorStepsEl) advisorStepsEl.textContent = ready ? '本地核查 + AI 建议' : '本地核查 · 未配置 AI';
   if (!advisorSendInfoEl) return;
+  const prof = advisorProfilePayload();
   const head = ready
-    ? `已配置 AI · 本次会发送 ${s.items.length} 件摘要（约 ${s.chars.toLocaleString('zh-CN')} 字符）${s.truncated ? ` · 在藏 ${s.total} 件，已按相关性截断` : ''}`
+    ? `已配置 AI · 本次会发送 ${s.items.length} 件摘要（约 ${s.chars.toLocaleString('zh-CN')} 字符）${s.truncated ? ` · 在藏 ${s.total} 件，已按相关性截断` : ''}${prof ? ' · 附带身体档案' : ''}`
     : '尚未配置 AI · 只做本地核查，不发送任何内容';
-  advisorSendInfoEl.innerHTML = `<p class="adv-send-head">${esc(head)}</p><p class="adv-send-note">摘要只含编号、名称、品牌、类别、材质、颜色、季节、价格、穿着次数与最近穿着；不含照片、备注与密钥。${advisorState.image ? ' 商品图仅随本次 AI 请求发送，不保存。' : ''}</p>`;
+  const profNote = !ready ? '' : prof
+    ? ' 身体档案随本次请求发送（性别 / 身高 / 体重 / 尺码等，不含称呼），可在 设置 → 智能造型 关闭。'
+    : (db && db.settings && db.settings.ai && db.settings.ai.useProfile === false ? ' 身体档案已按设置关闭发送。' : '');
+  advisorSendInfoEl.innerHTML = `<p class="adv-send-head">${esc(head)}</p><p class="adv-send-note">摘要只含编号、名称、品牌、类别、材质、颜色、季节、价格、穿着次数与最近穿着；不含照片、备注与密钥。${profNote}${advisorState.image ? ' 商品图仅随本次 AI 请求发送，不保存。' : ''}</p>`;
 }
 // 设置页「智能造型」里的说明：当前会发多少件摘要
 function renderAdvisorSettingsInfo() {
   const el = $('#setAdvSummary');
   if (!el) return;
   const s = advSummary('chat', null, null);
+  const prof = advisorProfilePayload();
   el.textContent = s.total
-    ? `顾问摘要 · 在藏 ${s.total} 件，每次对话最多发送 ${ADV_MAX_ITEMS} 件：本次会发 ${s.items.length} 件（约 ${s.chars.toLocaleString('zh-CN')} 字符）。只含编号、名称、品牌、类别、材质、颜色、季节、价格、穿着次数与最近穿着，不上传照片与备注。`
+    ? `顾问摘要 · 在藏 ${s.total} 件，每次对话最多发送 ${ADV_MAX_ITEMS} 件：本次会发 ${s.items.length} 件（约 ${s.chars.toLocaleString('zh-CN')} 字符）${prof ? '，并附身体档案' : ''}。只含编号、名称、品牌、类别、材质、颜色、季节、价格、穿着次数与最近穿着，不上传照片与备注。`
     : '顾问摘要 · 暂无在藏品可发送。';
 }
 
@@ -658,6 +688,8 @@ async function advisorAsk(override) {
     parsed: ctx.parsed || null,
     mode
   };
+  const profilePayload = advisorProfilePayload();
+  if (profilePayload) payloadCtx.profile = profilePayload;
   try {
     const out = await api.aiAdvice({
       baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model,
@@ -705,7 +737,7 @@ function advisorSaveReply(msgId) {
     const ctx = m.ctx || advisorState.ctx || { parsed: {} };
     const p = ctx.parsed || {};
     const name = String(p.name || '顾问建议的单品').trim().slice(0, 18) || '顾问建议的单品';
-    const cat = CATS.includes(p.cat) ? p.cat : '外套';
+    const cat = CATS.includes(p.cat) ? p.cat : CATS[0];
     const dup = (db.wishlist || []).find(w => w.name === name);
     if (dup) {
       dup.advice = text.slice(0, 160);

@@ -42,7 +42,7 @@ function waitServer(port, timeoutMs = 8000) {
   });
 }
 
-/** 启动服务器 + 浏览器；返回 { page, errors, close } */
+/** 启动服务器 + 浏览器；返回 { page, errors, close }。opts.now 可固定页面时钟（ISO 字符串）用于与日期相关的断言 */
 async function open(opts = {}) {
   const server = spawn(process.execPath, [path.join(__dirname, 'serve.js')], {
     env: { ...process.env, PORT: String(PORT) },
@@ -67,6 +67,20 @@ async function open(opts = {}) {
     reducedMotion: opts.reducedMotion || 'reduce'
   });
   const page = await context.newPage();
+  if (opts.now) {
+    // 固定「今天」：只替换页面里的 Date，不动计时器 / rAF，避免样例数据的闲置天数随真实日期漂移
+    await page.addInitScript((iso) => {
+      const FIXED = new Date(iso).getTime();
+      const RealDate = Date;
+      class FixedDate extends RealDate {
+        constructor(...args) { if (args.length === 0) super(FIXED); else super(...args); }
+        static now() { return FIXED; }
+      }
+      FixedDate.parse = RealDate.parse;
+      FixedDate.UTC = RealDate.UTC;
+      window.Date = FixedDate;
+    }, opts.now);
+  }
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   // 天气等外部请求可能长时间挂起，测试只等首屏与数据装载完成，不依赖 networkidle

@@ -92,7 +92,7 @@ function renderArchOverview() {
     <div class="cbar-row"><span>${b.label}</span><span class="cbar-track"><i class="cbar-fill" style="width:${Math.round(b.n / maxBand * 100)}%"></i></span><span class="cbar-n">${pad(b.n)}</span></div>`).join('');
 
   const pal = list.map(it => `<i style="background:${esc(it.hex || '#ccc')}" title="${esc(it.color)} ${esc(it.hex || '')}"></i>`).join('');
-  const seasonCount = list.filter(i => i.room === '换季箱').length;
+  const seasonCount = list.filter(i => isSeasonalRoom(i.room)).length;
   const idle = list.filter(i => !i.wears || !i.lastFull || daysSince(i.lastFull) > 45);
   const washNames = washItems.length ? washItems.slice(0, 3).map(i => `「${esc(i.name)}」${washStateOf(i) === 'atCleaner' ? '（送洗中）' : '（待洗）'}`).join('、') + (washItems.length > 3 ? ` 等 ${washItems.length} 件` : '') : '';
   const topItem = top[0];
@@ -101,7 +101,7 @@ function renderArchOverview() {
 
   const notes = [
     `<div class="note"><b>01</b><p>${washItems.length ? `洗护中 — ${washNames}。可在「洗护」分区记录送洗日、预计取回与护理日志。` : '没有待养护的衣物，一切井然。'}</p></div>`,
-    `<div class="note"><b>02</b><p>换季箱里收着 <strong>${seasonCount} 件</strong>，当季在藏 <strong>${total - seasonCount} 件</strong>。换季时整箱搬动即可，不必一件件重新斟酌。</p></div>`,
+    `<div class="note"><b>02</b><p>${esc(seasonalRoomName())}里收着 <strong>${seasonCount} 件</strong>，当季在藏 <strong>${total - seasonCount} 件</strong>。换季时整箱搬动即可，不必一件件重新斟酌。</p></div>`,
     `<div class="note"><b>03</b><p>着装最多的是 <strong>「${esc(topItem ? topItem.name : '—')}」</strong>，已相伴出门 <strong>${topItem ? topItem.wears : 0} 次</strong>${topCpw ? `，折合单次着装成本约 <strong>${fmtPrice(topCpw)}</strong>` : ''}。它值得一个最顺手的位置。</p></div>`,
     `<div class="note"><b>04</b><p>${idle.length ? `${idleNames} 已逾 45 天未出门（或尚未穿过）。下次换季前，先穿一次，再决定去留。` : '所有藏品近 45 天内都出过门，衣橱流转得很好。'}</p></div>`
   ].join('');
@@ -170,7 +170,7 @@ function healthCardsHtml(h) {
   }
   return [
     healthCardHtml('衣橱利用率', 'Utilisation', h.util.pct, h.util.advice, `近 90 天穿过 ${h.util.recent} / ${h.total} 件`),
-    healthCardHtml('闲置率', 'Idle', h.idle.pct, h.idle.advice, `${h.idle.count} 件超 90 天未穿 · 不含换季箱`),
+    healthCardHtml('闲置率', 'Idle', h.idle.pct, h.idle.advice, `${h.idle.count} 件超 90 天未穿 · 不含${seasonalRoomName()}`),
     healthCardHtml('重复度', 'Overlap', h.dup.pct, h.dup.advice, `${h.dup.count} 件落在同类别同色系 3 件以上的组里`),
     healthCardHtml('洗护及时率', 'Care on time', h.care.pct, h.care.advice, `${h.care.delayed} 件待洗超 7 天或逾期未取`)
   ].join('');
@@ -483,7 +483,7 @@ function renderArchIntake() {
     </div>`;
   }).join('');
 
-  const wishCat = CATS.includes(archState.wishCat) ? archState.wishCat : '外套';
+  const wishCat = CATS.includes(archState.wishCat) ? archState.wishCat : CATS[0];
   archBodyEl.innerHTML = `
     <div class="intake-top">
       <div class="budget-grid">
@@ -535,7 +535,7 @@ function addWishFromForm() {
     id: 'w-' + Date.now() + '-' + Math.floor(Math.random() * 900 + 100),
     name,
     brand: $('#wishBrand', root).value.trim().slice(0, 24),
-    cat: CATS.includes(archState.wishCat) ? archState.wishCat : '外套',
+    cat: CATS.includes(archState.wishCat) ? archState.wishCat : CATS[0],
     price: Number.isFinite(priceRaw) && priceRaw > 0 ? Math.round(priceRaw) : 0,
     scene: $('#wishScene', root).value.trim().slice(0, 24),
     reason: $('#wishReason', root).value.trim().slice(0, 40),

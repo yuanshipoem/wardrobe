@@ -20,8 +20,116 @@ const setCutoutImportEl = $('#setCutoutImport'), setCutoutImportFileEl = $('#set
 const setArchiveExportEl = $('#setArchiveExport'), setArchiveListEl = $('#setArchiveList'), setArchiveCountEl = $('#setArchiveCount');
 const setAuditEl = $('#setAudit'), auditBoxEl = $('#auditBox');
 const setCheckUpdateEl = $('#setCheckUpdate'), aboutUpdateStateEl = $('#aboutUpdateState'), aboutReleaseLinkEl = $('#aboutReleaseLink');
-const setDraft = { tone: 'none', sort: 'curated', weatherAuto: true, aiEnabled: false, aiProvider: 'custom', autoBackup: true, budgetMonth: 0, budgetYear: 0, cutoutMode: 'auto', cutoutQuality: 'standard', theme: 'light' };
+const setDraft = { tone: 'none', sort: 'curated', weatherAuto: true, aiEnabled: false, aiProvider: 'custom', aiUseProfile: true, autoBackup: true, budgetMonth: 0, budgetYear: 0, cutoutMode: 'auto', cutoutQuality: 'standard', theme: 'light' };
 const setThemeEl = $('#setTheme'), setThemeHintEl = $('#setThemeHint');
+// v0.10.0 个人档案 / 顾问参考档案
+const setProfileHintEl = $('#setProfileHint'), setAiProfileEl = $('#setAiProfile'), setAiProfileHintEl = $('#setAiProfileHint');
+const pfChips = { gender: '', skinTone: '', thermo: '' };
+const PF_TEXT = [['#pfName', 'name'], ['#pfTop', 'topSize'], ['#pfBottom', 'bottomSize'], ['#pfDress', 'dressSize'], ['#pfShoe', 'shoeSize'], ['#pfStyle', 'styleNote']];
+const PF_NUM = [
+  ['#pfBirth', 'birthYear', 1900, 'Y', '出生年份'],
+  ['#pfHeight', 'heightCm', 120, 230, '身高'],
+  ['#pfWeight', 'weightKg', 30, 200, '体重'],
+  ['#pfBust', 'bust', 40, 200, '胸围'],
+  ['#pfWaist', 'waist', 40, 200, '腰围'],
+  ['#pfHip', 'hip', 40, 200, '臀围'],
+  ['#pfShoulder', 'shoulder', 30, 80, '肩宽']
+];
+
+/* ---- 个人档案（v0.10.0）：全部选填，只存本机；不计算 BMI、不做评分 ---- */
+function fillProfileForm(profile) {
+  const p = Object.assign({}, PROFILE_DEFAULT, profile || {});
+  pfChips.gender = p.gender || '';
+  pfChips.skinTone = p.skinTone || '';
+  pfChips.thermo = p.thermo || '';
+  $('#pfName').value = p.name || '';
+  const yearMax = THIS_YEAR || new Date().getFullYear();
+  $('#pfBirth').max = String(yearMax);
+  PF_NUM.forEach(([sel, key]) => { const el = $(sel); if (el) el.value = p[key] > 0 ? p[key] : ''; });
+  PF_TEXT.slice(1).forEach(([sel, key]) => { const el = $(sel); if (el) el.value = p[key] || ''; });
+  chipSet($('#pfGender'), 'data-pfgender', pfChips.gender);
+  chipSet($('#pfSkin'), 'data-pfskin', pfChips.skinTone);
+  chipSet($('#pfThermo'), 'data-pfthermo', pfChips.thermo);
+  renderProfileHint();
+}
+function readProfileForm() {
+  const year = THIS_YEAR || new Date().getFullYear();
+  const out = Object.assign({}, PROFILE_DEFAULT, { gender: pfChips.gender, skinTone: pfChips.skinTone, thermo: pfChips.thermo });
+  PF_TEXT.forEach(([sel, key]) => { const el = $(sel); out[key] = el ? el.value.trim().slice(0, key === 'name' ? 12 : key === 'styleNote' ? 60 : 8) : ''; });
+  for (const [sel, key, lo, hi, label] of PF_NUM) {
+    const el = $(sel);
+    const raw = el ? String(el.value || '').trim() : '';
+    if (raw === '') { out[key] = 0; continue; }
+    const n = Number(raw);
+    const max = key === 'birthYear' ? year : hi;
+    if (!Number.isFinite(n) || Math.round(n) !== n || n < lo || n > max) {
+      if (el) el.focus();
+      toast(`${label}请填 ${lo} – ${max} 之间的${key === 'birthYear' ? '年份' : '数字'}`);
+      return null;
+    }
+    out[key] = Math.round(n);
+  }
+  return normalizeProfileShape(out);
+}
+// 与 store.js 的归一化同口径（不依赖 db）：保证写入前字段范围、白名单与长度一致
+function normalizeProfileShape(src) {
+  const year = THIS_YEAR || new Date().getFullYear();
+  const numIn = (v, lo, hi) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= lo && n <= hi ? n : 0; };
+  const text = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  const oneOf = (v, list) => (typeof v === 'string' && list.includes(v)) ? v : '';
+  return {
+    name: text(src.name, 12),
+    gender: oneOf(src.gender, ['female', 'male', 'nonbinary', 'undisclosed']),
+    birthYear: numIn(src.birthYear, 1900, year),
+    heightCm: numIn(src.heightCm, 120, 230),
+    weightKg: numIn(src.weightKg, 30, 200),
+    topSize: text(src.topSize, 8),
+    bottomSize: text(src.bottomSize, 8),
+    dressSize: text(src.dressSize, 8),
+    shoeSize: text(src.shoeSize, 8),
+    bust: numIn(src.bust, 40, 200),
+    waist: numIn(src.waist, 40, 200),
+    hip: numIn(src.hip, 40, 200),
+    shoulder: numIn(src.shoulder, 30, 80),
+    skinTone: oneOf(src.skinTone, ['cool', 'warm', 'light', 'deep']),
+    thermo: oneOf(src.thermo, ['cold', 'normal', 'warm']),
+    styleNote: text(src.styleNote, 60)
+  };
+}
+function profileFilledCount(p) {
+  if (!p) return 0;
+  const keys = ['gender', 'birthYear', 'heightCm', 'weightKg', 'topSize', 'bottomSize', 'dressSize', 'shoeSize', 'bust', 'waist', 'hip', 'shoulder', 'skinTone', 'thermo', 'styleNote'];
+  return keys.filter(k => p[k] !== '' && p[k] !== 0 && p[k] != null).length;
+}
+function renderProfileHint() {
+  if (!setProfileHintEl) return;
+  const parts = [];
+  if (pfChips.gender) parts.push(PROFILE_GENDER_LABEL[pfChips.gender] || '');
+  const h = $('#pfHeight').value.trim(), w = $('#pfWeight').value.trim();
+  if (h) parts.push(`${h} cm`);
+  if (w) parts.push(`${w} kg`);
+  const top = $('#pfTop').value.trim(), bottom = $('#pfBottom').value.trim(), shoe = $('#pfShoe').value.trim();
+  if (top) parts.push(`上装 ${top}`);
+  if (bottom) parts.push(`下装 ${bottom}`);
+  if (shoe) parts.push(`鞋 ${shoe}`);
+  if (!parts.length) {
+    setProfileHintEl.textContent = '尚未填写任何档案 · 全部选填，可随时清空；不填不影响任何功能。';
+    return;
+  }
+  const extra = [pfChips.skinTone ? PROFILE_SKIN_LABEL[pfChips.skinTone] : '', pfChips.thermo ? PROFILE_THERMO_LABEL[pfChips.thermo] : '', $('#pfStyle').value.trim() ? '有风格自述' : ''].filter(Boolean);
+  setProfileHintEl.textContent = `将保存：${parts.filter(Boolean).join(' · ')}${extra.length ? ' · ' + extra.join(' · ') : ''}（点「保存设置」生效）`;
+}
+function syncAiProfileHint() {
+  if (!setAiProfileHintEl) return;
+  const n = profileFilledCount(db.profile);
+  if (setDraft.aiUseProfile === false) {
+    setAiProfileHintEl.textContent = '顾问参考档案已关闭：向衣橱顾问提问时只发送衣橱摘要与本地核查事实，不附带任何身体档案。';
+    return;
+  }
+  setAiProfileHintEl.textContent = n
+    ? `顾问参考档案已开启：向衣橱顾问提问时会附带已填写的 ${n} 项身体档案（性别 / 身高 / 体重 / 尺码 / 三围 / 肤色 / 冷暖偏好 / 风格自述），称呼不上传；保存后作为默认。`
+    : '已允许发送身体档案，但「个人档案」尚未填写任何字段；填写后向衣橱顾问提问时会随摘要一起发送。';
+}
 
 /* ---- 智能造型：第三方接口预设（baseUrl / model 只是默认值，保存后仍可手改） ---- */
 const AI_PRESETS = {
@@ -315,9 +423,15 @@ function openSettings() {
   renderUpdateState();
   if (typeof renderRecutSummary === 'function') { renderRecutSummary(); renderRecutBox(); }
   if (typeof renderAdvisorSettingsInfo === 'function') renderAdvisorSettingsInfo();
+  setDraft.aiUseProfile = !(s.ai && s.ai.useProfile === false);
+  if (setAiProfileEl) chipSet(setAiProfileEl, 'data-aiprofile', setDraft.aiUseProfile ? 'on' : 'off');
+  syncAiProfileHint();
+  fillProfileForm(db.profile);
   openModal(setModal);
 }
 function saveSettings() {
+  const profile = readProfileForm();
+  if (!profile) return;
   const city = setCityEl.value.trim().slice(0, 12);
   if (!city) { setCityEl.focus(); toast('给环境手记填一个城市'); return; }
   const temp = parseFloat(setTempEl.value), feels = parseFloat(setFeelsEl.value);
@@ -348,10 +462,12 @@ function saveSettings() {
   ai.provider = baseVal ? inferAiProvider(baseVal) : chosenProv;
   ai.baseUrl = baseVal;
   ai.model = setAiModelEl.value.trim().slice(0, 80) || 'gpt-4o-mini';
+  ai.useProfile = setDraft.aiUseProfile !== false;
   const keyVal = setAiKeyEl.value.trim();
   if (keyVal) ai.apiKey = keyVal;
   if (setDraft.aiEnabled && !ai.baseUrl) { setAiBaseEl.focus(); toast('启用 AI 推荐前请填写接口地址'); return; }
   s.prefs = { tone: setDraft.tone, sort: setDraft.sort };
+  db.profile = profile;
   state.sort = setDraft.sort;
   sortBtnEl.textContent = SORT_LABEL[state.sort];
   saveDb();
@@ -1068,6 +1184,40 @@ if (setCutoutImportFileEl) setCutoutImportFileEl.addEventListener('change', () =
   cutoutImportFile(file, cutoutImportTarget);
   cutoutImportTarget = '';
   setCutoutImportFileEl.value = '';
+});
+
+/* 个人档案（v0.10.0）：芯片点选 / 实时摘要 / 清空 */
+if ($('#pfGender')) $('#pfGender').addEventListener('click', e => {
+  const b = e.target.closest('[data-pfgender]'); if (!b) return;
+  pfChips.gender = pfChips.gender === b.dataset.pfgender ? '' : b.dataset.pfgender;
+  chipSet($('#pfGender'), 'data-pfgender', pfChips.gender);
+  renderProfileHint();
+});
+if ($('#pfSkin')) $('#pfSkin').addEventListener('click', e => {
+  const b = e.target.closest('[data-pfskin]'); if (!b) return;
+  pfChips.skinTone = pfChips.skinTone === b.dataset.pfskin ? '' : b.dataset.pfskin;
+  chipSet($('#pfSkin'), 'data-pfskin', pfChips.skinTone);
+  renderProfileHint();
+});
+if ($('#pfThermo')) $('#pfThermo').addEventListener('click', e => {
+  const b = e.target.closest('[data-pfthermo]'); if (!b) return;
+  pfChips.thermo = pfChips.thermo === b.dataset.pfthermo ? '' : b.dataset.pfthermo;
+  chipSet($('#pfThermo'), 'data-pfthermo', pfChips.thermo);
+  renderProfileHint();
+});
+PF_TEXT.concat(PF_NUM).forEach(([sel]) => {
+  const el = $(sel);
+  if (el) { el.addEventListener('input', renderProfileHint); el.addEventListener('change', renderProfileHint); }
+});
+if ($('#pfClear')) $('#pfClear').addEventListener('click', () => {
+  fillProfileForm(PROFILE_DEFAULT);
+  toast('已清空档案表单 · 点「保存设置」后生效');
+});
+if (setAiProfileEl) setAiProfileEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-aiprofile]'); if (!b) return;
+  setDraft.aiUseProfile = b.dataset.aiprofile === 'on';
+  chipSet(setAiProfileEl, 'data-aiprofile', setDraft.aiUseProfile ? 'on' : 'off');
+  syncAiProfileHint();
 });
 
 /* 外观主题选择（v0.9.0 P2-3）：保存后由 saveSettings 应用并持久化 */

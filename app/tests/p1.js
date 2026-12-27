@@ -31,20 +31,21 @@ const { open } = require('./harness');
     check('首屏可见馆藏卡片 ≥ 1', geo.inside >= 1, geo);
     check('首屏至少一列卡片图片完整可见', geo.fullCols >= 1, geo);
 
-    // 2. 导航语义：“今日着装”回顶部不换套；“展厅”滚到馆藏墙；滚动时高亮跟随
-    const before = await page.evaluate(() => ({ outfit: window.__wardrobe.state.outfit, sort: window.__wardrobe.state.sort }));
-    await page.locator('.nav-btn[data-nav="look"]').click();
-    await page.waitForTimeout(520);
-    const look = await page.evaluate(() => ({
-      outfit: window.__wardrobe.state.outfit,
-      scroll: Math.round(document.querySelector('#stage').scrollTop),
+    // 2. 单入口导航（v0.10.0）：顶部仅有「衣橱 / 存档室 / 档案馆」；衣橱始终高亮；
+    //    「下看馆藏」滚到展墙、点「衣橱」回顶部，均不换套、不触发 AI，滚动不再切换高亮
+    const navShape = await page.evaluate(() => ({
+      items: [...document.querySelectorAll('.nav-btn')].map(b => ({ nav: b.dataset.nav, text: b.textContent.trim() })),
       active: (document.querySelector('.nav-btn.is-active') || {}).dataset.nav,
-      busy: window.__wardrobe.state.aiBusy
+      lookGone: !document.querySelector('.nav-btn[data-nav="look"]'),
+      down: document.querySelector('#heroToCollection')?.textContent.replace(/\s+/g, ' ').trim() || '',
+      downN: Number(document.querySelector('#heroColN')?.textContent || -1),
+      inN: inItems().length
     }));
-    check('点「今日着装」不换套、不触发 AI', look.outfit === before.outfit && !look.busy, { before, look });
-    check('点「今日着装」回到顶部并高亮自己', look.scroll === 0 && look.active === 'look', look);
+    check('顶部导航合并为单入口：衣橱 / 存档室 / 档案馆，默认高亮衣橱', navShape.items.length === 3 && navShape.items.map(x => x.text).join('/') === '衣橱/存档室/档案馆' && navShape.active === 'hall' && navShape.lookGone, navShape);
+    check('首屏底部「下看馆藏」文字链显示在藏件数', /下看馆藏\s*\d+\s*件/.test(navShape.down) && navShape.downN === navShape.inN, navShape);
 
-    await page.locator('.nav-btn[data-nav="hall"]').click();
+    const before = await page.evaluate(() => ({ outfit: window.__wardrobe.state.outfit, sort: window.__wardrobe.state.sort }));
+    await page.locator('#heroToCollection').click();
     await page.waitForTimeout(900);
     const hall = await page.evaluate(() => {
       const st = document.querySelector('#stage');
@@ -52,16 +53,26 @@ const { open } = require('./harness');
         active: (document.querySelector('.nav-btn.is-active') || {}).dataset.nav,
         scroll: Math.round(st.scrollTop),
         delta: Math.round(document.querySelector('#collection').getBoundingClientRect().top - st.getBoundingClientRect().top),
-        outfit: window.__wardrobe.state.outfit
+        outfit: window.__wardrobe.state.outfit,
+        busy: window.__wardrobe.state.aiBusy
       };
     });
-    check('点「展厅」滚到馆藏墙并高亮', hall.active === 'hall' && hall.scroll > 200 && Math.abs(hall.delta - 12) < 10, hall);
-    check('点「展厅」不换套', hall.outfit === before.outfit, hall);
+    check('点「下看馆藏」滚到馆藏墙并保持「衣橱」高亮，不换套', hall.active === 'hall' && hall.scroll > 200 && Math.abs(hall.delta - 12) < 10 && hall.outfit === before.outfit && !hall.busy, hall);
 
-    await page.evaluate(() => { const st = document.querySelector('#stage'); st.scrollTo({ top: 0, behavior: 'auto' }); });
+    await page.locator('.nav-btn[data-nav="hall"]').click();
+    await page.waitForTimeout(900);
+    const top = await page.evaluate(() => ({
+      active: (document.querySelector('.nav-btn.is-active') || {}).dataset.nav,
+      scroll: Math.round(document.querySelector('#stage').scrollTop),
+      outfit: window.__wardrobe.state.outfit,
+      busy: window.__wardrobe.state.aiBusy
+    }));
+    check('点「衣橱」回到顶部、保持高亮且不换套不触发 AI', top.active === 'hall' && top.scroll === 0 && top.outfit === before.outfit && !top.busy, top);
+
+    await page.evaluate(() => { const st = document.querySelector('#stage'); st.scrollTo({ top: 400, behavior: 'auto' }); });
     await page.waitForTimeout(320);
-    const backTop = await page.evaluate(() => (document.querySelector('.nav-btn.is-active') || {}).dataset.nav);
-    check('滚回顶部后高亮跟随回「今日着装」', backTop === 'look', backTop);
+    const scrolled = await page.evaluate(() => (document.querySelector('.nav-btn.is-active') || {}).dataset.nav);
+    check('滚动展墙后导航高亮仍固定在「衣橱」', scrolled === 'hall', scrolled);
 
     // 3. 跨天：日期基准刷新并重绘 hero / 今日已着状态
     const roll = await page.evaluate(() => {

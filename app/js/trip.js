@@ -75,7 +75,7 @@ function tripSuggestQuota(t) {
 function suggestTripItems(t) {
   if (!t || !db) return [];
   const band = tripBand(t.temp), quota = tripSuggestQuota(t);
-  const avail = inItems().filter(it => washStateOf(it) === 'clean' && it.room !== '换季箱');
+  const avail = inItems().filter(it => washStateOf(it) === 'clean' && !isSeasonalRoom(it.room));
   // 优先保留已装或未装的现有选择，避免重算把用户手工调整覆盖掉
   const keep = new Map((t.items || []).filter(x => !x.custom && x.id).map(x => [x.id, x]));
   const picked = [];
@@ -213,7 +213,7 @@ function renderTripModal() {
 
 function renderTripPicker(t) {
   const chosen = new Set((t.items || []).map(x => x.id));
-  const list = inItems().filter(it => washStateOf(it) === 'clean' && it.room !== '换季箱');
+  const list = inItems().filter(it => washStateOf(it) === 'clean' && !isSeasonalRoom(it.room));
   const cats = [CAT_FULL, ...CATS];
   const shown = tripPickCat === CAT_FULL ? list : list.filter(it => it.cat === tripPickCat);
   const cells = shown.map(it => `<button type="button" class="tp-pick${chosen.has(it.id) ? ' is-active' : ''}" data-trip-pick="${esc(it.id)}" aria-pressed="${chosen.has(it.id)}">

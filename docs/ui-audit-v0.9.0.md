@@ -407,4 +407,31 @@
 
 **验证**：`cd app && npm test` 24 套件全绿（含静态自检）；`tests/a11y.js` 全量通过（可见文字对比度全部 AA、无 `<10px`、弹窗可滚动区控件不裁切、四档窄窗无重叠）；`tests/p17.js` 新增第 8 节 10 项 P1/P2 回归（总 62 项）；Rust 未改动（`cargo test --lib` 70/70、`cargo clippy --all-targets -- -D warnings` 无警告）；`tests/harness.js` 新增 `clickTool(page, sel)`，`a11y / p10 / p11 / p12 / p15 / screenshot` 统一经「更多 ▾」打开低频工具；`p2.js` 390px 控件 ≥44px 保持通过；另以同一对比度扫描器抽检夜览主题下首页 / 设置 / 图录，文字全部达 AA。按压反馈改用独立 `translate`，避免覆盖灯箱箭头等既有 `transform` 定位（`v03` 灯箱回归已恢复）。
 
-**仍待人工**：夜览主题与高对比度在真实 Windows WebView2 下的观感 / 对比度抽检、履历卡 A4 实际打印分页与黑白打印可读性、触屏滑动手势与安全区在真机上的手感；所有版本改动仍未提交 / 未推送 / 未打包。
+**仍待人工**：夜览主题与高对比度在真实 Windows WebView2 下的观感 / 对比度抽检、履历卡 A4 在真实打印机上的黑白可读性、触屏滑动手势与安全区在真机上的手感。v0.9.0 已于 2026-12-26 打包发布；此后打磨批改动已随 v0.10.0 发布（2026-12-27）。
+
+
+---
+
+## 打磨批（2026-12-26，v0.9.0 发布后）
+
+| 条目 | 修复方式 | 涉及文件 |
+|---|---|---|
+| 色板角色化 | `--am` 并入 `--bronze`（删 `--am`，夜览不再单列）；警示态（`.lab-meta.warn` / `.lab-meta-acts` / `.src-tag.is-warn` / `.is-uncertain`）边、字、底纹统一走 `--bronze`；`:root` 写明 `--ink / --ivory / --bronze / --bordeaux / --taupe / --taupe-d` 各自唯一职责 | `styles.css` §1 及警示规则 |
+| 小号拉丁数字 | ≤15px 的数据类拉丁数字（计数 / 编号 / 价格 / 日期 / 页码 / 百分比 / 版本 / 读数，共 38 条规则）统一 `--f-sans`（Archivo）500 + `tabular-nums`、去斜体；`<i>` 元素（`.chip-n` / `.j-pick i`）补 `font-style: normal` 抵消 UA 斜体；Cormorant 只保留 ≥16px 展示数字与斜体英文题注，按钮箭头 / 关闭 × / 拖柄等符号不动 | `styles.css` §1 注释 + 各规则 |
+| 中文排版 | `body` 增 `line-break: strict`（行首行尾禁则）与 `text-wrap: pretty`（标题仍由 `balance` 覆盖） | `styles.css` §1 |
+| 中西混排间距 | 全量核对渲染文案（15 个界面状态的文本节点）与 `title / aria-label / placeholder / alt`：中文与拉丁 / 数字之间均已留空格（`T恤` 借词除外），无需改文案；以 p17 第 9 节回归锁住 | `tests/p17.js` §9 |
+| 履历卡打印页脚 | `syncCardPrintFoot()` 注入 `@page provenance-card` 的 margin boxes：左下「MAISON WARDROBE · 藏品履历」、右下「YYYY.MM.DD · 当前页 / 总页」（`counter(page)` / `counter(pages)`，日期取 `TODAY_ISO`）；`.ac-sheet{page:provenance-card}` 仅在打印履历卡时生效 | `js/card.js`、`styles.css` §25-7 |
+| 打印作用域修复 | 修复发布前既有缺陷：年报打印块未加作用域（`.modal:not(#annualModal)` 等全局生效）会把履历卡 / 行囊一起隐藏；`#cardModal` 打印时未重置 `overflow` 导致超长内容裁切无法跨页。现年报打印挂 `body.printing-annual`（`afterprint` 清理），年报 / 行囊隐藏规则全部收窄到各自 `body.printing-*`；履历卡打印重置 `overflow: visible`，允许 `.ac-grid` / `.ac-sec` 跨页；PDF 实测 1 页 `1 / 1`、长注记 2 页 `1 / 2` 与 `2 / 2` | `styles.css` §14 / §15 / §25-7、`js/report.js`、`js/card.js` |
+
+**验证**：前端 `npm test` 25 套件全绿；`tests/p17.js` 新增第 9 节 7 项回归（总 69 项）；用 Chromium 打印管线生成履历卡（普通 1 页 / 长注记 2 页）、年报（3 页）、行囊、清单四份 PDF，抽取文本核对页脚与分页；Rust 未改动。本轮不改数据结构、不改 Rust；v0.9.0 已发布，本轮打磨批改动已并入 v0.10.0 发布（2026-12-27）。
+
+---
+
+## 后续体验问题修复（v0.10.0 发布批，2026-12-27）
+
+| 问题 | 处理 | 涉及文件 |
+|---|---|---|
+| 无法自定义编辑展区信息及衣物类型 | 新增陈列管理弹窗（`#taxModal`）：类别 / 展区改名、排序、增删、迁移；展区可维护备注、介绍文案与封面图；换季箱改 `seasonal` 标记 | `js/taxonomy.js`（新）、`js/core.js`、`js/store.js`、`js/gallery.js`、`index.html`、`styles.css`、`tests/p18.js` |
+| 「馆藏」与「今日着装」入口重复 | 导航合并为「衣橱 / 存档室 / 档案馆」单入口，「衣橱」恒亮；首屏「下看馆藏 N 件」直达展墙；点「衣橱」/ 品牌回顶部 | `index.html`、`app.js`、`styles.css`、`tests/p1.js`、`tests/smoke.js`、`tests/p17.js` |
+| 顶部「更多」下拉框位置不对 | 菜单改为相对按钮定位：宽屏右缘贴齐、≤820px 左缘贴齐且不溢出视口 | `index.html`、`styles.css`、`tests/p17.js` |
+| 需要记录身高体重等身体信息并随顾问请求发送 | 设置页「个人档案」表单写入 `db.profile`；`settings.ai.useProfile` 默认开启，`advisorAsk` 的 `context.profile` 附带去掉称呼的档案；前后端系统提示词新增档案使用规则 5 | `settings.js`、`advisor.js`、`core.js`、`runtime.js`、`src-tauri/src/lib.rs`、`index.html`、`styles.css`、`tests/p18.js` |

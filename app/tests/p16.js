@@ -10,7 +10,7 @@
 const { open } = require('./harness');
 
 (async () => {
-  const { page, errors, close } = await open();
+  const { page, errors, close } = await open({ now: '2026-12-19T10:00:00+08:00' });
   let failed = 0;
   const check = (name, cond, extra) => {
     if (cond) console.log(`  ✓ ${name}`);

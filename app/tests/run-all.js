@@ -32,6 +32,7 @@ const suites = [
   { file: 'p15.js', needsBrowser: true, port: 8791 },
   { file: 'p16.js', needsBrowser: true, port: 8792 },
   { file: 'p17.js', needsBrowser: true, port: 8793 },
+  { file: 'p18.js', needsBrowser: true, port: 8795 },
   { file: 'anim.js', needsBrowser: true, port: 8794 }
 ];
 let failed = 0;

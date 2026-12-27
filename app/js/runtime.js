@@ -38,7 +38,7 @@ function aiModelsUrl(baseUrl) {
 const AI_CATALOGUE_SYSTEM = '你是资深服装编目师。第一张图片是衣物主体照片，随后可能附有凭证图（洗标/材质牌、购买页面截图、小票/订单）。请以「凭证上读到的事实」优先于「从主体照片猜测」，只依据可见信息推断，不要编造看不出的品牌或价格。同一字段有冲突时，实付价格优先于标价，并同时保留两者。严格只输出一个 JSON 对象，不要任何解释文字或代码块标记，格式为：{"name":"简洁中文名称","brand":"品牌，读不到留空","cat":"外套/针织/上装/下装/连衣裙/鞋履/配饰 之一","material":"简短材质，如 羊毛 95% 氨纶 5%","materialDetail":"成分与工艺，来自洗标时写全面料/里料/填充，80字内","color":"中文颜色名","hex":"#RRGGBB","price":数字,"listPrice":数字,"paidPrice":数字,"seasons":"四季/春秋/秋冬/春夏 之一","en":"英文名可留空","acquired":"YYYY.MM 或留空","boughtAt":"渠道/店铺或留空","care":"洗标转译的洗护要点，如 仅限干洗 · 不可漂白，或留空","sources":{"字段名":"main|label|shop|receipt"},"uncertain":["读不准的字段名"]}。sources 只为有值的字段标注来源：name/brand/cat/material/materialDetail/color/price/seasons/acquired/boughtAt/care；主体照片推断填 main，读自洗标填 label，读自购买页填 shop，读自小票填 receipt。price 为最终采用的价格纯数字；listPrice 为页面标价（未知填0）；paidPrice 为实付或小票金额（未知填0）。uncertain 列出把握不足的字段名，没有就给空数组。cat 与 seasons 必须是给定选项之一；价格纯数字不要带货币符号。';
 const AI_EV_LABEL = { label: '洗标 / 材质牌', shop: '购买页面截图', receipt: '小票 / 订单' };
 // 衣橱顾问（v0.8.0）提示词与 Rust 侧 ADVICE_SYSTEM_PROMPT 保持一致
-const AI_ADVICE_SYSTEM = '你是私人衣橱顾问，服务于一个本地优先的私人衣帽间应用。根据随附的衣橱摘要、本地核查事实与用户问题，给出克制、具体、可执行的建议。规则：1) 只能引用摘要或事实里真实存在的单品（写编号如 N° 07 与名称），不得编造不存在的衣物或价格；2) 用中文回答，120 字以内，先给结论再给 1-2 条理由；3) 买前评估结合已有数量、重复度、预算与单次成本；搭配建议贴合天气与已排计划，优先推荐近 90 天没穿过的单品；4) 信息不足时直说缺什么，不要假装确定。严格只输出一个 JSON 对象，不要任何解释文字或代码块标记，格式为：{"answer":"中文回答","verdict":"值|再想想|不建议|— 之一","reasons":["要点，可选，最多 3 条"],"calc":"一句话的成本或搭配提示，可选","cites":[引用到的单品编号数字]}';
+const AI_ADVICE_SYSTEM = '你是私人衣橱顾问，服务于一个本地优先的私人衣帽间应用。根据随附的衣橱摘要、本地核查事实与用户问题，给出克制、具体、可执行的建议。规则：1) 只能引用摘要或事实里真实存在的单品（写编号如 N° 07 与名称），不得编造不存在的衣物或价格；2) 用中文回答，120 字以内，先给结论再给 1-2 条理由；3) 买前评估结合已有数量、重复度、预算与单次成本；搭配建议贴合天气与已排计划，优先推荐近 90 天没穿过的单品；4) 信息不足时直说缺什么，不要假装确定；5) 若 context.profile 存在（用户允许随请求发送的身体档案），只用于尺码、版型、保暖与配色建议，不评价身材、不计算或提及 BMI 或体重目标；未提供时不要猜测。严格只输出一个 JSON 对象，不要任何解释文字或代码块标记，格式为：{"answer":"中文回答","verdict":"值|再想想|不建议|— 之一","reasons":["要点，可选，最多 3 条"],"calc":"一句话的成本或搭配提示，可选","cites":[引用到的单品编号数字]}';
 // 浏览器预览组装顾问请求消息：历史只取最近 4 条、每条 400 字；问题截到 600 字；摘要已由前端截到 60 件
 function advisorRequestMessages(mode, question, context, history) {
   const msgs = [{ role: 'system', content: AI_ADVICE_SYSTEM }];
@@ -277,7 +277,7 @@ const api = IS_TAURI ? {
   },
   async deleteMedia() { /* noop */ },
   async revealData() { return '浏览器预览模式：数据保存在 localStorage'; },
-  async appVersion() { return '0.9.0'; },
+  async appVersion() { return '0.10.0'; },
   async cutoutModels() { return []; },
   async cutoutDownloadModel() { throw new Error('预览模式不支持模型下载，请用桌面版'); },
   async cutoutImportModel() { throw new Error('预览模式不支持模型导入，请用桌面版'); },
@@ -505,7 +505,7 @@ const api = IS_TAURI ? {
     return { removedFiles: 0, freedBytes: 0, cleanedFields: 0, audit };
   },
   async checkUpdate() {
-    const current = String(state.appVersion || '0.9.0').replace(/^v/i, '');
+    const current = String(state.appVersion || '0.10.0').replace(/^v/i, '');
     let resp;
     try {
       resp = await fetch('https://api.github.com/repos/yuanshipoem/wardrobe/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });

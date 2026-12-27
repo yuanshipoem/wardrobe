@@ -37,11 +37,77 @@ async function previewAverageColor(dataUrl) {
   } catch (_) { return fallback; }
 }
 
-const CATS = ['外套', '针织', '上装', '下装', '连衣裙', '鞋履', '配饰'];
-const ROOMS = ['主卧 · 挂杆 A', '主卧 · 叠放层', '玄关', '换季箱'];
 const SEASONS = ['秋冬', '春秋', '四季'];
 const CAT_FULL = '全部';
 const ROOM_FULL = '全部展区';
+
+/* ================= 0a. 可自定义的陈列体系（v0.10.0） ================= */
+// 类别与展区由用户在「陈列管理」里维护，随 wardrobe.json 一起保存 / 备份。
+// CATS / ROOMS 保留为「当前名称列表」，由 syncTaxonomyNames() 原地同步，筛选与统计继续按名称读写；
+// 展区以 seasonal 标记换季箱（可改名、不可删除、全库唯一），不再依赖「换季箱」这个字面量。
+const TAX_MAX_CATS = 12;
+const TAX_MAX_ROOMS = 12;
+const TAX_CAT_NAME_MAX = 8;
+const TAX_ROOM_NAME_MAX = 14;
+const TAX_RESERVED = [CAT_FULL, ROOM_FULL];
+const TAXONOMY_DEFAULTS = {
+  cats: [
+    { id: 'cat_coat', name: '外套', en: 'Outerwear' },
+    { id: 'cat_knit', name: '针织', en: 'Knitwear' },
+    { id: 'cat_top', name: '上装', en: 'Tops' },
+    { id: 'cat_bottom', name: '下装', en: 'Bottoms' },
+    { id: 'cat_dress', name: '连衣裙', en: 'Dresses' },
+    { id: 'cat_shoes', name: '鞋履', en: 'Shoes' },
+    { id: 'cat_acc', name: '配饰', en: 'Accessories' }
+  ],
+  rooms: [
+    { id: 'room_rail', name: '主卧 · 挂杆 A', note: '当季常穿', desc: '当季最常取用的外套与衬衫，按长短与色系从左到右排开，出门第一眼就能拿到。', cover: '', seasonal: false },
+    { id: 'room_shelf', name: '主卧 · 叠放层', note: '针织与下装', desc: '折叠收纳的针织、T恤与长裤，按厚薄分层，拿取时不牵动整叠。', cover: '', seasonal: false },
+    { id: 'room_entry', name: '玄关', note: '出门顺手', desc: '最近常穿的大衣、鞋履与配饰，晚上回家随手归位，早上出门一眼拿齐。', cover: '', seasonal: false },
+    { id: 'room_season', name: '换季箱', note: '非当季收纳', desc: '过季衣物整箱收纳，换季时整箱搬动即可，不必一件件重新斟酌。', cover: '', seasonal: true }
+  ]
+};
+// 默认值只读：运行时一律从 db.taxonomy 读取（未装载数据前退回默认清单）
+function taxDefaults() {
+  return {
+    cats: TAXONOMY_DEFAULTS.cats.map(c => ({ ...c })),
+    rooms: TAXONOMY_DEFAULTS.rooms.map(r => ({ ...r }))
+  };
+}
+const CATS = TAXONOMY_DEFAULTS.cats.map(c => c.name);
+const ROOMS = TAXONOMY_DEFAULTS.rooms.map(r => r.name);
+function taxCats() {
+  const t = db && db.taxonomy;
+  return (t && Array.isArray(t.cats) && t.cats.length) ? t.cats : TAXONOMY_DEFAULTS.cats;
+}
+function taxRooms() {
+  const t = db && db.taxonomy;
+  return (t && Array.isArray(t.rooms) && t.rooms.length) ? t.rooms : TAXONOMY_DEFAULTS.rooms;
+}
+function syncTaxonomyNames() {
+  const cats = taxCats().map(c => c.name), rooms = taxRooms().map(r => r.name);
+  CATS.length = 0; CATS.push(...cats);
+  ROOMS.length = 0; ROOMS.push(...rooms);
+}
+function seasonalRoom() {
+  const rooms = taxRooms();
+  return rooms.find(r => r && r.seasonal) || rooms[rooms.length - 1] || { name: '换季箱', seasonal: true };
+}
+const seasonalRoomName = () => seasonalRoom().name;
+const isSeasonalRoom = name => !!name && name === seasonalRoomName();
+
+/* ================= 0b. 个人档案（v0.10.0） ================= */
+// 全部可选、仅存本机；不计算 BMI、不做身材评分。开启 AI 顾问且允许「顾问参考身体档案」时，
+// 身高 / 体重 / 尺码 / 体型偏好随顾问请求发给用户配置的模型（称呼与备注不上传）。
+const PROFILE_DEFAULT = {
+  name: '', gender: '', birthYear: 0, heightCm: 0, weightKg: 0,
+  topSize: '', bottomSize: '', dressSize: '', shoeSize: '',
+  bust: 0, waist: 0, hip: 0, shoulder: 0,
+  skinTone: '', thermo: '', styleNote: ''
+};
+const PROFILE_GENDER_LABEL = { female: '女', male: '男', nonbinary: '多元', undisclosed: '不愿透露' };
+const PROFILE_SKIN_LABEL = { cool: '冷调', warm: '暖调', light: '浅调', deep: '深调' };
+const PROFILE_THERMO_LABEL = { cold: '怕冷', normal: '正常', warm: '怕热' };
 const FILTERS = {
   none: { label: '原色', cls: 'fx-none' },
   warm: { label: '暖阳', cls: 'fx-warm' },
@@ -112,7 +178,7 @@ function itemAddedIso(it) {
 // 返回 { days, sinceIso, never } 或 null。
 const IDLE_DAYS = 90;
 function idleStateOf(it) {
-  if (!it || it.status === 'out' || it.room === '换季箱') return null;
+  if (!it || it.status === 'out' || isSeasonalRoom(it.room)) return null;
   if (it.lastFull) {
     const d = daysSince(it.lastFull);
     return d >= IDLE_DAYS ? { days: d, sinceIso: it.lastFull, never: false } : null;

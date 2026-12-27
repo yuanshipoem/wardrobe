@@ -653,13 +653,19 @@ const { open } = require('./harness');
     await page.waitForTimeout(160);
     const moreOpen = await page.evaluate(() => {
       const t = $('#headTools'), b = t.getBoundingClientRect();
+      const btn = $('#headMoreBtn').getBoundingClientRect();
       const items = [...t.querySelectorAll('button')].map(x => ({ id: x.id, h: Math.round(x.getBoundingClientRect().height) }));
-      return { open: t.classList.contains('is-open'), expanded: $('#headMoreBtn').getAttribute('aria-expanded'), w: Math.round(b.width), right: Math.round(b.right), items };
+      return {
+        open: t.classList.contains('is-open'), expanded: $('#headMoreBtn').getAttribute('aria-expanded'),
+        w: Math.round(b.width), right: Math.round(b.right), top: Math.round(b.top), left: Math.round(b.left),
+        btnRight: Math.round(btn.right), btnLeft: Math.round(btn.left), btnBottom: Math.round(btn.bottom), items
+      };
     });
     await page.keyboard.press('Escape');
     await page.waitForTimeout(140);
     const moreClosed = await page.evaluate(() => ({ open: $('#headTools').classList.contains('is-open'), expanded: $('#headMoreBtn').getAttribute('aria-expanded') }));
     check('P0 窄屏「更多」菜单：四个低频工具收纳其中、44px 行高、Esc 收起', moreOpen.open && moreOpen.expanded === 'true' && moreOpen.right <= 390 && moreOpen.items.length === 4 && moreOpen.items.every(x => x.h >= 44) && moreOpen.items.map(x => x.id).join(',') === 'openAdvisor,openTrip,openAnnual,openScan' && !moreClosed.open && moreClosed.expanded === 'false', { moreOpen, moreClosed });
+    check('P0 窄屏「更多」菜单对齐按钮：左缘贴齐按钮左缘、顶边距按钮底 8px、不超出视口左右缘', Math.abs(moreOpen.left - moreOpen.btnLeft) <= 1 && moreOpen.right <= 390 && Math.abs(moreOpen.top - moreOpen.btnBottom - 8) <= 1.5 && moreOpen.left >= 0, moreOpen);
 
     // 履历卡：390px 全屏面板 + 固定底部主操作
     await page.locator('.nav-btn[data-nav="hall"]').click();
@@ -821,13 +827,14 @@ const { open } = require('./harness');
         addBg: cs ? cs.backgroundColor : '', addColor: cs ? cs.color : '', addH: add ? Math.round(add.getBoundingClientRect().height) : 0,
         iconCircles: icon ? icon.querySelectorAll('circle').length : 0,
         navHall: document.querySelector('.nav-btn[data-nav="hall"]')?.textContent.trim(),
+        navCount: document.querySelectorAll('.nav-btn').length,
         brandAria: document.querySelector('#brandHome')?.getAttribute('aria-label') || '',
         toolsDisplay: getComputedStyle(document.querySelector('#headTools')).display,
         moreShown: getComputedStyle(document.querySelector('#headMoreBtn')).display !== 'none'
       };
     });
     check('P1-1 字阶：可见文字全部 ≥12px 且字阶 / 动效 / 状态令牌齐备', p1Type.small.length === 0 && p1Type.fsBody === '14px' && p1Type.dur1 === '120ms' && p1Type.dur2 === '200ms' && p1Type.focusW === '2px' && !!p1Type.ctrlBorder && !!p1Type.disabledOp, p1Type);
-    check('P1-2 / P1-6 / P1-5：「入藏一件」为唯一实心墨主按钮、设置改滑杆图标、导航改「馆藏」、工具默认收进「更多」', p1Type.addBg === 'rgb(25, 21, 16)' && p1Type.addColor === 'rgb(248, 246, 241)' && p1Type.addH >= 36 && p1Type.iconCircles === 3 && p1Type.navHall === '馆藏' && p1Type.brandAria.includes('今日着装') && p1Type.toolsDisplay === 'none' && p1Type.moreShown, p1Type);
+    check('P1-2 / P1-6 / P1-5 / v0.10 单入口：「入藏一件」为唯一实心墨主按钮、设置改滑杆图标、导航合并为「衣橱」单入口、工具默认收进「更多」', p1Type.addBg === 'rgb(25, 21, 16)' && p1Type.addColor === 'rgb(248, 246, 241)' && p1Type.addH >= 36 && p1Type.iconCircles === 3 && p1Type.navHall === '衣橱' && p1Type.navCount === 3 && p1Type.brandAria.includes('回到顶部') && p1Type.toolsDisplay === 'none' && p1Type.moreShown, p1Type);
 
     // P1-4 / P2-3 / P2-5：设置页盒式表单、外观主题、快捷键一览
     await page.locator('#openSettings').click();
@@ -946,6 +953,115 @@ const { open } = require('./harness');
     check('P1-8 移出图录：立即生效并给 6 秒「撤销」toast，点撤销完整恢复小记', beforeBook.has && beforeBook.note === 'P1/P2 回归小记二' && !afterRemove.has && afterRemove.undo && afterRemove.undoText === '撤销' && afterUndo.has && afterUndo.note === 'P1/P2 回归小记二', { beforeBook, afterRemove, afterUndo });
     await page.keyboard.press('Escape');
     await page.waitForTimeout(360);
+
+    // ============================================================
+    // 9. 打磨批：颜色角色 / 小号数字 / 中文排版 / 混排间距 / 打印页脚
+    // ============================================================
+    const polish = await page.evaluate(() => {
+      const root = getComputedStyle(document.documentElement);
+      const host = document.createElement('div');
+      host.style.cssText = 'position:fixed;left:-9999px;top:0;visibility:hidden';
+      document.body.appendChild(host);
+      const probe = (html, sel) => {
+        host.innerHTML = html;
+        const el = host.querySelector(sel);
+        if (!el) return null;
+        const c = getComputedStyle(el);
+        return { ff: c.fontFamily, fw: c.fontWeight, fv: c.fontVariantNumeric, fs: c.fontStyle };
+      };
+      const nums = {
+        catN: probe('<span class="cat-n">3</span>', '.cat-n'),
+        roomB: probe('<span class="room"><b>3</b></span>', '.room b'),
+        tileNo: probe('<span class="tile-no">N° 01</span>', '.tile-no'),
+        labelNo: probe('<div class="label-top"><span>展签</span><span>N° 01 — 18</span></div>', '.label-top span:last-child'),
+        chipN: probe('<button class="chip">外套<i class="chip-n">3</i></button>', '.chip-n'),
+        spNo: probe('<span class="sp-no">01</span>', '.sp-no'),
+        careCost: probe('<span class="care-log-cost">¥68.5</span>', '.care-log-cost'),
+        anOut: probe('<span class="an-out-date">10.12</span>', '.an-out-date'),
+        lbPager: probe('<span class="lb-pager-no">01 / 08</span>', '.lb-pager-no'),
+        cinemaCount: probe('<span class="cinema-count">01 / 18</span>', '.cinema-count'),
+        acAxis: probe('<div class="ac-axis"><span>01<b>3</b></span></div>', '.ac-axis b'),
+        annM: probe('<button class="annal-m">1</button>', '.annal-m'),
+        heroDate: (() => { const c = getComputedStyle(document.querySelector('#heroDate')); return { ff: c.fontFamily, fw: c.fontWeight, fv: c.fontVariantNumeric, fs: c.fontStyle }; })()
+      };
+      host.innerHTML = '<div class="lab-meta warn"><i></i><span>待核</span><div class="lab-meta-acts"><button>改</button></div></div>';
+      const warnEl = host.querySelector('.lab-meta.warn');
+      const warn = { border: getComputedStyle(warnEl).borderLeftColor, color: getComputedStyle(warnEl).color, btnBorder: getComputedStyle(warnEl.querySelector('button')).borderTopColor };
+      host.remove();
+      return {
+        am: root.getPropertyValue('--am').trim(), bronze: root.getPropertyValue('--bronze').trim(), warn, nums,
+        lineBreak: getComputedStyle(document.body).lineBreak,
+        bodyWrap: getComputedStyle(document.body).textWrap,
+        heroWrap: getComputedStyle(document.querySelector('.hero-title')).textWrap
+      };
+    });
+    const numOk = o => !!o && /Archivo/.test(o.ff) && o.fw === '500' && o.fv === 'tabular-nums' && o.fs === 'normal';
+    const badNums = Object.keys(polish.nums).filter(k => !numOk(polish.nums[k]));
+    check('P3-1 色板角色化：--am 已并入 --bronze，警示态统一用古铜（边 / 字 / 按钮）', polish.am === '' && polish.bronze.toLowerCase() === '#735830' && polish.warn.border === 'rgb(115, 88, 48)' && polish.warn.color === 'rgb(115, 88, 48)' && polish.warn.btnBorder === 'rgb(115, 88, 48)', polish);
+    check('P3-2 小号拉丁数字（计数 / 编号 / 价格 / 日期 / 页码）统一 Archivo 500 + tabular-nums，不再用 Cormorant 细体', badNums.length === 0, badNums.map(k => [k, polish.nums[k]]));
+    check('P3-3 中文排版：line-break:strict、正文 text-wrap:pretty、标题保持 balance', polish.lineBreak === 'strict' && polish.bodyWrap === 'pretty' && polish.heroWrap === 'balance', { lb: polish.lineBreak, bw: polish.bodyWrap, hw: polish.heroWrap });
+
+    // 打印页脚：命名页 provenance-card + 品牌 / 日期 / 页码
+    await page.evaluate(() => openArchiveCard('camel-coat'));
+    await page.waitForTimeout(500);
+    const footCss = await page.evaluate(() => document.querySelector('#cardPrintFootStyle')?.textContent || '');
+    check('P3-4 履历卡打印页脚：MAISON WARDROBE · 藏品履历 + 日期 + counter(page) / counter(pages)', /@page provenance-card/.test(footCss) && /MAISON WARDROBE · 藏品履历/.test(footCss) && /20\d{2}\.\d{2}\.\d{2}/.test(footCss) && /counter\(page\)/.test(footCss) && /counter\(pages\)/.test(footCss), footCss.slice(0, 200));
+    await page.emulateMedia({ media: 'print' });
+    await page.evaluate(() => document.body.classList.add('printing-card'));
+    const printShow = await page.evaluate(() => {
+      const s = document.querySelector('#cardBody .ac-sheet');
+      return { modal: getComputedStyle(document.querySelector('#cardModal')).display, page: getComputedStyle(s).getPropertyValue('page').trim() };
+    });
+    check('P3-4 打印媒体下履历卡可见且走命名页（年报 / 行囊的隐藏规则不再误伤）', printShow.modal === 'block' && printShow.page === 'provenance-card', printShow);
+    await page.evaluate(() => document.body.classList.remove('printing-card'));
+    await page.emulateMedia({ media: 'screen' });
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+
+    // 年报打印：打印期间挂 printing-annual，afterprint 清理
+    const annualPrint = await page.evaluate(() => {
+      const orig = window.print;
+      const calls = [];
+      window.print = () => calls.push(document.body.classList.contains('printing-annual'));
+      openAnnual();
+      document.querySelector('#annualPrint').click();
+      const during = document.body.classList.contains('printing-annual');
+      window.dispatchEvent(new Event('afterprint'));
+      const after = document.body.classList.contains('printing-annual');
+      window.print = orig;
+      const m = topModal(); if (m) closeModal(m);
+      return { calls, during, after };
+    });
+    check('P3-4 年报打印：打印期间挂 body.printing-annual，afterprint 后清除（作用域不再泄漏）', annualPrint.calls.length === 1 && annualPrint.calls[0] === true && annualPrint.during && !annualPrint.after, annualPrint);
+    await page.waitForTimeout(400);
+
+    // 中西混排间距：可见正文与属性文案中，中文与拉丁 / 数字之间一律留空格（T恤等借词除外）
+    const mixed = await page.evaluate(() => {
+      // 按文本节点检查：innerText 会把相邻元素（如两个统计项）直接拼接，造成假阳性
+      const src = '[\\u4e00-\\u9fff][A-Za-z0-9¥$%]|[A-Za-z0-9¥$%][\\u4e00-\\u9fff]';
+      const hits = [];
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      let n;
+      while ((n = walker.nextNode())) {
+        const tag = n.parentElement ? n.parentElement.tagName : '';
+        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'TEMPLATE') continue;
+        const v = (n.nodeValue || '').replace(/\s+/g, ' ');
+        const re = new RegExp(src, 'g');
+        let m;
+        while ((m = re.exec(v))) {
+          if (!/T恤/.test(m[0])) hits.push(v.slice(Math.max(0, m.index - 8), m.index + 10));
+        }
+      }
+      const pat = new RegExp(src);
+      document.querySelectorAll('*').forEach(el => {
+        ['title', 'aria-label', 'placeholder', 'alt'].forEach(a => {
+          const v = el.getAttribute && el.getAttribute(a);
+          if (v && pat.test(v) && !/T恤/.test(v)) hits.push(a + ':' + v.slice(0, 24));
+        });
+      });
+      return hits.slice(0, 6);
+    });
+    check('P3-5 中西混排间距：中文与拉丁 / 数字之间统一留空格（含 title / aria-label / placeholder）', mixed.length === 0, mixed);
 
     check('全程无运行时异常', errors.length === 0, errors.slice(0, 3));
   } finally {

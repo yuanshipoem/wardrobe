@@ -14,7 +14,7 @@ function matchQ(it) {
 function matchRoomQuick(it) {
   if (state.room !== ROOM_FULL && it.room !== state.room) return false;
   if (state.quick === 'wash' && !needsCare(it)) return false;
-  if (state.quick === 'season' && it.room !== '换季箱') return false;
+  if (state.quick === 'season' && !isSeasonalRoom(it.room)) return false;
   return true;
 }
 function countCats() {
@@ -38,7 +38,7 @@ function visibleItems() {
     (state.cat === CAT_FULL || it.cat === state.cat) &&
     (state.room === ROOM_FULL || it.room === state.room) &&
     (state.quick !== 'wash' || needsCare(it)) &&
-    (state.quick !== 'season' || it.room === '换季箱') &&
+    (state.quick !== 'season' || isSeasonalRoom(it.room)) &&
     matchQ(it)
   );
   if (state.sort === 'wears') arr = arr.slice().sort((a, b) => b.wears - a.wears || a.no - b.no);
@@ -54,7 +54,7 @@ function isFiltering() {
 function renderRail() {
   const cc = countCats(), rc = countRooms();
   const washN = inItems().filter(needsCare).length;
-  const seasonN = inItems().filter(i => i.room === '换季箱').length;
+  const seasonN = inItems().filter(i => isSeasonalRoom(i.room)).length;
 
   const catRows = [CAT_FULL, ...CATS].map(c =>
     `<button type="button" class="cat ${state.cat === c ? 'is-active' : ''}" data-cat="${c}" aria-pressed="${state.cat === c}"><span class="cat-name">${c}</span><span class="cat-n">${pad(cc[c] || 0)}</span></button>`
@@ -65,17 +65,17 @@ function renderRail() {
 
   railEl.innerHTML = `
     <div class="rail-block">
-      <div class="rail-head"><span>索引</span><span>INDEX</span></div>
+      <div class="rail-head"><span>索引</span><span class="rail-head-r">INDEX<button type="button" class="rail-edit" data-open-tax="cat" aria-label="管理衣物类别" title="管理类别 · 改名 / 排序 / 增删">管理</button></span></div>
       <div class="cats">${catRows}</div>
     </div>
     <div class="rail-block">
-      <div class="rail-head"><span>展区</span><span>ROOMS</span></div>
+      <div class="rail-head"><span>展区</span><span class="rail-head-r">ROOMS<button type="button" class="rail-edit" data-open-tax="room" aria-label="管理展区" title="管理展区 · 封面 / 介绍 / 排序 / 增删">管理</button></span></div>
       <div class="rooms">${roomRows}</div>
     </div>
     <div class="rail-block">
       <div class="rail-head"><span>待办</span><span>TO-DO</span></div>
       <button type="button" class="quick ${state.quick === 'wash' ? 'is-active' : ''}" data-quick="wash"><i></i>洗护中<b>${pad(washN)}</b></button>
-      <button type="button" class="quick ${state.quick === 'season' ? 'is-active' : ''}" data-quick="season"><i></i>换季箱<b>${pad(seasonN)}</b></button>
+      <button type="button" class="quick ${state.quick === 'season' ? 'is-active' : ''}" data-quick="season"><i></i>${esc(seasonalRoomName())}<b>${pad(seasonN)}</b></button>
     </div>
     <p class="rail-quote">衣不在多，<br>在于日日相见。<small>— 衣橱手记</small></p>
   `;
@@ -109,6 +109,8 @@ function scrollStageTop() {
   else window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
 }
 function renderHero(animate) {
+  const heroColNEl = $('#heroColN');
+  if (heroColNEl) heroColNEl.textContent = inItems().length;
   const look = currentLook();
   const pieces = lookPieces(look);
   const hasLook = !!(look && pieces.length);
@@ -242,8 +244,36 @@ function armWallEnter() {
   }, { threshold: 0 });
   wallEnterObserver.observe(wallEl);
 }
+/* 展区横幅：选中某个展区时，在展墙上方的「入口」交代它的封面、备注与介绍文案 */
+function renderRoomBanner() {
+  if (!roomBannerEl) return;
+  const room = state.room !== ROOM_FULL ? taxRooms().find(r => r.name === state.room) : null;
+  if (!room) {
+    roomBannerEl.hidden = true;
+    roomBannerEl.innerHTML = '';
+    return;
+  }
+  const count = inItems().filter(it => it.room === room.name).length;
+  const cover = room.cover ? `<img src="${esc(mediaUrl(room.cover))}" alt="" draggable="false">` : `<span class="rb-mono" aria-hidden="true">${esc(room.name.slice(0, 1))}</span>`;
+  roomBannerEl.hidden = false;
+  roomBannerEl.innerHTML = `
+    <div class="rb-fig${room.cover ? '' : ' is-empty'}">${cover}</div>
+    <div class="rb-copy">
+      <span class="rb-eyebrow">展区 · ROOM${room.seasonal ? ' · 换季收纳' : ''}</span>
+      <h2 class="rb-name">${esc(room.name)}</h2>
+      ${room.note ? `<p class="rb-note">${esc(room.note)}</p>` : ''}
+      ${room.desc
+        ? `<p class="rb-desc">${esc(room.desc)}</p>`
+        : '<p class="rb-desc is-empty">这个展区还没有介绍文案。可在左侧「展区 · 管理」里补上封面图与一段介绍。</p>'}
+    </div>
+    <div class="rb-side">
+      <b>${pad(count)}</b><span>件在藏</span>
+      <button type="button" class="btn-line rb-edit" data-open-tax="room">编辑展区</button>
+    </div>`;
+}
 function renderWall() {
   armWallEnter();
+  renderRoomBanner();
   const list = visibleItems();
   const featuredOn = state.sort === 'curated' && !isFiltering();
   wallEl.classList.toggle('is-busy', !featuredOn);
@@ -341,7 +371,7 @@ function renderFilterNote(count) {
   if (state.cat !== CAT_FULL) tags.push(`类别 <b>${esc(state.cat)}</b>`);
   if (state.room !== ROOM_FULL) tags.push(`展区 <b>${esc(state.room)}</b>`);
   if (state.quick === 'wash') tags.push('<b>待洗</b>');
-  if (state.quick === 'season') tags.push('<b>换季箱</b>');
+  if (state.quick === 'season') tags.push(`<b>${esc(seasonalRoomName())}</b>`);
   if (state.q) tags.push(`搜索 <b>“${esc(state.q)}”</b>`);
   if (tags.length) {
     filterNoteEl.innerHTML = `<span class="note-actions">正在看：${tags.join(' · ')} ／ 共 <b>${count}</b> 件 <button type="button" class="clear" id="clearFilters">清除筛选 ×</button></span><span>点击左侧索引可叠加筛选</span>`;

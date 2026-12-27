@@ -226,7 +226,7 @@ function annualHtml(r) {
         </span>
         <button type="button" class="btn-line an-mini" data-annual-item="${esc(it.id)}">看看</button>
       </div>`).join('')
-    : `<p class="an-quiet">在藏藏品近 90 天都出过门，或仍在入藏观察期；换季箱里的衣物不计入。</p>`;
+    : `<p class="an-quiet">在藏藏品近 90 天都出过门，或仍在入藏观察期；${esc(seasonalRoomName())}里的衣物不计入。</p>`;
 
   const outHtml = r.outList.length
     ? r.outList.slice(0, 6).map(it => `
@@ -357,5 +357,12 @@ if (annualBodyEl) {
 }
 if ($('#openAnnual')) $('#openAnnual').addEventListener('click', () => openAnnual());
 if ($('#annualPrint')) {
-  $('#annualPrint').addEventListener('click', () => { try { window.print(); } catch (_) { /* 环境不支持打印时忽略 */ } });
+  $('#annualPrint').addEventListener('click', () => {
+    // 与履历卡 / 行囊 / 清单一致：打印期间挂 body.printing-annual，仅保留年报本体
+    document.body.classList.add('printing-annual');
+    const done = () => document.body.classList.remove('printing-annual');
+    window.addEventListener('afterprint', done, { once: true });
+    try { window.print(); } catch (_) { done(); }
+    setTimeout(done, 2500);
+  });
 }

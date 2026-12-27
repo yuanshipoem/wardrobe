@@ -26,7 +26,7 @@ function seasonWindowOf(d) {
 function seasonalBoxCandidates(list, d) {
   const win = seasonWindowOf(d);
   if (!win) return { win: null, items: [] };
-  const items = (Array.isArray(list) ? list : []).filter(it => it && !isOut(it) && it.room !== '换季箱' && win.out.includes(it.seasons));
+  const items = (Array.isArray(list) ? list : []).filter(it => it && !isOut(it) && !isSeasonalRoom(it.room) && win.out.includes(it.seasons));
   return { win, items };
 }
 
@@ -91,8 +91,8 @@ function buildReminders() {
       out.push({
         key, kind: 'season', itemId: it.id, days: 0,
         action: needWash ? 'care' : 'item', actionLabel: needWash ? '去送洗' : '看看这件',
-        title: '换季整理 · 该收进换季箱',
-        text: `「${it.name}」是${it.seasons}单品，${season.win.label}已不是它的季节${needWash ? `；本季穿过且尚未送洗（最近 ${shortDate(it.lastFull)}），建议先送洗再收纳` : ''}，可收进换季箱。`
+        title: `换季整理 · 该收进${seasonalRoomName()}`,
+        text: `「${it.name}」是${it.seasons}单品，${season.win.label}已不是它的季节${needWash ? `；本季穿过且尚未送洗（最近 ${shortDate(it.lastFull)}），建议先送洗再收纳` : ''}，可收进${seasonalRoomName()}。`
       });
     });
   }
@@ -141,7 +141,7 @@ function renderReminders() {
   if (!remindersBodyEl) return;
   const list = db ? buildReminders() : [];
   if (!list.length) {
-    remindersBodyEl.innerHTML = `<div class="empty rem-empty"><div class="zero">0</div><h3>没有需要操心的。</h3><p>闲置满 90 天、送洗到期或逾期、待洗未送的在藏藏品会出现在这里；换季箱里的衣物不计入闲置。</p></div>`;
+    remindersBodyEl.innerHTML = `<div class="empty rem-empty"><div class="zero">0</div><h3>没有需要操心的。</h3><p>闲置满 90 天、送洗到期或逾期、待洗未送的在藏藏品会出现在这里；${esc(seasonalRoomName())}里的衣物不计入闲置。</p></div>`;
     return;
   }
   const count = k => list.filter(x => x.kind === k).length;

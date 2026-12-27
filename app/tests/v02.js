@@ -20,7 +20,8 @@ const { open } = require('./harness');
       foot: document.querySelector('#footVer').textContent,
       state: window.__wardrobe.state.appVersion
     }));
-    check('版本号不低于 v0.2.0', /0\.[2-9]\.\d+/.test(ver.foot) && /^0\.[2-9]\.\d+$/.test(ver.state), ver);
+    const verMinor = /^0\.(\d+)\.(\d+)$/.exec(ver.state);
+    check('版本号不低于 v0.2.0', /· v0\.\d+\.\d+$/.test(ver.foot) && !!verMinor && Number(verMinor[1]) >= 2, ver);
 
     // —— 1. 编年日历 ——
     await page.locator('.nav-btn[data-nav="archive"]').click();

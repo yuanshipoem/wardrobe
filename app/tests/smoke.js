@@ -53,12 +53,14 @@ const { open } = require('./harness');
     }
     check('弹窗开关后无页面异常', errors.length === 0, errors.slice(0, 2));
 
-    // 顶部导航（展厅 / 今日着装 / 存档室 / 档案馆）均能点击
-    for (const nav of ['look', 'hall']) {
+    // 顶部导航（v0.10.0 合并为「衣橱 / 存档室 / 档案馆」）与首屏「下看馆藏」均可点击
+    for (const nav of ['hall']) {
       await page.locator(`.nav-btn[data-nav="${nav}"]`).first().click();
       await page.waitForTimeout(260);
     }
-    check('顶部导航切换后无页面异常', errors.length === 0, errors.slice(0, 2));
+    await page.locator('#heroToCollection').click();
+    await page.waitForTimeout(260);
+    check('顶部导航与「下看馆藏」点击后无页面异常', errors.length === 0, errors.slice(0, 2));
 
     // 类别筛选与排序
     await page.evaluate(() => {

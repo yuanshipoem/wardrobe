@@ -96,7 +96,8 @@ sortBtnEl.addEventListener('click', () => {
 
 btnRecordEl.addEventListener('click', recordLook);
 btnShuffleEl.addEventListener('click', shuffleLook);
-$('#brandHome').addEventListener('click', e => { e.preventDefault(); scrollStageTop(); setNavActive('look'); });
+$('#brandHome').addEventListener('click', e => { e.preventDefault(); scrollStageTop(); setNavActive('hall'); });
+$('#heroToCollection').addEventListener('click', () => { scrollToCollection(); setNavActive('hall'); });
 $('#openLabTop').addEventListener('click', () => openLab());
 
 /* 窄屏页头「更多」工具菜单（≤600px 显示；桌面端 .head-tools 直接平铺） */
@@ -147,40 +148,23 @@ if (headMoreBtn && headToolsEl) {
   $$('.modal').forEach(m => swipeClose(m, m.querySelector('.modal-bar')));
 }
 
-/* 顶部导航分区高亮：滚到哪个分区就点亮哪个入口；弹窗打开时不改导航状态 */
-function setNavActive(name) {
+/* 顶部导航（v0.10.0 合并为单入口）：今日着装与馆藏同属「衣橱」页，滚动不再切换高亮；
+ * 「衣橱」始终高亮并回到顶部，「下看馆藏」文字链与左侧索引负责定位展墙。 */
+function setNavActive() {
   $$('.nav-btn').forEach(btn => {
-    const on = btn.dataset.nav === name;
+    const on = btn.dataset.nav === 'hall';
     btn.classList.toggle('is-active', on);
     if (on) btn.setAttribute('aria-current', 'location'); else btn.removeAttribute('aria-current');
   });
 }
-function navForScroll() {
-  const coll = $('#collection');
-  if (!coll) return 'look';
-  const scrollingStage = stageEl.scrollHeight > stageEl.clientHeight + 4;
-  const viewTop = scrollingStage ? stageEl.getBoundingClientRect().top : 0;
-  return coll.getBoundingClientRect().top <= viewTop + 120 ? 'hall' : 'look';
-}
-let navSpyRaf = 0;
 function syncNavSpy() {
-  if (navSpyRaf) return;
-  navSpyRaf = requestAnimationFrame(() => {
-    navSpyRaf = 0;
-    if (topModal()) return;
-    setNavActive(navForScroll());
-  });
+  if (!topModal()) setNavActive();
 }
-stageEl.addEventListener('scroll', syncNavSpy, { passive: true });
-window.addEventListener('scroll', syncNavSpy, { passive: true });
-window.addEventListener('resize', syncNavSpy);
 
 $$('.nav-btn').forEach(btn => {
   btn.addEventListener('click', () => {
     const nav = btn.dataset.nav;
-    // 展厅 = 馆藏墙；今日着装 = 回到今日提案。换一套只由「更替一套」触发，避免误触 AI 请求。
-    if (nav === 'hall') { scrollToCollection(); setNavActive('hall'); }
-    else if (nav === 'look') { scrollStageTop(); setNavActive('look'); }
+    if (nav === 'hall') { scrollStageTop(); setNavActive(); }
     else if (nav === 'lab') openLab();
     else if (nav === 'archive') openArchive();
   });
@@ -310,7 +294,7 @@ async function init() {
     renderAll();
     syncNavSpy();
     // 版本号（Tauri 读 Cargo.toml，浏览器用常量）
-    try { state.appVersion = await api.appVersion(); } catch (_) { state.appVersion = '0.9.0'; }
+    try { state.appVersion = await api.appVersion(); } catch (_) { state.appVersion = '0.10.0'; }
     applyVersion();
     // 天气自动获取：静默拉取，失败则保留手填值，不打扰启动
     if (db.settings.weatherAuto !== false) {

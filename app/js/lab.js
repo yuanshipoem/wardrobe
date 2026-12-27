@@ -193,7 +193,7 @@ function renderLabExtras() {
 function resetLab() {
   const prefs = (db && db.settings && db.settings.prefs) || {};
   lab.tone = FILTERS[prefs.tone] ? prefs.tone : 'none';
-  lab.bg = '#D9DEE2'; lab.bgName = '烟蓝'; lab.cat = '外套'; lab.season = '秋冬'; lab.room = ROOMS[0];
+  lab.bg = '#D9DEE2'; lab.bgName = '烟蓝'; lab.cat = CATS[0] || '外套'; lab.season = '秋冬'; lab.room = ROOMS[0];
   lab.processing = false; lab.result = null; lab.error = '';
   lab.aiBusy = false; lab.aiDone = false; labEnAutofill = '';
   lab.reTier = '';

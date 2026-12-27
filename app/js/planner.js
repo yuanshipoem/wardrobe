@@ -141,7 +141,7 @@ function pickPlanIdsForDay(date, avoid) {
   const t = w.t;
   const avoidSet = avoid || new Set();
   const pool = inItems().filter(it =>
-    it.room !== '换季箱' &&
+    !isSeasonalRoom(it.room) &&
     washStateOf(it) === 'clean' &&
     !avoidSet.has(it.id) &&
     planSeasonAllowed(it, t)
