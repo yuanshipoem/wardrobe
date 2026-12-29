@@ -928,7 +928,7 @@
       <section class="set-sec">
         <div class="set-sec-head">
           <h3>数据与备份 <em>Data</em></h3>
-          <p>照片与档案只保存在这台电脑。<b>完整归档</b>把 wardrobe.json 与 media/ 里的全部照片打成一个 zip（不含 AI 密钥），换电脑或重装后可一次性恢复；<b>每日备份</b>是一份轻量的 wardrobe.json 副本，用来自动回滚误改。恢复任何数据前都会先为当前状态留一份安全备份。</p>
+          <p>照片与档案只保存在这台电脑。<b>完整归档</b>把 wardrobe.json 与 media/ 里的全部照片打成一个 zip（不含 AI 密钥），换电脑或重装后可一次性恢复；<b>每日备份</b>是一份轻量的 wardrobe.json 副本，<b>不含照片</b>（只管档案与设置），用来自动回滚误改。恢复任何数据前都会先为当前状态留一份安全备份。</p>
         </div>
         <div class="set-controls">
           <span class="set-lbl">数据目录 / DATA FOLDER</span>
@@ -942,6 +942,7 @@
             <button type="button" class="btn-line" id="setImport">从文件恢复…</button>
             <input type="file" id="setImportFile" accept=".json,application/json" hidden>
           </div>
+          <p class="set-preview set-backup-note" id="setBackupNote"><b>JSON 备份不含照片</b>：备份 / 从文件恢复只处理 wardrobe.json（藏品档案、日志、搭配与设置，也不含 AI 密钥），照片仍在数据目录的 media/ 里；换电脑或重装请用「导出完整归档」。</p>
           <div class="import-arm" id="importArm" role="status" hidden></div>
           <div class="audit-box" id="auditBox" hidden></div>
           <div class="archive-box">
@@ -957,7 +958,7 @@
                 <button type="button" class="chip" data-bauto="off" aria-pressed="false">关闭 <em>OFF</em></button>
               </div>
             </div>
-            <div class="backup-head"><span>最近 JSON 备份 · BACKUPS</span><span id="setBackupCount">—</span></div>
+            <div class="backup-head"><span>最近 JSON 备份 · BACKUPS · 不含照片</span><span id="setBackupCount">—</span></div>
             <div class="backup-list" id="setBackupList"></div>
           </div>
         </div>

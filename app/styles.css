@@ -2762,6 +2762,17 @@ html[data-theme="night"] .label-fabric{background:rgba(243,240,233,.06)}
 html[data-theme="night"] .tile-sel{color:var(--bronze)}
 html[data-theme="night"] .tile-sel::before{background:var(--bronze)}
 html[data-theme="night"] .picker-note,html[data-theme="night"] .tip-box{background:rgba(243,240,233,.05)}
+/* 夜览：原先写死浅底的局部块改为墨底浅罩，保证文字对比度 */
+html[data-theme="night"] .an-cover{background:linear-gradient(180deg,rgba(243,240,233,.07),rgba(243,240,233,0))}
+html[data-theme="night"] .an-key{background:rgba(243,240,233,.07)}
+html[data-theme="night"] .trip-sum{background:rgba(243,240,233,.06)}
+html[data-theme="night"] .scan-warn{background:rgba(243,240,233,.06)}
+html[data-theme="night"] .care-spend-bar{background:rgba(243,240,233,.06)}
+html[data-theme="night"] .cmp-tag{background:rgba(23,19,15,.84)}
+html[data-theme="night"] .lab-drop{background:rgba(23,19,15,.9);border-color:rgba(243,240,233,.28)}
+html[data-theme="night"] .compare.is-drag .lab-drop{background:rgba(23,19,15,.96)}
+html[data-theme="night"] .dz-no{border-color:rgba(243,240,233,.45)}
+html[data-theme="night"] .ev-pick{background:rgba(243,240,233,.06);border-color:rgba(243,240,233,.28)}
 html[data-theme="night"] .modal{background:rgba(8,6,5,.72)}
 html[data-theme="night"] .cinema-modal{background:rgba(6,5,4,.94)}
 @media (forced-colors:active){

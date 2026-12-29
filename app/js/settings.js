@@ -817,7 +817,7 @@ function renderBackupList() {
     backupListCache = Array.isArray(list) ? list : [];
     setBackupCountEl.textContent = backupListCache.length ? `共 ${backupListCache.length} 份 · 自动保留最近 7 份` : '暂无备份';
     if (!backupListCache.length) {
-      setBackupListEl.innerHTML = '<p class="backup-empty">还没有备份。点上方「备份一份」立即备份；开启自动备份后，每天首次启动会自动留一份，最多保留最近 7 份。</p>';
+      setBackupListEl.innerHTML = '<p class="backup-empty">还没有备份。点上方「备份一份」立即备份（JSON 不含照片，照片请用「导出完整归档」）；开启自动备份后，每天首次启动会自动留一份，最多保留最近 7 份。</p>';
       return;
     }
     setBackupListEl.innerHTML = backupListCache.map(b => {

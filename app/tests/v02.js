@@ -212,11 +212,14 @@ const { open } = require('./harness');
         autoBackup: window.__wardrobe.db.settings.autoBackup,
         backups: list,
         countText: document.querySelector('#setBackupCount').textContent,
-        itemsShown: document.querySelectorAll('.backup-item').length
+        itemsShown: document.querySelectorAll('.backup-item').length,
+        backupNote: (document.querySelector('#setBackupNote')?.textContent || '').replace(/\s+/g, ' ').trim(),
+        backupHead: (document.querySelector('.backup-box .backup-head span')?.textContent || '').replace(/\s+/g, ' ').trim()
       };
     });
     check('设置页展示备份列表与自动备份状态', setInit.autoBackup === true && setInit.backups.length >= 1 && setInit.itemsShown === setInit.backups.length && /份/.test(setInit.countText), setInit);
     check('启动时已自动生成当日有效备份', setInit.backups.some(b => b.valid && b.items === 18), setInit.backups.map(b => b.name));
+    check('JSON 备份旁明确标注不含照片并指引完整归档', /不含照片/.test(setInit.backupNote) && /导出完整归档/.test(setInit.backupNote) && /不含照片/.test(setInit.backupHead), setInit);
 
     await page.locator('#setBackup').click();
     await page.waitForTimeout(700);

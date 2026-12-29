@@ -1,8 +1,9 @@
 /**
  * 回归 2：可访问性门禁（P3）。
  * - 正文字色对实际背景的 WCAG 对比度 ≥ 4.5:1（大字号 ≥ 3:1）；
- * - 不出现声明字号 < 10px 的可见文字；
- * - 逐一打开设置 / 存档室 / 档案馆 / 穿着志 / 自定着装 / 编目弹窗复检。
+ * - 不出现声明字号 < 12px 的可见文字（与 P1 字阶口径一致）；
+ * - 逐一打开设置 / 存档室 / 档案馆 / 穿着志 / 自定着装 / 编目弹窗复检；
+ * - 象牙与夜览两套主题都扫描：末尾切到夜览后复扫主要视图。
  * 运行：npm run test:a11y
  */
 const assert = require('assert');
@@ -35,7 +36,13 @@ const SCAN = function () {
       }
       e = e.parentElement;
     }
-    let base = { r: 243, g: 240, b: 233, a: 1 };
+    // 没有不透明祖先底色时，退回实际页面底色（象牙 / 夜览各自生效）
+    let base = parse(getComputedStyle(document.body).backgroundColor);
+    if (!base || base.a < 1) {
+      const rootBg = parse(getComputedStyle(document.documentElement).backgroundColor);
+      base = rootBg && rootBg.a >= 1 ? rootBg : { r: 243, g: 240, b: 233, a: 1 };
+    }
+    base = { r: base.r, g: base.g, b: base.b, a: 1 };
     for (let i = stack.length - 1; i >= 0; i--) {
       const c = stack[i];
       base = {
@@ -74,7 +81,7 @@ const SCAN = function () {
     if (el.closest('.modal:not(.is-open)')) return;
     const fs = parseFloat(s.fontSize);
     const cls = String(el.className || '').slice(0, 44);
-    if (fs < 9.99) {
+    if (fs < 11.99) {
       const k = el.tagName + '.' + cls + '|' + s.fontSize;
       if (!seenSmall.has(k)) { seenSmall.add(k); small.push({ cls, fs: s.fontSize, txt: el.textContent.trim().slice(0, 18) }); }
     }
@@ -469,8 +476,64 @@ const SCAN = function () {
     await page.keyboard.press('Escape');
     await page.waitForTimeout(420);
 
+    // 夜览主题：设置页切到夜览并保存，复扫主要视图（对比度按墨底重算，字号 / 裁切口径不变）
+    await page.locator('#openSettings').click();
+    await page.waitForTimeout(640);
+    await page.locator('#setTheme [data-theme-mode="night"]').click();
+    await page.waitForTimeout(200);
+    await page.locator('#setSave').click();
+    await page.waitForTimeout(800);
+    const nightTheme = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    assert.strictEqual(nightTheme, 'night', '设置页切换夜览后应生效（data-theme="night"）');
+    if (await page.locator('#setModal.is-open').count()) {
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(420);
+    }
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForTimeout(220);
+    await scan('night-home');
+    await visit('#openReminders', 'night-reminders');
+    await visit('#openAnnual', 'night-annual');
+    await visit('#openTrip', 'night-trip');
+    await visit('#openScan', 'night-scan');
+    await visit('#openSettings', 'night-settings');
+    await visit('#openLabTop', 'night-lab');
+    await visit('.nav-btn[data-nav="archive"]', 'night-archive');
+    await page.locator('.nav-btn[data-nav="archive"]').click();
+    await page.waitForTimeout(520);
+    for (const [tab, tag] of [['calendar', 'night-archive-calendar'], ['flow', 'night-archive-flow'], ['care', 'night-archive-care'], ['intake', 'night-archive-intake']]) {
+      await page.locator(`[data-arch-tab="${tab}"]`).click();
+      await page.waitForTimeout(420);
+      await scan(tag);
+    }
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(460);
+    await visit('#openJournalHero', 'night-journal');
+    await visit('#openLooksHero', 'night-looks');
+    await visit('#btnCustom', 'night-style');
+    await page.waitForTimeout(200);
+    await page.locator('.wall .tile').first().click();
+    await page.waitForTimeout(300);
+    await visit('[data-act="edit"]', 'night-edit');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(460);
+    await visit('#openPlanner', 'night-planner');
+    await visit('#openLookbook', 'night-lookbook');
+    await visit('#openCinema', 'night-cinema');
+    await clickTool(page, '#openAdvisor');
+    await page.waitForTimeout(520);
+    await scan('night-advisor');
+    await page.locator('#advisorModal [data-advmode="week"]').click();
+    await page.waitForTimeout(360);
+    await scan('night-advisor-week');
+    await page.locator('#advisorModal [data-advmode="chat"]').click();
+    await page.waitForTimeout(360);
+    await scan('night-advisor-chat');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(460);
+
     if (allSmall.length) {
-      console.error('字号小于 10px 的可见文字：');
+      console.error('字号小于 12px 的可见文字：');
       allSmall.slice(0, 20).forEach(x => console.error(`  [${x.tag}] ${x.fs} ${x.cls} | ${x.txt}`));
     }
     if (allBad.length) {
@@ -509,10 +572,10 @@ const SCAN = function () {
     await page.setViewportSize({ width: 1480, height: 930 });
     await page.waitForTimeout(250);
 
-    assert.strictEqual(allSmall.length, 0, `存在 ${allSmall.length} 处 <10px 文字`);
+    assert.strictEqual(allSmall.length, 0, `存在 ${allSmall.length} 处 <12px 文字`);
     assert.strictEqual(allBad.length, 0, `存在 ${allBad.length} 处对比度不足`);
     assert.strictEqual(errors.length, 0, '页面异常：' + errors.slice(0, 3).join(' | '));
-    console.log('  ✓ 各视图无 <10px 字号、对比度全部达 AA、存档室提交键首屏可达、窄窗导航无重叠、无页面异常');
+    console.log('  ✓ 象牙与夜览两套主题下各视图无 <12px 字号、对比度全部达 AA、存档室提交键首屏可达、窄窗导航无重叠、无页面异常');
     console.log('\na11y: 全部通过');
   } finally {
     await close();
