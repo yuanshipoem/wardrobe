@@ -22,6 +22,8 @@ pub struct Cutout {
     pub color_name: String,
     pub bg: [u8; 3],
     pub work_size: (u32, u32),
+    /// 紧致裁切框在原图（输入 src）中的位置 (x0, y0, 宽, 高)，供修边时把成片与原片对齐
+    pub crop_box: (u32, u32, u32, u32),
     /// 质量提示：当抠图结果可能不完整（背景与主体过于接近、主体太小等）时给出可执行建议
     pub warning: Option<String>,
 }
@@ -417,6 +419,14 @@ pub fn remove_background(src: &RgbImage) -> Result<Cutout, String> {
         None
     };
 
+    // 裁切框从工作尺寸映射回原图尺寸（大图会先缩到最长边 1100 再抠）
+    let scale_x = w0 as f32 / w as f32;
+    let scale_y = h0 as f32 / h as f32;
+    let bx = ((cx0 as f32 * scale_x).round() as u32).min(w0.saturating_sub(1));
+    let by = ((cy0 as f32 * scale_y).round() as u32).min(h0.saturating_sub(1));
+    let bw = (((cw as f32 * scale_x).round() as u32).max(1)).min(w0 - bx);
+    let bh = (((chh as f32 * scale_y).round() as u32).max(1)).min(h0 - by);
+
     Ok(Cutout {
         image: cropped,
         color,
@@ -424,6 +434,7 @@ pub fn remove_background(src: &RgbImage) -> Result<Cutout, String> {
         color_name: color_name.to_string(),
         bg: [bgf[0].round() as u8, bgf[1].round() as u8, bgf[2].round() as u8],
         work_size: (w, h),
+        crop_box: (bx, by, bw, bh),
         warning,
     })
 }

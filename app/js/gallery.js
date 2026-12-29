@@ -438,7 +438,19 @@ function renderLabel(it) {
   const bars = wearBars(it);
   const ws = washStateOf(it);
   const badge = isOut(it) ? '已出藏' : (it.isNew ? '新入藏' : (ws === 'atCleaner' ? '送洗中' : (ws === 'toWash' ? '待洗' : (worn ? '今日已着' : '在藏'))));
-  const priceNum = Number(it.price) || 0;
+  const pp = pricePairOf(it);
+  const priceMain = pp.paid > 0 ? pp.paid : pp.list;
+  const hasDeal = pp.paid > 0 && pp.list > pp.paid;
+  let priceSpec = '';
+  if (priceMain > 0) {
+    const cpwSmall = it.wears > 0 && pp.paid > 0
+      ? `<small>单次着装约 ${fmtPrice(costPerWearOf(it))}${careCostOf(it) > 0 ? ` · 含洗护 ${fmtPrice(careCostOf(it))}` : ''}</small>`
+      : '';
+    const listSmall = hasDeal
+      ? `<small class="price-list">标价 ${fmtPrice(pp.list)} · ${priceDealTxt(pp.paid, pp.list)}</small>`
+      : '';
+    priceSpec = `<div class="spec"><dt>${hasDeal ? '购入价' : (pp.paid > 0 ? '价格' : '标价')}</dt><dd class="price" title="单次着装成本 =（购买价 + 累计洗护投入）÷ 穿着次数">${fmtPrice(priceMain)}${listSmall}${cpwSmall}</dd></div>`;
+  }
   const selOutside = !!(state.selected === it.id && isFiltering() && !visibleItems().some(v => v.id === it.id));
   const outsideTxt = selOutside
     ? `<p class="label-outside" role="status">当前展签不在本次筛选结果中，已为你保留。 <button type="button" class="label-outside-clear" data-act="clear-filters">清除筛选 ×</button></p>`
@@ -488,7 +500,7 @@ function renderLabel(it) {
       <div class="spec"><dt>颜色</dt><dd><i class="swatch" style="background:${esc(it.hex || '#ccc')}"></i>${esc(it.color)}</dd></div>
       <div class="spec"><dt>位置</dt><dd>${esc(it.room)}</dd></div>
       <div class="spec"><dt>入藏</dt><dd>${esc(it.acquired || '—')}${it.boughtAt ? `<small>${esc(it.boughtAt)}</small>` : ''}</dd></div>
-      ${priceNum > 0 ? `<div class="spec"><dt>价格</dt><dd class="price" title="单次着装成本 =（购买价 + 累计洗护投入）÷ 穿着次数">${fmtPrice(priceNum)}${it.wears > 0 ? `<small>单次着装约 ${fmtPrice(costPerWearOf(it))}${careCostOf(it) > 0 ? ` · 含洗护 ${fmtPrice(careCostOf(it))}` : ''}</small>` : ''}</dd></div>` : ''}
+      ${priceSpec}
       ${it.note ? `<div class="spec"><dt>备注</dt><dd>${esc(it.note)}</dd></div>` : ''}
     </dl>
     ${compHtml}

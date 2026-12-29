@@ -190,7 +190,11 @@ function openEdit(item) {
   $('#editNo').textContent = `N° ${pad(item.no)} — 已着 ${item.wears} 次`;
   $('#edThumb').innerHTML = `<img class="${fxCls(item)}" src="${mediaUrl(item.img)}" alt="">`;
   $('#edPreviewName').textContent = item.name;
-  $('#edPreviewMeta').textContent = [item.brand, item.cat, item.color, Number(item.price) > 0 ? fmtPrice(item.price) : ''].filter(Boolean).join(' · ');
+  const pp = pricePairOf(item);
+  const priceTxt = pp.paid > 0
+    ? (pp.list > pp.paid ? `${fmtPrice(pp.paid)}（标价 ${fmtPrice(pp.list)}）` : fmtPrice(pp.paid))
+    : (pp.list > 0 ? `标价 ${fmtPrice(pp.list)}` : '');
+  $('#edPreviewMeta').textContent = [item.brand, item.cat, item.color, priceTxt].filter(Boolean).join(' · ');
   $('#edCats').innerHTML = CATS.map(c => `<button type="button" class="chip ${c === edit.cat ? 'is-active' : ''}" data-ecat="${c}">${c}</button>`).join('');
   $('#edSeasons').innerHTML = SEASONS.map(s => `<button type="button" class="chip ${s === edit.season ? 'is-active' : ''}" data-eseason="${s}">${s}</button>`).join('');
   fillSelect($('#edRoom'), item.room);
@@ -199,6 +203,7 @@ function openEdit(item) {
   $('#edBrand').value = item.brand || '';
   $('#edMaterial').value = item.material || '';
   $('#edPrice').value = Number(item.price) > 0 ? item.price : '';
+  $('#edListPrice').value = Number(item.listPrice) > 0 ? item.listPrice : '';
   $('#edDetail').value = item.materialDetail || '';
   $('#edAcquired').value = item.acquired || '';
   $('#edBought').value = item.boughtAt || '';
@@ -218,6 +223,7 @@ function openEdit(item) {
   renderEditExtras(item);
   renderEditFlow(item);
   disarmDelete();
+  if (typeof updateEditImageTools === 'function') updateEditImageTools(item);
   openModal(editModal);
 }
 
@@ -456,6 +462,7 @@ $('#editForm').addEventListener('submit', e => {
   const name = $('#edName').value.trim();
   if (!name) { $('#edName').focus(); toast('先给它一个名字'); return; }
   const priceRaw = parseFloat($('#edPrice').value);
+  const listRaw = parseFloat($('#edListPrice').value);
   it.name = name.slice(0, 18);
   it.short = it.name.length > 6 ? it.name.slice(0, 6) : it.name;
   it.en = $('#edEn').value.trim();
@@ -464,6 +471,7 @@ $('#editForm').addEventListener('submit', e => {
   it.material = $('#edMaterial').value.trim();
   it.materialDetail = $('#edDetail').value.trim();
   it.price = Number.isFinite(priceRaw) && priceRaw > 0 ? Math.round(priceRaw * 100) / 100 : 0;
+  it.listPrice = Number.isFinite(listRaw) && listRaw > 0 ? Math.round(listRaw * 100) / 100 : 0;
   it.acquired = $('#edAcquired').value.trim();
   it.boughtAt = $('#edBought').value.trim();
   it.seasons = edit.season;

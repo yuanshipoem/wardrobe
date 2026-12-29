@@ -307,6 +307,21 @@ fn try_model(
         );
     }
 
+    // 精修裁切框在工作尺寸（最长边 ≤2000）上，需要映射回原图尺寸，修边才能与原片对齐
+    let (sw, sh) = src.dimensions();
+    let (ww, wh) = work.dimensions();
+    let (rcx, rcy, rcw, rch) = refined.crop_box;
+    let map_x = |v: u32| {
+        ((v as f32 * sw as f32 / ww as f32).round() as u32).min(sw.saturating_sub(1))
+    };
+    let map_y = |v: u32| {
+        ((v as f32 * sh as f32 / wh as f32).round() as u32).min(sh.saturating_sub(1))
+    };
+    let crop_x = map_x(rcx);
+    let crop_y = map_y(rcy);
+    let crop_w = (((rcw as f32 * sw as f32 / ww as f32).round() as u32).max(1)).min(sw - crop_x);
+    let crop_h = (((rch as f32 * sh as f32 / wh as f32).round() as u32).max(1)).min(sh - crop_y);
+
     let cut = Cutout {
         image: refined.image,
         color: refined.color,
@@ -317,6 +332,7 @@ fn try_model(
         color_name: color_name.to_string(),
         bg: [0, 0, 0],
         work_size: work.dimensions(),
+        crop_box: (crop_x, crop_y, crop_w, crop_h),
         warning: if warning.is_empty() { None } else { Some(warning) },
     };
 

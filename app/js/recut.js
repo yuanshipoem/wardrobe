@@ -117,7 +117,7 @@ async function recutOneItem(it, target) {
   if (saved && saved.colorHex) it.hex = saved.colorHex;
   if (saved && saved.colorName) it.color = saved.colorName;
   if (saved && saved.url) mediaMap[it.img] = saved.url;
-  return true;
+  return { autoSaved: !!(saved && saved.autoSaved), preview: !!(saved && saved.preview) };
 }
 
 async function runRecutQueue() {

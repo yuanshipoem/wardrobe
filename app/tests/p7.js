@@ -172,17 +172,20 @@ const { open } = require('./harness');
       const scalePlus = rt.scale;
       key('0');
       const scaleZero = rt.scale;
+      // 自动适应应按内容包围盒居中：视口中心反算回应落在内容中心 (9,9) 附近
+      const g = rtViewGeom();
+      const fitCenter = rtCanvasPoint({ clientX: g.R.left + g.R.width / 2, clientY: g.R.top + g.R.height / 2 });
       // Ctrl+Z：先制造一次改动压栈
       rt.mode = 'erase'; rt.edge = 'hard'; rt.brush = 10;
       rtPushUndo(); rtStroke(8, 8, 8, 8);
       const afterEdit = rt.stack.length;
       key('z', { ctrlKey: true });
       const afterUndo = rt.stack.length;
-      return { b0, bUp, bDown, labelUp, sliderUp, modeE, pressedE, modeR, pressedR, scalePlus, scaleZero, afterEdit, afterUndo };
+      return { b0, bUp, bDown, labelUp, sliderUp, modeE, pressedE, modeR, pressedR, scalePlus, scaleZero, fitCenter, afterEdit, afterUndo };
     });
     check('[ ] 调笔刷并同步滑杆/读数', keys.bUp === keys.b0 + 4 && keys.bDown === keys.bUp - 2 && keys.labelUp === String(keys.bUp) && keys.sliderUp === String(keys.bUp), keys);
     check('E/R 切模式并同步 aria-pressed', keys.modeE === 'erase' && keys.pressedE === 'true' && keys.modeR === 'restore' && keys.pressedR === 'true', keys);
-    check('+ 缩放、0 适应复位', keys.scalePlus > 1 && keys.scaleZero === 1, keys);
+    check('+ 放大、0 自动适应到适中位置并居中内容', keys.scalePlus > 1 && keys.scaleZero > 1 && Math.abs(keys.fitCenter.x - 9) <= 2 && Math.abs(keys.fitCenter.y - 9) <= 2, keys);
     check('Ctrl+Z 撤销并弹栈', keys.afterEdit >= 1 && keys.afterUndo === keys.afterEdit - 1, keys);
 
     // ============ 10. 焦点在输入框时快捷键不干扰 ============

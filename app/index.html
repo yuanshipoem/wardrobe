@@ -25,6 +25,8 @@
 <script src="js/sharecard.js" defer></script>
 <script src="js/inventory.js" defer></script>
 <script src="js/recut.js" defer></script>
+<script src="js/itemimg.js" defer></script>
+<script src="js/assistant.js" defer></script>
 <script src="js/advisor.js" defer></script>
 <script src="js/settings.js" defer></script>
 <script src="js/lightbox.js" defer></script>
@@ -217,9 +219,9 @@
           <div class="retouch-tools" id="retouchTools" hidden>
             <div class="chips" id="retouchModes" role="group" aria-label="修边方式">
               <button type="button" class="chip is-active" data-rt="erase" aria-pressed="true" title="用笔刷擦除残留背景">擦除</button>
-              <button type="button" class="chip" data-rt="restore" aria-pressed="false" title="用笔刷找回被误删的衣角">恢复</button>
+              <button type="button" class="chip" data-rt="restore" aria-pressed="false" title="用笔刷找回：已擦除的从自动结果恢复，被机器误抠掉的从原片补回">恢复</button>
               <button type="button" class="chip" data-rt="wand-erase" aria-pressed="false" title="点击一块残留，清除与它相连且颜色相近的区域">相似区擦除</button>
-              <button type="button" class="chip" data-rt="wand-restore" aria-pressed="false" title="点击被擦掉的一块，找回与它相连且颜色相近的原始像素">相似区恢复</button>
+              <button type="button" class="chip" data-rt="wand-restore" aria-pressed="false" title="点击透明区，从原片或自动结果找回相连且颜色相近的像素">相似区恢复</button>
             </div>
             <div class="retouch-field" id="rtBrushField">
               <label for="labBrushSize">笔刷 <b id="labBrushVal">28</b>px</label>
@@ -242,7 +244,7 @@
               <button type="button" class="chip rt-view-btn" id="rtZoomOut" aria-label="缩小画布" title="缩小（滚轮向下 / -）">−</button>
               <span class="rt-view-val" id="rtZoomVal" aria-live="polite">100%</span>
               <button type="button" class="chip rt-view-btn" id="rtZoomIn" aria-label="放大画布" title="放大（滚轮向上 / +）">＋</button>
-              <button type="button" class="chip" id="rtZoomFit" title="适应窗口（0）">适应</button>
+              <button type="button" class="chip" id="rtZoomFit" title="自动适应内容到适中位置（0）">适应</button>
               <span class="rt-view-hint">滚轮缩放 · 中键/空格拖动平移</span>
             </div>
             <div class="retouch-actions">
@@ -364,7 +366,11 @@
           </div>
           <div class="fld-row">
             <label class="fld"><span>材质 MATERIAL<i class="src-tag" id="srcMaterial" hidden></i></span><input id="labMaterial" type="text" maxlength="24" placeholder="如：羊毛 100%" spellcheck="false"></label>
-            <label class="fld"><span>价格 PRICE (¥)<i class="src-tag" id="srcPrice" hidden></i></span><input id="labPrice" type="number" min="0" step="1" inputmode="decimal" placeholder="0"><div class="price-pick" id="labPricePick" hidden></div></label>
+            <label class="fld"><span>购入价 PAID (¥)<i class="src-tag" id="srcPrice" hidden></i></span><input id="labPrice" type="number" min="0" step="1" inputmode="decimal" placeholder="0"><div class="price-pick" id="labPricePick" hidden></div></label>
+          </div>
+          <div class="fld-row">
+            <label class="fld"><span>标价 LIST PRICE (¥)<i class="src-tag" id="srcListPrice" hidden></i></span><input id="labListPrice" type="number" min="0" step="1" inputmode="decimal" placeholder="0"></label>
+            <label class="fld"><span>购买渠道 BOUGHT AT<i class="src-tag" id="srcBought" hidden></i></span><input id="labBought" type="text" maxlength="32" placeholder="如：上海 iapm 专柜" spellcheck="false"></label>
           </div>
           <label class="fld"><span>详细材质 COMPOSITION<i class="src-tag" id="srcDetail" hidden></i></span><textarea id="labDetail" rows="2" maxlength="160" placeholder="成分与工艺，如：面料 100% 精纺羊毛；里料 100% 铜氨纤维；克重 480g/m²" spellcheck="false"></textarea></label>
           <div class="fld-row">
@@ -384,10 +390,9 @@
             <label class="fld"><span>入藏时间 ACQUIRED<i class="src-tag" id="srcAcquired" hidden></i></span><input id="labAcquired" type="text" maxlength="7" placeholder="2026.12" spellcheck="false"></label>
           </div>
           <div class="fld-row">
-            <label class="fld"><span>购买渠道 BOUGHT AT<i class="src-tag" id="srcBought" hidden></i></span><input id="labBought" type="text" maxlength="32" placeholder="如：上海 iapm 专柜" spellcheck="false"></label>
             <label class="fld"><span>洗护 CARE<i class="src-tag" id="srcCare" hidden></i></span><input id="labCare" type="text" maxlength="32" placeholder="如：仅限干洗 · 悬挂存放" spellcheck="false"></label>
+            <label class="fld"><span>备注 NOTE</span><input id="labNote" type="text" maxlength="240" placeholder="版型、尺码或搭配记忆……" spellcheck="false"></label>
           </div>
-          <label class="fld"><span>备注 NOTE</span><input id="labNote" type="text" maxlength="32" placeholder="版型、尺码或搭配记忆……" spellcheck="false"></label>
           <div class="fld lab-extras-fld">
             <span>细节图 DETAILS · 选填，可多张</span>
             <div class="chips lab-extra-kinds" id="labExtraKind"></div>
@@ -421,6 +426,12 @@
             <span class="th" id="edThumb"></span>
             <p><b id="edPreviewName">—</b><span id="edPreviewMeta">—</span></p>
           </div>
+          <div class="edit-sec">成片图像 / Cutout Image</div>
+          <div class="edit-imgtools" id="edImgTools">
+            <button type="button" class="btn-line" id="edRecut" title="用原片按当前引擎与档位重新抠图">↻ 重新抠图</button>
+            <button type="button" class="btn-line" id="edAdjust" title="调整成片的缩放、位置、旋转与留白">⤢ 调整图像</button>
+            <span class="edit-imgtools-hint" id="edImgHint">重新抠图会覆盖当前成片并保留自动结果备份；调整图像只改透明底成片，不动原片。</span>
+          </div>
           <div class="edit-sec">基本信息 / Identity</div>
           <label class="fld"><span>名称 NAME *</span><input id="edName" maxlength="18" spellcheck="false"></label>
           <label class="fld"><span>英文名 LATIN NAME</span><input id="edEn" maxlength="48" spellcheck="false"></label>
@@ -428,7 +439,8 @@
           <div class="fld"><span>类别 CATEGORY</span><div class="chips" id="edCats"></div></div>
           <div class="edit-sec">材质与价值 / Material &amp; Value</div>
           <label class="fld"><span>材质 MATERIAL（短）</span><input id="edMaterial" maxlength="24" spellcheck="false"></label>
-          <label class="fld"><span>价格 PRICE (¥)</span><input id="edPrice" type="number" min="0" step="1" inputmode="decimal"></label>
+          <label class="fld"><span>购入价 PAID (¥)</span><input id="edPrice" type="number" min="0" step="1" inputmode="decimal"></label>
+          <label class="fld"><span>标价 LIST PRICE (¥)</span><input id="edListPrice" type="number" min="0" step="1" inputmode="decimal"></label>
           <label class="fld full"><span>详细材质 COMPOSITION</span><textarea id="edDetail" rows="2" maxlength="160" spellcheck="false"></textarea></label>
           <label class="fld"><span>入藏时间 ACQUIRED</span><input id="edAcquired" maxlength="7" placeholder="2023.11" spellcheck="false"></label>
           <label class="fld"><span>购买渠道 BOUGHT AT</span><input id="edBought" maxlength="32" placeholder="如：上海 iapm 专柜" spellcheck="false"></label>
@@ -436,7 +448,7 @@
           <div class="fld"><span>季节 SEASON</span><div class="chips" id="edSeasons"></div></div>
           <label class="fld"><span>位置 PLACEMENT</span><div class="selwrap"><select id="edRoom"></select></div></label>
           <label class="fld"><span>洗护 CARE</span><input id="edCare" maxlength="32" spellcheck="false"></label>
-          <label class="fld"><span>备注 NOTE</span><input id="edNote" maxlength="32" spellcheck="false"></label>
+          <label class="fld"><span>备注 NOTE</span><input id="edNote" maxlength="240" spellcheck="false"></label>
           <div class="edit-sec">洗护流程 / Care</div>
           <div class="edit-care" id="edCareBox">
             <div class="fld"><span>洗护状态 STATE</span><div class="chips" id="edWashStates"></div></div>
@@ -493,6 +505,44 @@
           </div>
         </div>
       </form>
+    </div>
+  </div>
+</div>
+
+<!-- ============ ADJUST MODAL · 调整成片图像 ============ -->
+<div class="modal" id="adjustModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="adjustTitle">
+  <div class="modal-panel adjust-panel">
+    <div class="modal-bar">
+      <div class="modal-title" id="adjustTitle">调整图像 <em>Adjust Image</em></div>
+      <div class="steps" aria-hidden="true"><b id="adjustNo">NO. 01</b></div>
+      <button class="modal-x" type="button" data-close aria-label="关闭调整图像">×</button>
+    </div>
+    <div class="adjust-body">
+      <div class="adjust-stage" id="adjustStage">
+        <canvas id="adjustCv" aria-label="成片调整预览"></canvas>
+      </div>
+      <div class="adjust-side">
+        <p class="adjust-hint" id="adjustHint">拖动画面或滑杆调整成片：缩放、位置、旋转与留白都只作用于透明底成片，不改原片。保存后可在存档室修边中继续微调。</p>
+        <div class="adj-row"><label for="adjScale">缩放</label><input type="range" id="adjScale" min="50" max="200" step="1" value="100"><b id="adjScaleVal">100%</b></div>
+        <div class="adj-row"><label for="adjX">水平</label><input type="range" id="adjX" min="-50" max="50" step="1" value="0"><b id="adjXVal">0%</b></div>
+        <div class="adj-row"><label for="adjY">垂直</label><input type="range" id="adjY" min="-50" max="50" step="1" value="0"><b id="adjYVal">0%</b></div>
+        <div class="adj-row"><label for="adjPad">留白</label><input type="range" id="adjPad" min="0" max="40" step="1" value="0"><b id="adjPadVal">0%</b></div>
+        <div class="adj-chips">
+          <button type="button" class="chip" id="adjRotL" title="逆时针旋转 90°">↺ 左转 90°</button>
+          <button type="button" class="chip" id="adjRotR" title="顺时针旋转 90°">↻ 右转 90°</button>
+          <button type="button" class="chip" id="adjFlip" aria-pressed="false" title="水平镜像翻转">水平翻转</button>
+          <button type="button" class="chip" id="adjCenter" title="让成片内容回到画布中央">居中</button>
+          <button type="button" class="chip" id="adjReset" title="还原为打开时的样子">还原</button>
+        </div>
+        <p class="adj-note" id="adjNote"></p>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <div class="left" id="adjustFoot">调整结果会覆盖当前成片，并在首次覆盖前保留自动结果备份</div>
+      <div class="right">
+        <button type="button" class="btn-line" data-close>取消</button>
+        <button type="button" class="btn-ink" id="adjSave">保存调整 <span>→</span></button>
+      </div>
     </div>
   </div>
 </div>
@@ -566,6 +616,14 @@
       <button class="modal-x" type="button" data-close aria-label="关闭衣橱顾问">×</button>
     </div>
     <div class="advisor-body">
+      <aside class="adv-threads" id="advisorThreads" aria-label="会话列表">
+        <div class="adv-threads-head">
+          <span class="adv-threads-title">会话 <em>Threads</em></span>
+          <button type="button" class="btn-line adv-thread-new" id="advisorThreadNew">＋ 新对话</button>
+        </div>
+        <div class="adv-thread-list" id="advisorThreadList" role="list"></div>
+        <button type="button" class="btn-line adv-thread-clear" id="advisorThreadClear">清空全部会话</button>
+      </aside>
       <div class="advisor-main">
         <div class="adv-head">
           <h3>买之前，<span class="mark">先问一句</span>。</h3>
@@ -576,6 +634,7 @@
           <button type="button" class="adv-mode" data-advmode="week" aria-pressed="false">本周搭配 <em>这周怎么搭</em></button>
           <button type="button" class="adv-mode" data-advmode="chat" aria-pressed="false">自由提问 <em>问衣橱</em></button>
         </div>
+        <div class="adv-chips" id="advisorChips" role="group" aria-label="快捷提问"></div>
         <div class="adv-ref" id="advisorRef" hidden></div>
         <div class="adv-log" id="advisorLog" role="log" aria-live="polite" aria-label="顾问对话"></div>
         <div class="adv-compose">
@@ -584,14 +643,14 @@
             <textarea id="advisorInput" rows="3" maxlength="600" placeholder="粘贴商品描述：名称、品牌、价格、材质、颜色……" spellcheck="false"></textarea>
           </label>
           <div class="adv-compose-acts">
-            <input type="file" id="advisorImageFile" accept="image/*" hidden>
-            <button type="button" class="btn-line adv-imgbtn" id="advisorImagePick">＋ 商品图</button>
-            <button type="button" class="btn-line adv-imgbtn" id="advisorImageClear" hidden>移除图片</button>
+            <input type="file" id="advisorImageFile" accept="image/*" multiple hidden>
+            <button type="button" class="btn-line adv-imgbtn" id="advisorImagePick">＋ 商品图 / 实拍</button>
+            <button type="button" class="btn-line adv-imgbtn" id="advisorImageClear" hidden>移除全部</button>
             <span class="adv-imgname" id="advisorImageName"></span>
-            <span class="adv-compose-note" id="advisorNote">图片仅随 AI 请求发送，不保存；Ctrl + Enter 发送</span>
+            <span class="adv-compose-note" id="advisorNote">最多 3 张，自动压到 1024px 内；仅随 AI 请求发送，不保存；Ctrl + Enter 发送</span>
             <button type="button" class="btn-ink adv-ask" id="advisorAsk"><span id="advisorAskLabel">评估这件</span> <span aria-hidden="true">→</span></button>
           </div>
-          <div class="adv-imgprev" id="advisorImagePrev" hidden><img id="advisorImageThumb" alt="待评估的商品图" draggable="false"></div>
+          <div class="adv-imgprev" id="advisorImagePrev" hidden></div>
         </div>
       </div>
       <aside class="advisor-side" aria-label="本地核查">
@@ -789,8 +848,10 @@
                 <select id="setAiModelPick" aria-label="从接口返回的模型列表中选择"></select>
               </div>
             </div>
+            <label class="fld fld-wide"><span>视觉模型 VISION MODEL（可选）</span><input id="setAiVision" type="text" placeholder="留空沿用上面的模型，如 gpt-4o" spellcheck="false" autocomplete="off"></label>
           </div>
           <p class="set-preview" id="setAiHint">—</p>
+          <p class="set-preview" id="setAiVisionHint">—</p>
           <div class="set-row" id="setAiProfileRow">
             <span class="set-lbl">顾问参考档案</span>
             <div class="chips" id="setAiProfile" role="group" aria-label="顾问是否参考身体档案">
@@ -801,6 +862,20 @@
           <p class="set-preview" id="setAiProfileHint">—</p>
           <p class="set-preview" id="setAdvSummary">—</p>
           <p class="ai-key-note" id="setAiKeyHint">密钥只保存在本机 wardrobe.json，仅在请求时发送给你填写的接口，备份文件不含密钥。</p>
+        </div>
+      </section>
+      <section class="set-sec" id="setMemorySec">
+        <div class="set-sec-head">
+          <h3>AI 记忆 <em>Assistant Memory</em></h3>
+          <p>衣橱顾问的长期偏好与买前评估结论只保存在本机 wardrobe.json，不随请求全量外发：每次提问只挑选最相关的 ≤8 条随摘要发送。可在下方编辑或删除；「有用 / 没用」反馈仅作本地统计，不做自动训练。</p>
+        </div>
+        <div class="set-controls">
+          <p class="set-preview" id="setMemStats">—</p>
+          <div class="mem-list" id="setMemList" role="list"></div>
+          <div class="set-row mem-acts">
+            <button type="button" class="btn-line" id="setMemClear">清空全部记忆</button>
+            <span class="mem-clear-hint" id="setMemClearHint"></span>
+          </div>
         </div>
       </section>
       <section class="set-sec" id="setCutoutSec">

@@ -294,7 +294,7 @@ async function init() {
     renderAll();
     syncNavSpy();
     // 版本号（Tauri 读 Cargo.toml，浏览器用常量）
-    try { state.appVersion = await api.appVersion(); } catch (_) { state.appVersion = '0.10.0'; }
+    try { state.appVersion = await api.appVersion(); } catch (_) { state.appVersion = '0.13.0'; }
     applyVersion();
     // 天气自动获取：静默拉取，失败则保留手填值，不打扰启动
     if (db.settings.weatherAuto !== false) {

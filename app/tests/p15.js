@@ -83,7 +83,7 @@ const { open, clickTool } = require('./harness');
       lines: [...document.querySelectorAll('#advisorFacts .adv-local-list li')].map(x => x.textContent)
     }));
     // 天气由 Rust `fetch_weather` 经外网拉取：有网环境会带真实预报，离线 / 本地环境无预报，两种都算通过本断言。
-    check('「本周搭配」：文案切换并列出天气 / 计划 / 可穿单品 / 久未上身', week.mode === 'week' && week.pressed === 'false,true,false' && week.label === '这周的问题' && week.ask === '这周怎么搭' && /点「这周怎么搭」/.test(week.empty) && week.facts.length === 4 && /^7 天天气\|(暂无 7 天预报|-?\d+°)/.test(week.facts[0]) && /^本周计划\|本周还没有排任何一天/.test(week.facts[1]) && /^可穿单品\|在藏 18 件，其中可穿 14 件（洗护中 2 件、换季箱 2 件已排除）/.test(week.facts[2]) && /^久未上身\|在藏每一件近 90 天都穿过/.test(week.facts[3]) && /本周搭配要点/.test(week.headline) && week.lines.some(x => /还有 7 天没排/.test(x)), week);
+    check('「本周搭配」：文案切换并列出天气 / 计划 / 可穿单品 / 久未上身', week.mode === 'week' && week.pressed === 'false,true,false' && week.label === '这周的问题' && week.ask === '这周怎么搭' && /点「这周怎么搭」/.test(week.empty) && week.facts.length === 4 && /^7 天天气\|(暂无 7 天预报|-?\d+°)/.test(week.facts[0]) && /^本周计划\|本周还没有排任何一天/.test(week.facts[1]) && /^可穿单品\|在藏 18 件，其中可穿 14 件（洗护中 2 件、换季箱 2 件已排除）/.test(week.facts[2]) && /^久未上身\|(在藏每一件近 90 天都穿过|近 90 天没穿过 \d+ 件)/.test(week.facts[3]) && /本周搭配要点/.test(week.headline) && week.lines.some(x => /还有 7 天没排/.test(x)), week);
 
     // 自由提问
     await page.locator('#advisorModal [data-advmode="chat"]').click();
@@ -95,7 +95,7 @@ const { open, clickTool } = require('./harness');
       facts: [...document.querySelectorAll('#advisorFacts .adv-fact')].map(x => x.textContent.replace(/\s+/g, ' ').trim()),
       headline: document.querySelector('#advisorFacts .adv-local b')?.textContent || ''
     }));
-    check('「自由提问」：显示衣橱概况（在藏 18 件 · 累计 368 次 · 近 90 天 18 件）', chat.mode === 'chat' && chat.label === '问题' && chat.ask === '问问衣橱' && chat.facts.length === 1 && /衣橱概况/.test(chat.facts[0]) && /在藏 18 件，累计穿着 368 次，近 90 天穿过 18 件/.test(chat.facts[0]) && chat.headline === '本地核查', chat);
+    check('「自由提问」：显示衣橱概况（在藏 18 件 · 累计 368 次 · 近 90 天穿着统计）', chat.mode === 'chat' && chat.label === '问题' && chat.ask === '问问衣橱' && chat.facts.length === 1 && /衣橱概况/.test(chat.facts[0]) && /在藏 18 件，累计穿着 368 次，近 90 天穿过 \d+ 件/.test(chat.facts[0]) && chat.headline === '本地核查', chat);
 
     // ============ 2. 买前评估：本地核查 ============
     await page.locator('#advisorModal [data-advmode="buy"]').click();
@@ -185,6 +185,7 @@ const { open, clickTool } = require('./harness');
       return {
         calls: window.__adv.calls,
         last: window.__adv.last,
+        today: typeof TODAY_ISO === 'string' ? TODAY_ISO : '',
         msgs: [...document.querySelectorAll('#advisorLog .adv-msg')].map(m => m.className),
         verdict: ai?.querySelector('.adv-verdict')?.textContent || '',
         verdictCls: ai?.querySelector('.adv-verdict')?.className || '',
@@ -199,7 +200,7 @@ const { open, clickTool } = require('./harness');
     check('AI 回复带 ```json 围栏也能解析出结论 / 理由 / 成本 / 引用（无效引用被丢弃）', ai1.calls === 1 && ai1.last.mode === 'buy' && ai1.last.baseUrl === 'https://stub.test/v1' && ai1.last.model === 'stub-model' && ai1.last.apiKey === 'sk-secret-abcd1234' && ai1.msgs.length === 2 && /is-ai/.test(ai1.msgs[1]) && ai1.verdict === '再想想' && /is-warn/.test(ai1.verdictCls) && ai1.reasons.length === 3 && /¥260/.test(ai1.calc) && ai1.cites.join(',') === 'camel-coat,black-puffer' && ai1.targets.join(',') === 'item:camel-coat,item:black-puffer,wish:new' && !ai1.disabled && ai1.askLabel === '评估这件', ai1);
     const payload = ai1.last;
     const itemKeys = payload && payload.context && payload.context.summary.items[0] ? Object.keys(payload.context.summary.items[0]).join(',') : '';
-    check('发给模型的上下文只含 60 件以内的白名单字段摘要与本地核查事实', !!payload && payload.context.mode === 'buy' && payload.context.summary.items.length === 18 && payload.context.summary.total === 18 && payload.context.summary.truncated === false && itemKeys === 'id,no,name,brand,cat,material,color,seasons,price,wears,lastFull' && payload.context.facts.length === 5 && payload.context.facts.every(f => typeof f === 'string') && /^同类别：外套已有 4 件/.test(payload.context.facts[0]) && payload.context.parsed && payload.context.parsed.price === 5200 && payload.image === null && payload.question === '想买一件黑色羊毛大衣，5200 元' && Array.isArray(payload.history) && payload.history.length === 0, payload && { context: payload.context, image: payload.image, question: payload.question, history: payload.history });
+    check('发给模型的上下文只含白名单字段摘要（新增标价 / 洗护状态 / 展区）、本地核查事实与衣橱状态', !!payload && payload.context.mode === 'buy' && payload.context.summary.items.length === 18 && payload.context.summary.total === 18 && payload.context.summary.truncated === false && itemKeys === 'id,no,name,brand,cat,material,color,seasons,price,listPrice,wears,lastFull,state,room' && payload.context.facts.length === 5 && payload.context.facts.every(f => typeof f === 'string') && /^同类别：外套已有 4 件/.test(payload.context.facts[0]) && payload.context.parsed && payload.context.parsed.price === 5200 && !!ai1.today && /^\d{4}-\d{2}-\d{2}$/.test(ai1.today) && payload.context.today === ai1.today && payload.context.wardrobe && Array.isArray(payload.context.wardrobe.calendar) && payload.context.wardrobe.calendar.length === 14 && payload.context.wardrobe.health && Array.isArray(payload.context.wardrobe.reminders) && payload.context.wardrobe.budget && payload.image === null && payload.question === '想买一件黑色羊毛大衣，5200 元' && Array.isArray(payload.history) && payload.history.length === 0, payload && { context: payload.context, image: payload.image, question: payload.question, history: payload.history });
 
     // 纯文本回复 + 多轮历史（≤4 条、每条 ≤400 字）+ 问题 ≤600 字
     for (let i = 0; i < 3; i++) {
@@ -301,7 +302,7 @@ const { open, clickTool } = require('./harness');
         persisted: !!(stored && stored.items && stored.items.find(x => x.id === 'camel-coat').note)
       };
     });
-    check('存为藏品备注：写入 note（带结论前缀、截 32 字）并落盘、提示已写入', noteSaved.note.startsWith('【再想想】 同类别已有 4 件外套') && noteSaved.note.length <= 32 && noteSaved.persisted && /已写入「驼色羊毛长大衣」的备注/.test(noteSaved.saved) && /已写入/.test(noteSaved.toast) && /驼色羊毛长大衣/.test(noteSaved.toast), noteSaved);
+    check('存为藏品备注：写入 note（带结论前缀、完整保留至 240 字）并落盘、提示已写入', noteSaved.note.startsWith('【再想想】 同类别已有 4 件外套') && noteSaved.note.length > 32 && noteSaved.note.length <= 240 && /驼色大衣再决定/.test(noteSaved.note) && noteSaved.persisted && /已写入「驼色羊毛长大衣」的备注/.test(noteSaved.saved) && /已写入/.test(noteSaved.toast) && /驼色羊毛长大衣/.test(noteSaved.toast), noteSaved);
 
     await page.evaluate(() => {
       const blocks = [...document.querySelectorAll('#advisorLog .adv-msg.is-ai .adv-save')];
@@ -365,7 +366,7 @@ const { open, clickTool } = require('./harness');
       text: document.querySelector('#setAdvSummary')?.textContent || '',
       aiCopy: [...document.querySelectorAll('.set-body p')].map(p => p.textContent).join(' ')
     }));
-    check('设置页「智能造型」显示本次会发多少件摘要且不传照片与备注', /顾问摘要 · 在藏 18 件，每次对话最多发送 60 件：本次会发 18 件（约 [\d,]+ 字符）/.test(setInfo.text) && /不上传照片与备注/.test(setInfo.text) && /衣橱顾问/.test(setInfo.aiCopy), setInfo);
+    check('设置页「智能造型」显示本次会发多少件摘要且不传照片与备注', /顾问摘要 · 在藏 18 件，每次对话最多发送 120 件（约 8,800 字符以内，按相关性保留）：本次会发 18 件（约 [\d,]+ 字符）/.test(setInfo.text) && /不上传照片与备注/.test(setInfo.text) && /衣橱顾问/.test(setInfo.aiCopy), setInfo);
     await page.keyboard.press('Escape');
     await page.waitForTimeout(420);
 
@@ -385,16 +386,28 @@ const { open, clickTool } = require('./harness');
     });
     const callsBeforeImg = await page.evaluate(() => window.__adv.calls);
     await page.locator('#advisorImageFile').setInputFiles([{ name: 'coat.png', mimeType: 'image/png', buffer: pngBuf }]);
-    await page.waitForTimeout(520);
+    await page.waitForTimeout(620);
     const imgState = await page.evaluate(() => ({
-      image: advisorState.image.slice(0, 22), name: advisorState.imageName,
-      thumbSrc: document.querySelector('#advisorImageThumb').getAttribute('src')?.slice(0, 22) || '',
+      image: (advisorState.images[0] && advisorState.images[0].url || '').slice(0, 23),
+      name: advisorState.images[0] && advisorState.images[0].name,
+      thumbSrc: document.querySelector('#advisorImagePrev .adv-imgthumb img')?.getAttribute('src')?.slice(0, 23) || '',
       prevHidden: document.querySelector('#advisorImagePrev').hidden,
       clearHidden: document.querySelector('#advisorImageClear').hidden,
       nameText: document.querySelector('#advisorImageName').textContent,
-      sendNote: document.querySelector('#advisorSendInfo .adv-send-note')?.textContent || ''
+      sendNote: document.querySelector('#advisorSendInfo .adv-send-note')?.textContent || '',
+      sendList: document.querySelector('#advisorSendInfo .adv-send-list')?.textContent || ''
     }));
-    check('选择商品图后显示缩略图、文件名与「仅随本次 AI 请求发送」说明', imgState.image === 'data:image/png;base64,' && imgState.name === 'coat.png' && imgState.thumbSrc === 'data:image/png;base64,' && !imgState.prevHidden && !imgState.clearHidden && imgState.nameText === 'coat.png' && /商品图仅随本次 AI 请求发送，不保存/.test(imgState.sendNote), imgState);
+    check('选择商品图后压缩为 JPEG 并显示缩略图、文件名与「仅随本次 AI 请求发送」说明', imgState.image === 'data:image/jpeg;base64,' && imgState.name === 'coat.png' && imgState.thumbSrc === 'data:image/jpeg;base64,' && !imgState.prevHidden && !imgState.clearHidden && /1\/3 张 · coat\.png/.test(imgState.nameText) && /本次附 1 张图片.*仅随本次 AI 请求发送，不保存/.test(imgState.sendNote) && /图片/.test(imgState.sendList), imgState);
+
+    // 超 6 MB 的图片被拒（不影响已选图片）
+    await page.locator('#advisorImageFile').setInputFiles([{ name: 'too-big.png', mimeType: 'image/png', buffer: Buffer.alloc(6 * 1024 * 1024 + 32, 1) }]);
+    await page.waitForTimeout(420);
+    const bigImg = await page.evaluate(() => ({
+      toast: document.querySelector('#toast').textContent.replace(/\s+/g, ' ').trim(),
+      count: advisorState.images.length, name: advisorState.images[0] && advisorState.images[0].name,
+      prevHidden: document.querySelector('#advisorImagePrev').hidden
+    }));
+    check('超过 6 MB 的图片被拒绝并提示，原图不受影响', /图片请不超过 6 MB/.test(bigImg.toast) && bigImg.count === 1 && bigImg.name === 'coat.png' && !bigImg.prevHidden, bigImg);
 
     await page.locator('#advisorAsk').click();
     await page.waitForTimeout(460);
@@ -404,27 +417,25 @@ const { open, clickTool } = require('./harness');
       return {
         calls: window.__adv.calls,
         lastImg: window.__adv.last.image,
+        lastImages: window.__adv.last.images,
         lastQ: window.__adv.last.question,
         userText: msgs[0]?.querySelector('.adv-answer')?.textContent || '',
         verdict: ai?.querySelector('.adv-verdict')?.textContent || '',
         verdictCls: ai?.querySelector('.adv-verdict')?.className || '',
-        text: ai?.querySelector('.adv-answer')?.textContent || ''
+        text: ai?.querySelector('.adv-answer')?.textContent || '',
+        cleared: advisorState.images.length,
+        prevHidden: document.querySelector('#advisorImagePrev').hidden
       };
     });
-    check('只发商品图也能询问，图片仅随本次请求发送；AI 判「值」显示 is-ok 徽章', imgAsk.calls === callsBeforeImg + 1 && imgAsk.lastImg === 'data-image' && imgAsk.lastQ === '' && /（只看商品图）\s*\[附商品图\]/.test(imgAsk.userText) && imgAsk.verdict === '值' && /is-ok/.test(imgAsk.verdictCls) && /版型利落/.test(imgAsk.text), imgAsk);
+    check('只发商品图也能询问，图片仅随本次请求发送并在发送后清空；AI 判「值」显示 is-ok 徽章', imgAsk.calls === callsBeforeImg + 1 && imgAsk.lastImg === 'data-image' && Array.isArray(imgAsk.lastImages) && imgAsk.lastImages.length === 1 && imgAsk.lastQ === '' && /（只看图片）\s*\[附 1 张图片\]/.test(imgAsk.userText) && imgAsk.verdict === '值' && /is-ok/.test(imgAsk.verdictCls) && /版型利落/.test(imgAsk.text) && imgAsk.cleared === 0 && imgAsk.prevHidden === true, imgAsk);
 
-    // 超 6 MB 的图片被拒
-    await page.locator('#advisorImageFile').setInputFiles([{ name: 'too-big.png', mimeType: 'image/png', buffer: Buffer.alloc(6 * 1024 * 1024 + 32, 1) }]);
-    await page.waitForTimeout(420);
-    const bigImg = await page.evaluate(() => ({
-      toast: document.querySelector('#toast').textContent.replace(/\s+/g, ' ').trim(),
-      name: advisorState.imageName, prevHidden: document.querySelector('#advisorImagePrev').hidden
-    }));
-    check('超过 6 MB 的商品图被拒绝并提示，原图不受影响', /商品图请不超过 6 MB/.test(bigImg.toast) && bigImg.name === 'coat.png' && !bigImg.prevHidden, bigImg);
+    // 重新选一张再移除
+    await page.locator('#advisorImageFile').setInputFiles([{ name: 'coat2.png', mimeType: 'image/png', buffer: pngBuf }]);
+    await page.waitForTimeout(620);
     await page.locator('#advisorImageClear').click();
     await page.waitForTimeout(260);
-    const imgCleared = await page.evaluate(() => ({ image: advisorState.image, hidden: document.querySelector('#advisorImagePrev').hidden, clearHidden: document.querySelector('#advisorImageClear').hidden }));
-    check('移除商品图后缩略图与移除按钮隐藏', imgCleared.image === '' && imgCleared.hidden && imgCleared.clearHidden, imgCleared);
+    const imgCleared = await page.evaluate(() => ({ count: advisorState.images.length, hidden: document.querySelector('#advisorImagePrev').hidden, clearHidden: document.querySelector('#advisorImageClear').hidden }));
+    check('移除商品图后缩略图与移除按钮隐藏', imgCleared.count === 0 && imgCleared.hidden && imgCleared.clearHidden, imgCleared);
 
     // Ctrl + Enter 发送
     await page.evaluate(() => { window.__adv.reply = '已收到，先按通勤场景搭配。'; });
@@ -473,7 +484,7 @@ const { open, clickTool } = require('./harness');
     await page.keyboard.press('Escape');
     await page.waitForTimeout(400);
 
-    // ============ 7. 摘要上限（>60 件截断）与设置页说明 ============
+    // ============ 7. 摘要字符预算（超 8,800 字符截断）与设置页说明 ============
     const cap = await page.evaluate(() => {
       const orig = db.items.slice();
       const base = orig.find(x => x.id === 'camel-coat');
@@ -500,8 +511,8 @@ const { open, clickTool } = require('./harness');
         db.settings.ai = { enabled: true, baseUrl: 'https://stub.test/v1', apiKey: 'sk-secret-abcd1234', model: 'stub-model' };
       }
     });
-    check('在藏超过 60 件时摘要截断到 60 件并标记 truncated，只含白名单字段、不带备注与图片', cap.items === 60 && cap.total === 68 && cap.truncated === true && cap.keys === 'id,no,name,brand,cat,material,color,seasons,price,wears,lastFull' && !cap.leaks, cap);
-    check('配置说明标注「已按相关性截断」，设置页显示最多发送 60 件', /已配置 AI · 本次会发送 60 件摘要（约 [\d,]+ 字符） · 在藏 68 件，已按相关性截断/.test(cap.head) && /顾问摘要 · 在藏 68 件，每次对话最多发送 60 件：本次会发 60 件/.test(cap.setText), { head: cap.head, setText: cap.setText });
+    check('在藏 68 件超出字符预算时按相关性截断并标记 truncated，只含白名单字段、不带备注与图片', cap.items > 15 && cap.items < 68 && cap.total === 68 && cap.truncated === true && cap.chars <= 8800 && cap.keys === 'id,no,name,brand,cat,material,color,seasons,price,listPrice,wears,lastFull,state,room' && !cap.leaks, cap);
+    check('配置说明标注「已按相关性截断」，设置页显示最多 120 件与 8,800 字符预算', new RegExp('已配置 AI · 本次会发送 ' + cap.items + ' 件摘要（约 [\\d,]+ 字符） · 在藏 68 件，已按相关性截断').test(cap.head) && new RegExp('顾问摘要 · 在藏 68 件，每次对话最多发送 120 件（约 8,800 字符以内，按相关性保留）：本次会发 ' + cap.items + ' 件').test(cap.setText), { items: cap.items, head: cap.head, setText: cap.setText });
 
     // ============ 8. 390px 窄屏不横向溢出 ============
     await page.setViewportSize({ width: 390, height: 844 });

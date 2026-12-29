@@ -304,7 +304,7 @@ const { open } = require('./harness');
         onHasName: !!(on && on.context && on.context.profile && 'name' in on.context.profile),
         onHasSummary: !!(on && on.context && on.context.summary),
         offHasProfile: !!(off && off.context && off.context.profile),
-        sendInfo: (renderAdvisorSendInfo(), document.querySelector('#advisorSendInfo').textContent.replace(/\s+/g, ' ').trim())
+        sendInfo: (() => { const inp = document.querySelector('#advisorInput'); if (inp) inp.value = '这条大衣配什么裤子？'; renderAdvisorSendInfo(); return document.querySelector('#advisorSendInfo').textContent.replace(/\s+/g, ' ').trim(); })()
       };
     });
     check('advisorAsk：开启时请求 context.profile 带档案（不含称呼）、关闭时完全不附带',

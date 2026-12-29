@@ -250,6 +250,21 @@ function fmtPrice(n) {
   const v = Number(n) || 0;
   return '¥' + v.toLocaleString('zh-CN', { maximumFractionDigits: v % 1 ? 2 : 0 });
 }
+// 购入价与标价：price 恒为购入 / 实付（统计口径不变），listPrice 为标价（0 表示未记录）
+function pricePairOf(it) {
+  return {
+    paid: Math.max(0, Number(it && it.price) || 0),
+    list: Math.max(0, Number(it && it.listPrice) || 0)
+  };
+}
+// 购入价低于标价时的折扣说明：约 6.9 折 · 省 ¥400；无折扣返回空串
+function priceDealTxt(paid, list) {
+  const p = Number(paid) || 0, l = Number(list) || 0;
+  if (!(p > 0 && l > p)) return '';
+  const zhe = Math.round((p / l) * 100) / 10;
+  const zheTxt = Number.isInteger(zhe) ? String(zhe) : zhe.toFixed(1);
+  return `约 ${zheTxt} 折 · 省 ${fmtPrice(l - p)}`;
+}
 // 洗护费用（v0.6.3）：护理日志里的 cost 为单一事实来源，按件 / 按库汇总
 function careCostOf(it) {
   if (!it || !Array.isArray(it.careLog)) return 0;
@@ -263,4 +278,14 @@ function costPerWearOf(it) {
   if (!it || !(it.wears > 0)) return null;
   const base = (Number(it.price) || 0) + careCostOf(it);
   return base > 0 ? Math.round((base / it.wears) * 100) / 100 : null;
+}
+
+// 双模型配置（v0.13.0）：文本模型 model（顾问 / 造型），视觉模型 visionModel（编目 / 看图；留空沿用文本模型）
+function aiTextModel(ai) {
+  const a = ai || (typeof db !== 'undefined' && db && db.settings && db.settings.ai) || {};
+  return String(a.model || '').trim() || 'gpt-4o-mini';
+}
+function aiVisionModel(ai) {
+  const a = ai || (typeof db !== 'undefined' && db && db.settings && db.settings.ai) || {};
+  return String(a.visionModel || '').trim() || aiTextModel(a);
 }

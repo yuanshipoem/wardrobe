@@ -15,6 +15,10 @@ const setBackupAutoEl = $('#setBackupAuto'), setBackupListEl = $('#setBackupList
 const setBudgetMonthEl = $('#setBudgetMonth'), setBudgetYearEl = $('#setBudgetYear'), setBudgetHintEl = $('#setBudgetHint');
 const setAiEnabledEl = $('#setAiEnabled'), setAiBaseEl = $('#setAiBase'), setAiKeyEl = $('#setAiKey'), setAiModelEl = $('#setAiModel'), setAiTestEl = $('#setAiTest'), setAiHintEl = $('#setAiHint');
 const setAiProviderEl = $('#setAiProvider'), setAiModelsEl = $('#setAiModels'), setAiModelPickWrapEl = $('#setAiModelPickWrap'), setAiModelPickEl = $('#setAiModelPick'), setAiKeyHintEl = $('#setAiKeyHint');
+// v0.13.0 阶段 B：视觉模型与 AI 记忆管理
+const setAiVisionEl = $('#setAiVision'), setAiVisionHintEl = $('#setAiVisionHint');
+const setMemListEl = $('#setMemList'), setMemStatsEl = $('#setMemStats'), setMemClearEl = $('#setMemClear'), setMemClearHintEl = $('#setMemClearHint');
+const memUi = { editingId: '', clearArmed: false, clearTimer: 0 };
 const setCutoutModeEl = $('#setCutoutMode'), setCutoutQualityEl = $('#setCutoutQuality'), setCutoutModelsEl = $('#setCutoutModels'), setCutoutModelCountEl = $('#setCutoutModelCount'), setCutoutHintEl = $('#setCutoutHint');
 const setCutoutImportEl = $('#setCutoutImport'), setCutoutImportFileEl = $('#setCutoutImportFile');
 const setArchiveExportEl = $('#setArchiveExport'), setArchiveListEl = $('#setArchiveList'), setArchiveCountEl = $('#setArchiveCount');
@@ -288,7 +292,131 @@ function applyAiProviderUI(id, opts) {
   setAiHintEl.textContent = p.note || '';
   if (opts.resetModels !== false) resetAiModels();
   updateAiKeyHint();
+  if (typeof syncAiVisionHint === 'function') syncAiVisionHint();
 }
+
+/* ---- 双模型（v0.13.0）：文本模型用于顾问 / 造型；视觉模型用于编目 / 带图提问（留空沿用文本模型） ---- */
+function syncAiVisionHint() {
+  if (!setAiVisionHintEl) return;
+  const ai = { model: setAiModelEl ? setAiModelEl.value.trim() : '', visionModel: setAiVisionEl ? setAiVisionEl.value.trim() : '' };
+  const textM = aiTextModel(ai), visionM = aiVisionModel(ai);
+  setAiVisionHintEl.textContent = ai.visionModel
+    ? `视觉模型：${visionM}（AI 编目与带图提问使用）；文本模型：${textM}（顾问文字对话与智能造型使用）。`
+    : `视觉模型未单独设置，沿用文本模型 ${textM}；若该模型不支持图片，可在此填入支持视觉的模型（如 gpt-4o），AI 编目与带图提问会改用它。`;
+}
+
+/* ---- AI 记忆管理（v0.13.0 阶段 B）：查看 / 编辑 / 删除 / 清空；反馈仅本地统计 ---- */
+function renderMemoryManager() {
+  if (!setMemListEl) return;
+  const asst = typeof assistantAsst === 'function' ? assistantAsst() : { memories: [], feedback: [] };
+  const stats = typeof assistantMemoryStats === 'function' ? assistantMemoryStats() : { total: asst.memories.length, memory: asst.memories.length, decision: 0 };
+  const fb = typeof assistantFeedbackStats === 'function' ? assistantFeedbackStats() : { total: 0, up: 0, down: 0 };
+  const fbTxt = fb.total ? ` 反馈 ${fb.total} 条（有用 ${fb.up} / 没用 ${fb.down}）。` : '';
+  if (setMemStatsEl) {
+    setMemStatsEl.textContent = stats.total
+      ? `长期记忆 ${stats.memory} 条 · 决策记录 ${stats.decision} 条（合计上限 80 条，超限自动丢弃最早条目）。${fbTxt}`
+      : `还没有记忆：向顾问说「记住…」或点回复下方的「记住这条」；买前评估结论会自动记为决策记录。${fbTxt}`;
+  }
+  if (memUi.editingId && !asst.memories.some(m => m.id === memUi.editingId)) memUi.editingId = '';
+  const list = asst.memories.slice().reverse();
+  if (!list.length) {
+    setMemListEl.innerHTML = '<p class="mem-empty">暂无记忆。</p>';
+    if (setMemClearEl) setMemClearEl.disabled = true;
+    return;
+  }
+  if (setMemClearEl) setMemClearEl.disabled = false;
+  setMemListEl.innerHTML = list.map(m => {
+    const editing = memUi.editingId === m.id;
+    const kind = m.kind === 'decision' ? '决策记录' : '偏好';
+    const src = [m.source, m.at].filter(Boolean).join(' · ');
+    return `<div class="mem-item${m.kind === 'decision' ? ' is-decision' : ''}" data-mem="${esc(m.id)}" role="listitem">
+      ${editing
+        ? `<input type="text" class="mem-input" data-mem-input="${esc(m.id)}" value="${esc(m.text)}" maxlength="120" aria-label="编辑记忆" spellcheck="false">
+           <div class="mem-item-acts"><button type="button" class="btn-line" data-mem-save="${esc(m.id)}">保存</button><button type="button" class="btn-line" data-mem-cancel>取消</button></div>`
+        : `<p class="mem-text">${esc(m.text)}</p>
+           <span class="mem-meta"><em>${kind}</em>${esc(src)}</span>
+           <div class="mem-item-acts"><button type="button" class="btn-line" data-mem-edit="${esc(m.id)}">编辑</button><button type="button" class="btn-line" data-mem-del="${esc(m.id)}">删除</button></div>`}
+    </div>`;
+  }).join('');
+}
+function resetMemClearArm() {
+  memUi.clearArmed = false;
+  clearTimeout(memUi.clearTimer);
+  if (setMemClearEl) setMemClearEl.textContent = '清空全部记忆';
+  if (setMemClearHintEl) setMemClearHintEl.textContent = '';
+}
+function memClearClick() {
+  if (!memUi.clearArmed) {
+    memUi.clearArmed = true;
+    if (setMemClearEl) setMemClearEl.textContent = '再点一次确认清空';
+    if (setMemClearHintEl) setMemClearHintEl.textContent = '会删除全部长期记忆与决策记录，不可恢复（可先备份 wardrobe.json）';
+    clearTimeout(memUi.clearTimer);
+    memUi.clearTimer = setTimeout(resetMemClearArm, 4500);
+    return;
+  }
+  resetMemClearArm();
+  const n = typeof assistantClearMemories === 'function' ? assistantClearMemories() : 0;
+  saveDb();
+  renderMemoryManager();
+  toast(`已清空 ${n} 条 AI 记忆`);
+}
+function memItemClick(e) {
+  if (!setMemListEl) return;
+  const editBtn = e.target.closest('[data-mem-edit]');
+  if (editBtn) {
+    memUi.editingId = editBtn.dataset.memEdit;
+    renderMemoryManager();
+    const inp = setMemListEl.querySelector('[data-mem-input]');
+    if (inp) { inp.focus(); inp.select(); }
+    return;
+  }
+  if (e.target.closest('[data-mem-cancel]')) { memUi.editingId = ''; renderMemoryManager(); return; }
+  const saveBtn = e.target.closest('[data-mem-save]');
+  if (saveBtn) {
+    const inp = setMemListEl.querySelector('[data-mem-input]');
+    const val = inp ? inp.value.trim() : '';
+    if (!val) { toast('记忆内容不能为空'); if (inp) inp.focus(); return; }
+    const m = assistantUpdateMemory(saveBtn.dataset.memSave, val);
+    if (!m) { toast('保存失败：找不到这条记忆'); return; }
+    memUi.editingId = '';
+    saveDb();
+    renderMemoryManager();
+    toast('记忆已更新');
+    return;
+  }
+  const delBtn = e.target.closest('[data-mem-del]');
+  if (delBtn) {
+    const id = delBtn.dataset.memDel;
+    if (memUi.editingId === id) memUi.editingId = '';
+    if (assistantDeleteMemory(id)) {
+      saveDb();
+      renderMemoryManager();
+      toast('已删除这条记忆');
+    }
+    return;
+  }
+}
+if (setMemListEl) {
+  setMemListEl.addEventListener('click', memItemClick);
+  setMemListEl.addEventListener('keydown', e => {
+    if (!e.target || !e.target.matches || !e.target.matches('[data-mem-input]')) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const id = e.target.dataset.memInput;
+      const val = e.target.value.trim();
+      if (!val) { toast('记忆内容不能为空'); return; }
+      if (assistantUpdateMemory(id, val)) {
+        memUi.editingId = '';
+        saveDb();
+        renderMemoryManager();
+        toast('记忆已更新');
+      }
+    } else if (e.key === 'Escape') { memUi.editingId = ''; renderMemoryManager(); }
+  });
+}
+if (setMemClearEl) setMemClearEl.addEventListener('click', memClearClick);
+if (setAiModelEl) setAiModelEl.addEventListener('input', syncAiVisionHint);
+if (setAiVisionEl) setAiVisionEl.addEventListener('input', syncAiVisionHint);
 function renderAiModelPick(models) {
   if (!setAiModelPickEl || !setAiModelPickWrapEl) return;
   if (!models || !models.length) {
@@ -410,6 +538,11 @@ function openSettings() {
   setAiBaseEl.value = (s.ai && s.ai.baseUrl) || '';
   setAiKeyEl.value = (s.ai && s.ai.apiKey) || '';
   setAiModelEl.value = (s.ai && s.ai.model) || 'gpt-4o-mini';
+  if (setAiVisionEl) setAiVisionEl.value = (s.ai && s.ai.visionModel) || '';
+  syncAiVisionHint();
+  resetMemClearArm();
+  memUi.editingId = '';
+  renderMemoryManager();
   chipSet(setAiEnabledEl, 'data-ai', setDraft.aiEnabled ? 'on' : 'off');
   applyAiProviderUI(aiProv, { fill: false });
   setDirEl.textContent = dataDirText || '—';
@@ -462,6 +595,7 @@ function saveSettings() {
   ai.provider = baseVal ? inferAiProvider(baseVal) : chosenProv;
   ai.baseUrl = baseVal;
   ai.model = setAiModelEl.value.trim().slice(0, 80) || 'gpt-4o-mini';
+  ai.visionModel = setAiVisionEl ? setAiVisionEl.value.trim().slice(0, 80) : '';
   ai.useProfile = setDraft.aiUseProfile !== false;
   const keyVal = setAiKeyEl.value.trim();
   if (keyVal) ai.apiKey = keyVal;
@@ -637,7 +771,7 @@ async function aiRecommendLook(opts) {
   state.aiBusy = true;
   if (btnShuffleEl) { btnShuffleEl.disabled = true; btnShuffleEl.dataset.original = btnShuffleEl.textContent; btnShuffleEl.textContent = 'AI 思考中…'; }
   try {
-    const out = await api.aiRecommend({ baseUrl: s.ai.baseUrl, apiKey: s.ai.apiKey || '', model: s.ai.model || 'gpt-4o-mini', context: aiContext() });
+    const out = await api.aiRecommend({ baseUrl: s.ai.baseUrl, apiKey: s.ai.apiKey || '', model: aiTextModel(s.ai), context: aiContext() });
     const ids = (out.ids || []).filter(id => getItem(id));
     if (!ids.length) throw new Error('AI 推荐的单品不在馆藏中');
     aiLook = {

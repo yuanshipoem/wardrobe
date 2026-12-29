@@ -67,6 +67,20 @@ struct Processed {
     engine: String,
     /// 质量统计（AI 引擎时提供）
     quality: Option<matting::Quality>,
+    /// 成片在原片（origUrl 对应 JPEG）中的裁切框 [x, y, 宽, 高]，修边时用于从原片找回被误抠区域
+    crop_box: [u32; 4],
+}
+
+/// 把裁切框从原图尺寸映射到存档原片尺寸（原片最长边会被缩到 1400）。
+fn map_crop_box(crop: (u32, u32, u32, u32), from: (u32, u32), to: (u32, u32)) -> [u32; 4] {
+    let (x, y, w, h) = crop;
+    let sx = if from.0 > 0 { to.0 as f32 / from.0 as f32 } else { 1.0 };
+    let sy = if from.1 > 0 { to.1 as f32 / from.1 as f32 } else { 1.0 };
+    let tx = ((x as f32 * sx).round() as u32).min(to.0.saturating_sub(1));
+    let ty = ((y as f32 * sy).round() as u32).min(to.1.saturating_sub(1));
+    let tw = (((w as f32 * sx).round() as u32).max(1)).min(to.0.saturating_sub(tx));
+    let th = (((h as f32 * sy).round() as u32).max(1)).min(to.1.saturating_sub(ty));
+    [tx, ty, tw, th]
 }
 
 fn now_ms() -> u64 {
@@ -180,6 +194,7 @@ fn cutout_from_rgba(rgba: &image::RgbaImage) -> cutout::Cutout {
         color_name: color_name.to_string(),
         bg: [240, 238, 234],
         work_size: (w, h),
+        crop_box: (cx0, cy0, cx1 - cx0 + 1, cy1 - cy0 + 1),
         warning: None,
     }
 }
@@ -440,6 +455,11 @@ fn process_photo_blocking(
 
     let orig_bytes = fs::read(&orig_path).map_err(|e| format!("原片读取失败：{e}"))?;
     let cut_bytes = fs::read(&cut_path).map_err(|e| format!("成片读取失败：{e}"))?;
+    let crop_box = map_crop_box(
+        cut.crop_box,
+        (rgb.width(), rgb.height()),
+        (orig_rgb.width(), orig_rgb.height()),
+    );
 
     Ok(Processed {
         orig_url: data_url(&orig_name, &orig_bytes),
@@ -456,6 +476,7 @@ fn process_photo_blocking(
         warning: cut.warning.clone(),
         engine: info.engine,
         quality: info.quality,
+        crop_box,
     })
 }
 
@@ -829,7 +850,8 @@ fn replace_cutout_blocking(dir: PathBuf, data_b64: String, name: String) -> Resu
     }
     let auto_name = auto_backup_name(&name).ok_or_else(|| "成片文件名不合法".to_string())?;
     let auto_path = media_dir.join(&auto_name);
-    if !auto_path.is_file() {
+    let made_auto = !auto_path.is_file();
+    if made_auto {
         write_media_atomic(&auto_path, &old)?;
     }
     write_media_atomic(&path, &bytes)?;
@@ -843,7 +865,7 @@ fn replace_cutout_blocking(dir: PathBuf, data_b64: String, name: String) -> Resu
         color_hex: cut.color_hex,
         color_name: cut.color_name,
         changed_pixels: 0,
-        auto_saved: true,
+        auto_saved: made_auto,
     })
 }
 
@@ -2042,22 +2064,27 @@ async fn ai_catalogue(
 
 /* ================= v0.8 P2-1 · AI 衣橱顾问（买前评估 + 本周搭配） ================= */
 
-/// 衣橱顾问的固定提示词：只依据本地核查与压缩后的衣橱摘要作答，引用编号不得编造。
-const ADVICE_SYSTEM_PROMPT: &str = "你是私人衣橱顾问，服务于一个本地优先的私人衣帽间应用。根据随附的衣橱摘要、本地核查事实与用户问题，给出克制、具体、可执行的建议。\
-规则：1) 只能引用摘要或事实里真实存在的单品（写编号如 N° 07 与名称），不得编造不存在的衣物或价格；\
-2) 用中文回答，120 字以内，先给结论再给 1-2 条理由；\
-3) 买前评估结合已有数量、重复度、预算与单次成本；搭配建议贴合天气与已排计划，优先推荐近 90 天没穿过的单品；\
-4) 信息不足时直说缺什么，不要假装确定；\
-5) 若 context.profile 存在（用户允许随请求发送的身体档案），只用于尺码、版型、保暖与配色建议，不评价身材、不计算或提及 BMI 或体重目标；未提供时不要猜测。\
-严格只输出一个 JSON 对象，不要任何解释文字或代码块标记，格式为：\
-{\"answer\":\"中文回答\",\"verdict\":\"值|再想想|不建议|— 之一\",\"reasons\":[\"要点，可选，最多 3 条\"],\"calc\":\"一句话的成本或搭配提示，可选\",\"cites\":[引用到的单品编号数字]}";
+/// 衣橱顾问的固定提示词：只依据本地核查、压缩后的衣橱摘要、相关记忆与早前对话摘要作答，引用编号不得编造。
+const ADVICE_SYSTEM_PROMPT: &str = "你是私人衣橱顾问，服务于一个本地优先的私人衣帽间应用。输入是一个 JSON：context.summary.items 为按相关性排序的藏品摘要（含 id / no / name / brand / cat / material / color / seasons / price / listPrice / wears / lastFull / state / room），context.facts 为本地核查事实，context.today 与 context.wardrobe 含今日、未来 14 天日历与已排计划、健康度、待办提醒、预算、愿望清单、行囊、洗护与近期穿着，context.profile 为可选身体档案，context.memories 为用户要求记住的长期偏好或历史评估结论（可选），context.thread.summary 为更早对话的滚动摘要（可选）。给出克制、具体、可执行的建议。规则：1) 只能引用摘要或事实里真实存在的单品（用 id 或编号如 N° 07），不得编造不存在的衣物、价格或统计数字；金额、次数与占比一律以本地事实为准，不自行计算；2) 用中文回答：买前评估 180 字以内，其余 420 字以内；先给结论再给 1-3 条理由，明细放进 cards 卡片；3) 买前评估结合已有数量、重复度、预算与单次成本；搭配建议贴合天气、已排计划与洗护状态（state 为待洗 / 送洗中或位于换季箱的单品不作为当下可穿的主推）；整理类问题优先提及近 90 天没穿过的单品；4) 信息不足时直说缺什么，不要假装确定；5) 若 context.profile 存在（用户允许随请求发送的身体档案），只用于尺码、版型、保暖与配色建议，不评价身材、不计算或提及 BMI 或体重目标；未提供时不要猜测；6) context.memories 是用户明确要求记住的偏好或同品类历史评估结论：必须遵守其中的偏好（如不穿高领 / 只穿深色），历史评估可作对比参考；不要逐条复述，也不要据此编造未记录的商品或数字；context.thread.summary 只用于承接早前对话，不得当作新的藏品事实；7) actions 是你提议的本地动作，用户点击确认后才会执行；纯咨询问题不要给动作；每条回复最多 4 个；日期一律用 YYYY-MM-DD，且须在 context.today 起 30 天内（journal.add 可写过去 365 天内）；可用类型与参数：plan.setDay {date, ids[1-4]}（写入某日周计划）、plan.autoWeek {}（按天气补齐本周未排日期）、plan.adoptToday {}（把今天计划记为已着）、journal.add {date, ids[1-6]}、look.save {ids[1-6], title, note}、wishlist.add {name, brand, cat, price, note}、wishlist.update {id, advice}、trip.create {name, start, end, temp, scene}、care.mark {id, state: clean|toWash|atCleaner}、wash.start {id, due?}、note.append {id, text}、item.update {id, patch:{room}}；不得提议删除、出藏、改价格或覆盖原片；8) cards 最多 3 张：items {type:\"items\", title, itemIds[1-6]}、outfit {type:\"outfit\", title, itemIds[1-6], note}、plan {type:\"plan\", title, days:[{date, itemIds[1-6]}]}、list {type:\"list\", title, lines[最多 8 行]}；itemIds 必须是摘要或事实里真实存在的完整 id；9) followups 最多 3 个可点击的后续问题（每个 20 字内）。严格只输出一个 JSON 对象，不要任何解释文字或代码块标记，格式为：{\"answer\":\"中文回答\",\"verdict\":\"值|再想想|不建议|— 之一\",\"reasons\":[\"要点，可选，最多 3 条\"],\"calc\":\"一句话的成本或搭配提示，可选\",\"cites\":[引用到的单品编号数字],\"cards\":[],\"actions\":[],\"followups\":[]}";
 
-const ADVICE_MAX_ITEMS: usize = 60;
+const ADVICE_MAX_ITEMS: usize = 120;
 const ADVICE_MAX_QUESTION: usize = 600;
 const ADVICE_MAX_CONTEXT_CHARS: usize = 12000;
 const ADVICE_MAX_FACTS: usize = 12;
 const ADVICE_MAX_HISTORY: usize = 4;
 const ADVICE_MAX_FACT_CHARS: usize = 300;
+const ADVICE_MAX_MEMORIES: usize = 8;
+const ADVICE_MAX_MEMORY_CHARS: usize = 120;
+const ADVICE_MAX_THREAD_SUMMARY_CHARS: usize = 300;
+const ADVICE_MAX_IMAGES: usize = 3;
+const ADVICE_MAX_CARDS: usize = 3;
+const ADVICE_MAX_FOLLOWUPS: usize = 3;
+const ADVICE_ACTION_TYPES: &[&str] = &[
+    "plan.setDay", "plan.autoWeek", "plan.adoptToday", "journal.add", "look.save",
+    "wishlist.add", "wishlist.update", "trip.create", "care.mark", "wash.start",
+    "note.append", "item.update",
+];
+const ADVICE_CARD_TYPES: &[&str] = &["items", "outfit", "plan", "list"];
 
 #[derive(serde::Deserialize)]
 struct AdviceTurn {
@@ -2073,10 +2100,11 @@ fn truncate_chars(s: &str, max: usize) -> String {
     }
 }
 
-/// 压缩顾问上下文（守卫单测：60 件摘要 / 12 条事实 / 12000 字符 / 问题 600 字 / 历史 4 条）：
-/// - 摘要单品超过 60 件只保留靠前（最相关）的 60 件，并回填 sent / truncated；
+/// 压缩顾问上下文（守卫单测：120 件摘要 / 12 条事实 / 12000 字符 / 问题 600 字 / 历史 4 条 / 记忆 8 条 / 摘要 300 字）：
+/// - 摘要单品超过 120 件只保留靠前（最相关）的 120 件，并回填 sent / truncated；
 /// - 去掉仅供前端的 chars 字段；单条事实截到 300 字；
-/// - 整体序列化后超过 12000 字符时，从摘要末尾逐件丢弃，仍超限再丢事实。
+/// - 相关记忆最多 8 条、每条 120 字；早前对话摘要最多 300 字；
+/// - 整体序列化后超过 12000 字符时，依次从摘要末尾丢件 → 事实末尾 → 记忆末尾 → 早前对话摘要。
 fn cap_advice_context(context: &serde_json::Value) -> serde_json::Value {
     let mut ctx = if context.is_object() {
         context.clone()
@@ -2107,6 +2135,46 @@ fn cap_advice_context(context: &serde_json::Value) -> serde_json::Value {
                 }
             }
         }
+        // v0.13.0：相关记忆（≤8 条、每条 ≤120 字，非字符串 / 空串丢弃）
+        if let Some(mems) = obj.get_mut("memories") {
+            let mut clean: Vec<serde_json::Value> = Vec::new();
+            if let Some(arr) = mems.as_array() {
+                for x in arr {
+                    if clean.len() >= ADVICE_MAX_MEMORIES {
+                        break;
+                    }
+                    let s = match x.as_str() {
+                        Some(s) => s.trim(),
+                        None => match x.get("text").and_then(|t| t.as_str()) {
+                            Some(s) => s.trim(),
+                            None => continue,
+                        },
+                    };
+                    if s.is_empty() {
+                        continue;
+                    }
+                    clean.push(serde_json::Value::String(truncate_chars(
+                        s,
+                        ADVICE_MAX_MEMORY_CHARS,
+                    )));
+                }
+            }
+            *mems = serde_json::Value::Array(clean);
+        }
+        // 早前对话滚动摘要：只保留 ≤300 字字符串，其余字段一律丢弃；空摘要 / 非对象整个移除
+        if let Some(thread) = obj.get("thread") {
+            let summary = thread
+                .get("summary")
+                .and_then(|x| x.as_str())
+                .map(|s| truncate_chars(s.trim(), ADVICE_MAX_THREAD_SUMMARY_CHARS))
+                .unwrap_or_default();
+            if summary.is_empty() {
+                obj.remove("thread");
+            } else {
+                *obj.get_mut("thread").expect("thread") =
+                    serde_json::json!({ "summary": summary });
+            }
+        }
     }
     let mut guard = 0usize;
     while ctx.to_string().chars().count() > ADVICE_MAX_CONTEXT_CHARS && guard < 256 {
@@ -2132,6 +2200,17 @@ fn cap_advice_context(context: &serde_json::Value) -> serde_json::Value {
             if !dropped {
                 if let Some(facts) = obj.get_mut("facts").and_then(|x| x.as_array_mut()) {
                     dropped = facts.pop().is_some();
+                }
+            }
+            // 仍超限时继续丢记忆末尾条目，最后才丢早前对话摘要
+            if !dropped {
+                if let Some(mems) = obj.get_mut("memories").and_then(|x| x.as_array_mut()) {
+                    dropped = mems.pop().is_some();
+                }
+            }
+            if !dropped {
+                if let Some(thread) = obj.get_mut("thread").and_then(|x| x.as_object_mut()) {
+                    dropped = thread.remove("summary").is_some();
                 }
             }
         }
@@ -2181,15 +2260,185 @@ fn build_advice_payload(
     })
 }
 
+/// 规范化卡片列表（供 parse_advice_reply 使用）：未知类型、缺内容的卡片丢弃，最多 3 张。
+fn clean_advice_cards(raw: Option<&serde_json::Value>) -> Vec<serde_json::Value> {
+    let mut out: Vec<serde_json::Value> = Vec::new();
+    let Some(arr) = raw.and_then(|x| x.as_array()) else {
+        return out;
+    };
+    for c in arr {
+        let Some(obj) = c.as_object() else { continue };
+        if out.len() >= ADVICE_MAX_CARDS {
+            break;
+        }
+        let kind = obj.get("type").and_then(|x| x.as_str()).unwrap_or("").trim();
+        if !ADVICE_CARD_TYPES.contains(&kind) {
+            continue;
+        }
+        let title = truncate_chars(
+            obj.get("title").and_then(|x| x.as_str()).unwrap_or("").trim(),
+            30,
+        );
+        let clean_ids = |max: usize| -> Vec<String> {
+            let mut ids: Vec<String> = Vec::new();
+            if let Some(list) = obj.get("itemIds").and_then(|x| x.as_array()) {
+                for x in list {
+                    if ids.len() >= max {
+                        break;
+                    }
+                    if let Some(s) = x.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        if s.chars().count() <= 64 && !ids.iter().any(|v| v == s) {
+                            ids.push(s.to_string());
+                        }
+                    }
+                }
+            }
+            ids
+        };
+        match kind {
+            "items" | "outfit" => {
+                let ids = clean_ids(6);
+                if ids.is_empty() {
+                    continue;
+                }
+                let mut card = serde_json::json!({ "type": kind, "title": title, "itemIds": ids });
+                if kind == "outfit" {
+                    let note = truncate_chars(
+                        obj.get("note").and_then(|x| x.as_str()).unwrap_or("").trim(),
+                        120,
+                    );
+                    if !note.is_empty() {
+                        card["note"] = serde_json::Value::String(note);
+                    }
+                }
+                out.push(card);
+            }
+            "plan" => {
+                let mut days: Vec<serde_json::Value> = Vec::new();
+                if let Some(list) = obj.get("days").and_then(|x| x.as_array()) {
+                    for d in list {
+                        if days.len() >= 7 {
+                            break;
+                        }
+                        let Some(dobj) = d.as_object() else { continue };
+                        let date = dobj.get("date").and_then(|x| x.as_str()).unwrap_or("").trim();
+                        let date_ok = date.len() == 10
+                            && date.as_bytes()[4] == b'-'
+                            && date.as_bytes()[7] == b'-'
+                            && date
+                                .chars()
+                                .enumerate()
+                                .all(|(i, ch)| i == 4 || i == 7 || ch.is_ascii_digit());
+                        if !date_ok || days.iter().any(|x| x["date"] == date) {
+                            continue;
+                        }
+                        let ids: Vec<String> = dobj
+                            .get("itemIds")
+                            .and_then(|x| x.as_array())
+                            .map(|list| {
+                                list.iter()
+                                    .filter_map(|x| x.as_str().map(str::trim))
+                                    .filter(|s| !s.is_empty() && s.chars().count() <= 64)
+                                    .take(6)
+                                    .map(|s| s.to_string())
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        if ids.is_empty() {
+                            continue;
+                        }
+                        days.push(serde_json::json!({ "date": date, "itemIds": ids }));
+                    }
+                }
+                if days.is_empty() {
+                    continue;
+                }
+                out.push(serde_json::json!({ "type": "plan", "title": title, "days": days }));
+            }
+            "list" => {
+                let lines: Vec<String> = obj
+                    .get("lines")
+                    .and_then(|x| x.as_array())
+                    .map(|list| {
+                        list.iter()
+                            .filter_map(|x| x.as_str().map(str::trim))
+                            .filter(|s| !s.is_empty())
+                            .take(8)
+                            .map(|s| truncate_chars(s, 90))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if lines.is_empty() {
+                    continue;
+                }
+                out.push(serde_json::json!({ "type": "list", "title": title, "lines": lines }));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// 规范化动作提案：只放行白名单类型且 args 为对象、体积不超过 800 字符的条目；
+/// 最多向客户端传递 8 条，由前端再做目标 id / 日期 / 上限 4 条的完整校验并统计丢弃数。
+fn clean_advice_actions(raw: Option<&serde_json::Value>) -> Vec<serde_json::Value> {
+    let mut out: Vec<serde_json::Value> = Vec::new();
+    let Some(arr) = raw.and_then(|x| x.as_array()) else {
+        return out;
+    };
+    for a in arr {
+        if out.len() >= 8 {
+            break;
+        }
+        let Some(obj) = a.as_object() else { continue };
+        let kind = obj.get("type").and_then(|x| x.as_str()).unwrap_or("").trim();
+        if !ADVICE_ACTION_TYPES.contains(&kind) {
+            continue;
+        }
+        let Some(args) = obj.get("args").filter(|x| x.is_object()) else {
+            continue;
+        };
+        if args.to_string().chars().count() > 800 {
+            continue;
+        }
+        out.push(serde_json::json!({ "type": kind, "args": args }));
+    }
+    out
+}
+
+/// 规范化后续追问：非空、去重、每条 ≤40 字、最多 3 条。
+fn clean_advice_followups(raw: Option<&serde_json::Value>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let Some(arr) = raw.and_then(|x| x.as_array()) else {
+        return out;
+    };
+    for x in arr {
+        if out.len() >= ADVICE_MAX_FOLLOWUPS {
+            break;
+        }
+        if let Some(s) = x.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            let t = truncate_chars(s, 40);
+            if !out.iter().any(|v| v == &t) {
+                out.push(t);
+            }
+        }
+    }
+    out
+}
+
 /// 解析顾问回复：
-/// - 优先按 JSON 读取 answer / verdict / reasons / calc / cites（verdict 只接受白名单，cites 取 1–99 的数字并去重，最多 6 个）；
-/// - 不是 JSON 但有一段自然语言时，整段作为回答（verdict 留空）；
+/// - 优先按 JSON 读取 answer / verdict / reasons / calc / cites（verdict 只接受白名单，cites 取 1–99 的数字并去重，最多 6 个），
+///   并清洗 cards（白名单类型 / 上限 3 张）、actions（白名单类型 / args 须为对象）、followups（上限 3 条）；
+/// - 不是 JSON 但有一段自然语言时，整段作为回答（verdict / cards / actions / followups 留空）；
 /// - 空内容、只有 JSON 而缺 answer 等格式问题都返回可读错误。
 fn parse_advice_reply(raw: &str) -> Result<serde_json::Value, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("AI 返回内容为空，请检查模型是否可用".into());
     }
+    let mut cards: Vec<serde_json::Value> = Vec::new();
+    let mut actions: Vec<serde_json::Value> = Vec::new();
+    let mut followups: Vec<String> = Vec::new();
     let (answer, verdict, reasons, calc, cites) = match extract_json_obj(trimmed) {
         Ok(v) => {
             let answer = v
@@ -2242,6 +2491,9 @@ fn parse_advice_reply(raw: &str) -> Result<serde_json::Value, String> {
                     }
                 }
             }
+            cards = clean_advice_cards(v.get("cards"));
+            actions = clean_advice_actions(v.get("actions"));
+            followups = clean_advice_followups(v.get("followups"));
             (truncate_chars(&answer, 800), verdict, reasons, calc, cites)
         }
         Err(_) => {
@@ -2262,12 +2514,79 @@ fn parse_advice_reply(raw: &str) -> Result<serde_json::Value, String> {
         "verdict": verdict,
         "reasons": reasons,
         "calc": calc,
-        "cites": cites
+        "cites": cites,
+        "cards": cards,
+        "actions": actions,
+        "followups": followups
     }))
 }
 
+/// 发送一次 Chat Completions 请求：返回 (HTTP 状态码, 响应正文)。
+async fn post_chat_request(
+    client: &reqwest::Client,
+    url: &str,
+    api_key: &str,
+    session_id: Option<&str>,
+    body: &serde_json::Value,
+) -> Result<(u16, String), String> {
+    let req = apply_ai_headers(client.post(url).json(body), url, api_key, session_id);
+    let resp = req.send().await.map_err(|e| {
+        if e.is_timeout() {
+            "请求超时（45 秒内未响应），请稍后再试".to_string()
+        } else {
+            format!("无法连接 AI 服务：{e}")
+        }
+    })?;
+    let status = resp.status().as_u16();
+    let raw = resp
+        .text()
+        .await
+        .map_err(|e| format!("读取 AI 响应失败：{e}"))?;
+    Ok((status, raw))
+}
+
+/// 判断带图请求失败是否因为当前模型 / 接口不接受图片输入（此时应自动降级为纯文字重试一次）。
+fn is_image_unsupported_reply(status: u16, raw: &str) -> bool {
+    if !matches!(status, 400 | 404 | 415 | 422) {
+        return false;
+    }
+    let brief = ai_error_brief(raw).to_lowercase();
+    if brief.contains("image_url")
+        || brief.contains("image input")
+        || brief.contains("images are not supported")
+        || brief.contains("image is not supported")
+        || brief.contains("does not support image")
+        || brief.contains("does not support vision")
+        || brief.contains("not support image")
+        || brief.contains("多模态")
+        || brief.contains("不支持图片")
+        || brief.contains("不支持图像")
+    {
+        return true;
+    }
+    brief.contains("image")
+        && (brief.contains("unsupported") || brief.contains("not support") || brief.contains("invalid"))
+}
+
+/// 从 Chat Completions 响应里取出 assistant 文本（兼容 OpenAI 信封与直接返回 JSON 的网关）。
+fn extract_chat_content(raw: &str) -> String {
+    if let Ok(envelope) = serde_json::from_str::<serde_json::Value>(raw) {
+        if let Some(c) = envelope
+            .get("choices")
+            .and_then(|x| x.get(0))
+            .and_then(|x| x.get("message"))
+            .and_then(|x| x.get("content"))
+            .and_then(|x| x.as_str())
+        {
+            return c.to_string();
+        }
+    }
+    raw.to_string()
+}
+
 /// AI 衣橱顾问：买前评估（buy）/ 本周搭配（week）/ 自由提问（chat）。
-/// 只发送压缩后的衣橱摘要与本地核查事实；可选附带一张商品图（data URL）。
+/// 只发送压缩后的衣橱摘要、本地核查事实、相关记忆与早前对话摘要；可附带最多 3 张图片（data URL）。
+/// 模型 / 接口不接受图片时自动改为纯文字重试一次，并在返回结果里标注 fallback = "text-only"。
 /// 密钥仅用于本次请求头，不写日志、不回显在错误信息里。
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
@@ -2280,6 +2599,7 @@ async fn ai_advice(
     context: serde_json::Value,
     history: Option<Vec<AdviceTurn>>,
     image: Option<String>,
+    images: Option<Vec<String>>,
     session_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
     if model.trim().is_empty() {
@@ -2288,74 +2608,91 @@ async fn ai_advice(
     let url = chat_completions_url(&base_url)?;
     let payload_ctx = build_advice_payload(&mode, &question, &context, history.as_deref());
     let user_text = payload_ctx.to_string();
-    let user_content = match image
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        Some(img) => {
-            if !img.starts_with("data:image/") {
-                return Err("商品图片格式不正确，请重新选择图片".into());
+    // v0.13.0：多图（商品图 + 实拍 / 参考图，最多 3 张）；兼容旧的单图 image 参数
+    let mut imgs: Vec<String> = Vec::new();
+    if let Some(one) = image.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        imgs.push(one.to_string());
+    }
+    if let Some(list) = images.as_ref() {
+        for raw in list {
+            let s = raw.trim();
+            if s.is_empty() || imgs.iter().any(|x| x == s) {
+                continue;
             }
-            serde_json::json!([
-                { "type": "text", "text": user_text },
-                { "type": "image_url", "image_url": { "url": img } }
-            ])
+            imgs.push(s.to_string());
         }
-        None => serde_json::Value::String(user_text),
+    }
+    if imgs.len() > ADVICE_MAX_IMAGES {
+        imgs.truncate(ADVICE_MAX_IMAGES);
+    }
+    for im in &imgs {
+        if !im.starts_with("data:image/") {
+            return Err("商品图片格式不正确，请重新选择图片".into());
+        }
+    }
+    let make_body = |with_images: bool| -> serde_json::Value {
+        let user_content = if with_images && !imgs.is_empty() {
+            let mut parts: Vec<serde_json::Value> =
+                vec![serde_json::json!({ "type": "text", "text": user_text })];
+            for im in &imgs {
+                parts.push(serde_json::json!({ "type": "image_url", "image_url": { "url": im } }));
+            }
+            serde_json::Value::Array(parts)
+        } else {
+            serde_json::Value::String(user_text.clone())
+        };
+        serde_json::json!({
+            "model": model.trim(),
+            "messages": [
+                { "role": "system", "content": ADVICE_SYSTEM_PROMPT },
+                { "role": "user", "content": user_content }
+            ],
+            "temperature": 0.4,
+            "stream": false
+        })
     };
-    let body = serde_json::json!({
-        "model": model.trim(),
-        "messages": [
-            { "role": "system", "content": ADVICE_SYSTEM_PROMPT },
-            { "role": "user", "content": user_content }
-        ],
-        "temperature": 0.4,
-        "stream": false
-    });
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(45))
         .user_agent(AI_UA)
         .build()
         .map_err(|e| format!("网络客户端初始化失败：{e}"))?;
-    let req = apply_ai_headers(
-        client.post(&url).json(&body),
+    let (mut status, mut raw) = post_chat_request(
+        &client,
         &url,
         &api_key,
         session_id.as_deref(),
-    );
-    let resp = req.send().await.map_err(|e| {
-        if e.is_timeout() {
-            "请求超时（45 秒内未响应），请稍后再试".to_string()
-        } else {
-            format!("无法连接 AI 服务：{e}")
-        }
-    })?;
-    let status = resp.status();
-    let raw = resp
-        .text()
-        .await
-        .map_err(|e| format!("读取 AI 响应失败：{e}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "AI 服务返回 {}：{}",
-            status.as_u16(),
-            ai_error_brief(&raw)
-        ));
+        &make_body(true),
+    )
+    .await?;
+    let mut fallback_text_only = false;
+    // 模型 / 接口不接受图片输入：自动去掉图片重试一次，避免用户卡在 400
+    if !(200..300).contains(&status)
+        && !imgs.is_empty()
+        && is_image_unsupported_reply(status, &raw)
+    {
+        fallback_text_only = true;
+        let retry = post_chat_request(
+            &client,
+            &url,
+            &api_key,
+            session_id.as_deref(),
+            &make_body(false),
+        )
+        .await?;
+        status = retry.0;
+        raw = retry.1;
     }
-    let mut content = raw.clone();
-    if let Ok(envelope) = serde_json::from_str::<serde_json::Value>(&raw) {
-        if let Some(c) = envelope
-            .get("choices")
-            .and_then(|x| x.get(0))
-            .and_then(|x| x.get("message"))
-            .and_then(|x| x.get("content"))
-            .and_then(|x| x.as_str())
-        {
-            content = c.to_string();
+    if !(200..300).contains(&status) {
+        return Err(format!("AI 服务返回 {}：{}", status, ai_error_brief(&raw)));
+    }
+    let content = extract_chat_content(&raw);
+    let mut out = parse_advice_reply(&content)?;
+    if fallback_text_only {
+        if let Some(o) = out.as_object_mut() {
+            o.insert("fallback".into(), serde_json::json!("text-only"));
         }
     }
-    parse_advice_reply(&content)
+    Ok(out)
 }
 
 #[tauri::command]
@@ -2490,6 +2827,55 @@ mod tests {
         assert!(res.warning.is_none(), "unexpected warning: {:?}", res.warning);
         assert!(dir.join("media").join(&res.cut_name).exists());
         assert!(dir.join("media").join(&res.orig_name).exists());
+        // 成片在原片中的裁切框：非零、落在原片尺寸内，且宽高比与成片一致
+        let [cx, cy, cw, ch] = res.crop_box;
+        assert!(cw > 0 && ch > 0, "crop box must be non-empty: {:?}", res.crop_box);
+        assert!(
+            cx + cw <= res.src_width && cy + ch <= res.src_height,
+            "crop box {:?} out of source {}x{}",
+            res.crop_box,
+            res.src_width,
+            res.src_height
+        );
+        let crop_ratio = cw as f32 / ch as f32;
+        let cut_ratio = res.width as f32 / res.height as f32;
+        assert!(
+            (crop_ratio - cut_ratio).abs() / cut_ratio < 0.06,
+            "crop ratio {crop_ratio} should match cut ratio {cut_ratio}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn map_crop_box_scales_clamps_and_keeps_min_one_pixel() {
+        assert_eq!(
+            map_crop_box((100, 50, 200, 100), (1000, 1000), (500, 500)),
+            [50, 25, 100, 50]
+        );
+        // 越界部分被钳制在目标尺寸内
+        assert_eq!(
+            map_crop_box((990, 990, 100, 100), (1000, 1000), (1000, 1000)),
+            [990, 990, 10, 10]
+        );
+        // 映射后不足 1 像素时至少保留 1 像素
+        assert_eq!(
+            map_crop_box((0, 0, 1, 1), (4000, 4000), (100, 100)),
+            [0, 0, 1, 1]
+        );
+        // 源尺寸为 0 时不除零、不 panic
+        assert_eq!(map_crop_box((0, 0, 4, 4), (0, 0), (10, 10)), [0, 0, 4, 4]);
+    }
+
+    #[test]
+    fn passthrough_reports_tight_crop_box_in_source_pixels() {
+        let dir = std::env::temp_dir().join(format!("wardrobe-test-cropbox-{}", now_ms()));
+        fs::create_dir_all(dir.join("media")).unwrap();
+        // 40×40：左半不透明、右半透明 → 走透明底直通，内容 bbox 为 20×40，四周留 6px 边距
+        let res = process_photo_test(dir.clone(), rgba_png_url(40, 40, true)).expect("passthrough");
+        assert_eq!(res.engine, "alpha-passthrough");
+        assert_eq!((res.width, res.height), (26, 40));
+        // 原图未缩放（最长边 40 < 1400）→ 裁切框直接是原图像素坐标
+        assert_eq!(res.crop_box, [0, 0, 26, 40]);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -3157,6 +3543,10 @@ mod tests {
         assert!(res.auto_saved);
         assert_eq!(fs::read(dir.join("media").join("u-1797757810481-auto.png")).unwrap(), old_bytes);
         assert!(!fs::read(dir.join("media").join(name)).unwrap().is_empty());
+        // 再次覆盖：自动结果备份已存在，不再覆盖（保留最早的自动结果），auto_saved 为 false
+        let res2 = replace_cutout_blocking(dir.clone(), b64.clone(), name.to_string()).expect("replace again");
+        assert!(!res2.auto_saved);
+        assert_eq!(fs::read(dir.join("media").join("u-1797757810481-auto.png")).unwrap(), old_bytes);
         let back = image::load_from_memory(&fs::read(dir.join("media").join(name)).unwrap()).unwrap().to_rgba8();
         assert_eq!(back.dimensions(), (32, 32));
         // 整张不透明的成片被拒绝；非法文件名被拒绝
@@ -3256,5 +3646,150 @@ mod tests {
         }
         assert!(parse_advice_reply("{}").unwrap_err().contains("缺少 answer"));
         assert!(parse_advice_reply("  ").unwrap_err().contains("为空"));
+        // 旧格式回复没有 cards / actions / followups，返回空数组
+        let legacy = parse_advice_reply("{\"answer\":\"可以买\"}").unwrap();
+        assert!(legacy["cards"].as_array().unwrap().is_empty());
+        assert!(legacy["actions"].as_array().unwrap().is_empty());
+        assert!(legacy["followups"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn parses_advice_cards_actions_and_followups_with_whitelist() {
+        let raw = serde_json::json!({
+            "answer": "周三可穿驼色大衣配灰裤。",
+            "verdict": "—",
+            "cards": [
+                {"type":"outfit","title":"周三见客户","itemIds":["camel-coat","grey-trouser","camel-coat",""],"note":"稳","extra":"drop"},
+                {"type":"bogus","itemIds":["x"]},
+                {"type":"items","title":"","itemIds":[]},
+                {"type":"plan","title":"一周","days":[{"date":"2026-12-30","itemIds":["camel-coat"]},{"date":"bad","itemIds":["camel-coat"]},{"date":"2026-12-31","itemIds":[]}]},
+                {"type":"list","title":"清单","lines":["长".repeat(120), "", "第二条", 3]},
+                {"type":"items","itemIds":["ivory-shirt"]}
+            ],
+            "actions": [
+                {"type":"plan.setDay","args":{"date":"2026-12-30","ids":["camel-coat","grey-trouser"]},"label":"模型自写标签"},
+                {"type":"delete.item","args":{"id":"camel-coat"}},
+                {"type":"note.append","args":"not-object"},
+                {"type":"note.append","args":{"id":"camel-coat","text":"x".repeat(900)}},
+                {"type":"wash.start","args":{"id":"ivory-shirt"}}
+            ],
+            "followups": ["这条怎么更正式？", "", "这条怎么更正式？", "追".repeat(60), "第三条追问", "第四条追问"]
+        })
+        .to_string();
+        let out = parse_advice_reply(&raw).expect("parse");
+        // 卡片：坏类型 / 缺 id 丢弃，最多 3 张；字段被截断且不透传额外字段
+        let cards = out["cards"].as_array().unwrap();
+        assert_eq!(cards.len(), 3);
+        assert_eq!(cards[0]["type"], "outfit");
+        assert_eq!(cards[0]["itemIds"], serde_json::json!(["camel-coat", "grey-trouser"]));
+        assert_eq!(cards[0]["note"], "稳");
+        assert!(cards[0].get("extra").is_none());
+        assert_eq!(cards[1]["type"], "plan");
+        assert_eq!(cards[1]["days"].as_array().unwrap().len(), 1);
+        assert_eq!(cards[1]["days"][0]["date"], "2026-12-30");
+        assert_eq!(cards[2]["type"], "list");
+        assert_eq!(cards[2]["lines"][0].as_str().unwrap().chars().count(), 90);
+        assert_eq!(cards[2]["lines"].as_array().unwrap().len(), 2);
+        // 动作：未知类型 / 非对象 args / 超大 args 丢弃，模型自写 label 不透传
+        let acts = out["actions"].as_array().unwrap();
+        assert_eq!(acts.len(), 2);
+        assert_eq!(acts[0]["type"], "plan.setDay");
+        assert!(acts[0].get("label").is_none());
+        assert_eq!(acts[0]["args"]["date"], "2026-12-30");
+        assert_eq!(acts[1]["type"], "wash.start");
+        // 追问：去重、空串丢弃、每条截到 40 字、最多 3 条
+        let f = out["followups"].as_array().unwrap();
+        assert_eq!(f.len(), 3);
+        assert_eq!(f[0], "这条怎么更正式？");
+        assert_eq!(f[1].as_str().unwrap().chars().count(), 40);
+        assert_eq!(f[2], "第三条追问");
+        // 纯文本回复：新字段为空数组
+        let plain = parse_advice_reply("建议穿驼色大衣。").unwrap();
+        assert!(plain["cards"].as_array().unwrap().is_empty());
+        assert!(plain["actions"].as_array().unwrap().is_empty());
+        assert!(plain["followups"].as_array().unwrap().is_empty());
+        // 提示词包含动作协议与卡片格式说明
+        assert!(ADVICE_SYSTEM_PROMPT.contains("\"actions\""));
+        assert!(ADVICE_SYSTEM_PROMPT.contains("plan.setDay"));
+        assert!(ADVICE_SYSTEM_PROMPT.contains("cards"));
+        assert!(ADVICE_SYSTEM_PROMPT.contains("followups"));
+    }
+
+    #[test]
+    fn advice_payload_caps_memories_and_thread_summary() {
+        let mut memories: Vec<serde_json::Value> = (0..15)
+            .map(|i| serde_json::json!(format!("记忆{i}：{}", "偏".repeat(200))))
+            .collect();
+        memories.push(serde_json::json!(123));
+        memories.push(serde_json::json!("  "));
+        memories.push(serde_json::json!({ "text": "对象形态也应保留" }));
+        let ctx = serde_json::json!({
+            "summary": { "items": [], "total": 0 },
+            "facts": [],
+            "memories": memories,
+            "thread": { "summary": "摘".repeat(600), "extra": "drop-me" }
+        });
+        let p = build_advice_payload("chat", "你好", &ctx, None);
+        let c = &p["context"];
+        let mems = c["memories"].as_array().expect("memories array");
+        assert_eq!(mems.len(), ADVICE_MAX_MEMORIES);
+        assert!(mems.iter().all(|m| m.is_string()));
+        assert!(mems[0]
+            .as_str()
+            .unwrap()
+            .chars()
+            .count()
+            <= ADVICE_MAX_MEMORY_CHARS);
+        let sum = c["thread"]["summary"].as_str().expect("summary");
+        assert_eq!(sum.chars().count(), ADVICE_MAX_THREAD_SUMMARY_CHARS);
+        assert!(c["thread"].get("extra").is_none());
+        assert!(c.to_string().chars().count() <= ADVICE_MAX_CONTEXT_CHARS);
+
+        // 非数组 / 非对象形态的 memories 与 thread 被清理
+        let bad = build_advice_payload(
+            "buy",
+            "hi",
+            &serde_json::json!({ "memories": "bad", "thread": "bad" }),
+            None,
+        );
+        assert!(bad["context"]["memories"].as_array().unwrap().is_empty());
+        assert!(bad["context"]["thread"].is_null() || bad["context"]["thread"].get("summary").is_none());
+
+        // 超总字符预算时先丢记忆末尾，再丢早前对话摘要
+        let heavy = serde_json::json!({
+            "memories": (0..8).map(|i| format!("记忆{i}：{}", "偏".repeat(110))).collect::<Vec<_>>(),
+            "thread": { "summary": "摘".repeat(300) },
+            "facts": []
+        });
+        let capped = build_advice_payload("chat", "hi", &heavy, None);
+        let cc = &capped["context"];
+        assert!(cc.to_string().chars().count() <= ADVICE_MAX_CONTEXT_CHARS);
+        assert!(cc["memories"].as_array().unwrap().len() <= ADVICE_MAX_MEMORIES);
+
+        // 提示词说明记忆与对话摘要的使用规则
+        assert!(ADVICE_SYSTEM_PROMPT.contains("context.memories"));
+        assert!(ADVICE_SYSTEM_PROMPT.contains("context.thread.summary"));
+    }
+
+    #[test]
+    fn image_unsupported_replies_are_detected_for_text_only_retry() {
+        assert!(is_image_unsupported_reply(
+            400,
+            "{\"error\":{\"message\":\"image_url is not supported by this model\"}}"
+        ));
+        assert!(is_image_unsupported_reply(
+            422,
+            "{\"error\":\"该模型不支持图片输入\"}"
+        ));
+        assert!(!is_image_unsupported_reply(
+            401,
+            "{\"error\":{\"message\":\"invalid api key\"}}"
+        ));
+        assert!(!is_image_unsupported_reply(429, "quota exceeded"));
+        assert!(!is_image_unsupported_reply(
+            400,
+            "{\"error\":{\"message\":\"model not found\"}}"
+        ));
+        assert!(!is_image_unsupported_reply(200, "image"));
     }
 }

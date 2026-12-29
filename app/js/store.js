@@ -7,7 +7,7 @@
 /* ================= 3. 运行时状态 ================= */
 let db = null;
 const mediaMap = Object.create(null); // 文件名 → dataURL（用户新增藏品成片）
-const state = { cat: CAT_FULL, room: ROOM_FULL, quick: null, q: '', sort: 'curated', selected: null, outfit: 0, appVersion: '0.10.0', aiBusy: false };
+const state = { cat: CAT_FULL, room: ROOM_FULL, quick: null, q: '', sort: 'curated', selected: null, outfit: 0, appVersion: '0.13.0', aiBusy: false };
 
 const getItem = id => (db ? db.items.find(i => i.id === id) : null);
 // 出藏（v0.2）：归档保留档案与日志，但不再出现在展厅、推荐、自定搭配与在藏统计中
@@ -312,6 +312,9 @@ function normalizeDb() {
   if (s.ai.baseUrl == null) s.ai.baseUrl = '';
   if (s.ai.apiKey == null) s.ai.apiKey = '';
   if (s.ai.model == null) s.ai.model = 'gpt-4o-mini';
+  // v0.13.0：视觉模型（编目 / 看图；留空沿用文本模型）
+  if (s.ai.visionModel == null) s.ai.visionModel = '';
+  else s.ai.visionModel = String(s.ai.visionModel).trim().slice(0, 80);
   // 身体档案随顾问请求发送给模型（默认开启；关闭后顾问只收到衣橱摘要与核查事实）
   if (s.ai.useProfile == null) s.ai.useProfile = true;
   // v0.10.0：类别 / 展区 / 个人档案在其余字段之前校验，后续条目与愿望清单都引用归一后的 CATS / ROOMS
@@ -395,6 +398,11 @@ function normalizeDb() {
     if (!it.filter) it.filter = 'none';
     if (it.wears == null) it.wears = 0;
     if (it.price == null) it.price = 0;
+    // v0.11.0：标价（与购入价同时保留；旧数据缺省 0）
+    {
+      const lp = Number(it.listPrice);
+      it.listPrice = Number.isFinite(lp) && lp > 0 ? Math.round(lp * 100) / 100 : 0;
+    }
     if (it.cat == null) it.cat = '上装';
     if (it.seasons == null) it.seasons = '四季';
     if (!it.tone) it.tone = 'blue';
@@ -469,6 +477,156 @@ function normalizeDb() {
       advice: String(w.advice || '').slice(0, 160),
       createdAt: String(w.createdAt || TODAY_ISO).slice(0, 10)
     }));
+  normalizeAssistant();
+}
+
+/* ================= 衣橱助手本地存储（v0.13.0 阶段 B） =================
+ * db.assistant = { threads, memories, feedback }
+ * - threads：本地会话线程（≤20 条，每条 ≤60 条消息），只存精简后的消息，刷新后可继续；只存本机。
+ * - memories：长期记忆（用户「记住…」/「记住这条」）与买前评估决策记录（≤80 条）。
+ * - feedback：每条回答的「有用 / 没用」标记（≤300 条），仅本地留存，不做自动训练。 */
+function normalizeAssistant() {
+  const now = () => (typeof TODAY_ISO !== 'undefined' && TODAY_ISO ? TODAY_ISO : new Date().toISOString().slice(0, 10));
+  const dateStr = v => (/^\d{4}-\d{2}-\d{2}/.test(String(v || '')) ? String(v).slice(0, 10) : now());
+  const itemExists = id => !!(db && Array.isArray(db.items) && db.items.some(it => it && it.id === id));
+  const cleanTargets = raw => {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    raw.forEach(t => {
+      if (!t || typeof t !== 'object') return;
+      const value = String(t.value || '').trim().slice(0, 80);
+      const label = String(t.label || '').trim().slice(0, 60);
+      if (!value || !label) return;
+      if (value.startsWith('item:') && !itemExists(value.slice(5))) return;
+      if (value.startsWith('wish:') && value !== 'wish:new' && !(Array.isArray(db.wishlist) && db.wishlist.some(w => w && w.id === value.slice(5)))) return;
+      if (out.some(x => x.value === value)) return;
+      out.push({ value, label });
+    });
+    return out.slice(0, 6);
+  };
+  const cleanCtxMeta = c => {
+    if (!c || typeof c !== 'object') return null;
+    const meta = { mode: ['buy', 'week', 'chat'].includes(c.mode) ? c.mode : 'chat' };
+    const p = c.parsed && typeof c.parsed === 'object' ? c.parsed : null;
+    if (p) {
+      meta.parsed = {
+        name: String(p.name || '').slice(0, 24), brand: String(p.brand || '').slice(0, 24),
+        cat: String(p.cat || '').slice(0, 12), colorFamily: String(p.colorFamily || '').slice(0, 16),
+        colorKey: String(p.colorKey || '').slice(0, 24), price: Math.max(0, Number(p.price) || 0),
+        materials: Array.isArray(p.materials) ? p.materials.filter(x => typeof x === 'string').slice(0, 6) : []
+      };
+    }
+    if (typeof c.refId === 'string' && itemExists(c.refId)) meta.refId = c.refId;
+    if (typeof c.wishMatchId === 'string' && Array.isArray(db.wishlist) && db.wishlist.some(w => w && w.id === c.wishMatchId)) meta.wishMatchId = c.wishMatchId;
+    return meta;
+  };
+  const cleanActions = raw => {
+    if (!Array.isArray(raw)) return [];
+    const types = ['plan.setDay', 'plan.autoWeek', 'plan.adoptToday', 'journal.add', 'look.save', 'wishlist.add', 'wishlist.update', 'trip.create', 'care.mark', 'wash.start', 'note.append', 'item.update'];
+    const out = [];
+    raw.forEach(a => {
+      if (!a || typeof a !== 'object' || !types.includes(a.type)) return;
+      const state = ['pending', 'done', 'undone', 'failed'].includes(a.state) ? a.state : 'pending';
+      out.push({
+        type: a.type,
+        args: a.args && typeof a.args === 'object' && !Array.isArray(a.args) ? JSON.parse(JSON.stringify(a.args)) : {},
+        label: String(a.label || '').slice(0, 80),
+        detail: String(a.detail || '').slice(0, 160),
+        state,
+        // 撤销栈只在当前运行内存里：重新打开后已执行动作仍标记为已执行，但不再显示可撤销
+        undoId: '',
+        result: String(a.result || '').slice(0, 120)
+      });
+    });
+    return out.slice(0, 4);
+  };
+  const cleanMsg = m => {
+    if (!m || typeof m !== 'object') return null;
+    const role = m.role === 'user' ? 'user' : 'assistant';
+    const text = String(m.text == null ? '' : m.text).slice(0, 2000);
+    if (!text) return null;
+    const out = { id: Math.max(1, Math.round(Number(m.id) || 0)) || 1, role, text };
+    if (role === 'user') return out;
+    if (m.local) out.local = true;
+    if (m.isError) out.isError = true;
+    if (m.verdict) out.verdict = String(m.verdict).slice(0, 8);
+    if (Array.isArray(m.reasons)) out.reasons = m.reasons.filter(x => typeof x === 'string' && x.trim()).slice(0, 4).map(x => x.slice(0, 80));
+    if (m.calc) out.calc = String(m.calc).slice(0, 140);
+    if (Array.isArray(m.citeIds)) out.citeIds = [...new Set(m.citeIds.filter(x => typeof x === 'string' && itemExists(x)))].slice(0, 6);
+    if (Array.isArray(m.cards) && m.cards.length) {
+      out.cards = typeof assistantNormalizeCards === 'function' ? assistantNormalizeCards(m.cards) : [];
+    }
+    if (Array.isArray(m.actions) && m.actions.length) out.actions = cleanActions(m.actions);
+    if (m.droppedActions > 0) out.droppedActions = Math.min(999, Math.round(Number(m.droppedActions) || 0));
+    if (Array.isArray(m.followups) && m.followups.length) {
+      out.followups = m.followups.filter(x => typeof x === 'string' && x.trim()).slice(0, 3).map(x => x.slice(0, 40));
+    }
+    if (m.feedback === 'up' || m.feedback === 'down') out.feedback = m.feedback;
+    if (m.remembered) out.remembered = true;
+    if (m.saved) out.saved = String(m.saved).slice(0, 80);
+    if (m.fallback === 'text-only') out.fallback = 'text-only';
+    const meta = cleanCtxMeta(m.ctxMeta || (m.ctx ? Object.assign({ refId: m.ctx.ref && m.ctx.ref.id, wishMatchId: m.ctx.wishMatch && m.ctx.wishMatch.id }, m.ctx) : null));
+    if (meta) out.ctxMeta = meta;
+    if (Array.isArray(m.targets) && m.targets.length) out.targets = cleanTargets(m.targets);
+    return out;
+  };
+  if (!db.assistant || typeof db.assistant !== 'object' || Array.isArray(db.assistant)) db.assistant = {};
+  const asst = db.assistant;
+
+  asst.threads = (Array.isArray(asst.threads) ? asst.threads : [])
+    .filter(t => t && typeof t === 'object' && String(t.id || '').trim())
+    .map((t, i) => {
+      const msgs = (Array.isArray(t.msgs) ? t.msgs : []).map(cleanMsg).filter(Boolean).slice(-60);
+      const firstUser = msgs.find(m => m.role === 'user');
+      const titleRaw = String(t.title || '').trim().replace(/\s+/g, ' ').slice(0, 30);
+      const title = titleRaw || (firstUser ? String(firstUser.text).replace(/\s+/g, ' ').slice(0, 18) : '未命名会话');
+      const mode = ['buy', 'week', 'chat'].includes(t.mode) ? t.mode : 'chat';
+      const created = String(t.createdAt || '').slice(0, 24) || now();
+      const updated = String(t.updatedAt || '').slice(0, 24) || created;
+      const out = {
+        id: String(t.id).slice(0, 48), title, mode,
+        refId: typeof t.refId === 'string' && itemExists(t.refId) ? t.refId : '',
+        createdAt: created, updatedAt: updated,
+        summary: String(t.summary || '').replace(/\s+/g, ' ').slice(0, 200),
+        msgs
+      };
+      return out;
+    })
+    .filter(t => t.msgs.length > 0)
+    .slice(-20);
+
+  const mems = [];
+  const memIds = new Set();
+  (Array.isArray(asst.memories) ? asst.memories : []).forEach((m, i) => {
+    if (!m || typeof m !== 'object') return;
+    const text = String(m.text == null ? '' : m.text).replace(/\s+/g, ' ').trim().slice(0, 120);
+    if (!text) return;
+    let id = String(m.id || ('mem-' + i)).slice(0, 48);
+    if (memIds.has(id)) id = id.slice(0, 38) + '-' + i;
+    memIds.add(id);
+    mems.push({
+      id, text,
+      kind: m.kind === 'decision' ? 'decision' : 'memory',
+      source: String(m.source || '对话').slice(0, 12),
+      mode: ['buy', 'week', 'chat'].includes(m.mode) ? m.mode : '',
+      cat: String(m.cat || '').slice(0, 12),
+      name: String(m.name || '').slice(0, 24),
+      at: dateStr(m.at)
+    });
+  });
+  asst.memories = mems.slice(-80);
+
+  asst.feedback = (Array.isArray(asst.feedback) ? asst.feedback : [])
+    .filter(f => f && typeof f === 'object' && (f.useful === 'up' || f.useful === 'down'))
+    .map(f => ({
+      threadId: String(f.threadId || '').slice(0, 48),
+      msgId: Math.max(0, Math.round(Number(f.msgId) || 0)),
+      useful: f.useful,
+      mode: ['buy', 'week', 'chat'].includes(f.mode) ? f.mode : '',
+      at: String(f.at || '').slice(0, 24),
+      text: String(f.text || '').replace(/\s+/g, ' ').slice(0, 80)
+    }))
+    .slice(-300);
 }
 
 /* ================= 主题（v0.9.0 P2-3：浅色象牙 / 夜览 / 跟随系统） ================= */

@@ -1,11 +1,16 @@
 /* ============================================================================
- * 衣橱 · MAISON WARDROBE — 衣橱顾问（v0.8.0 · P2-1）
+ * 衣橱 · MAISON WARDROBE — 衣橱顾问（v0.8.0 · P2-1；v0.12.0 阶段 A；v0.13.0 阶段 B）
  * 买前评估 / 本周搭配 / 自由提问：
  *   1) 先跑本地确定性核查（同类别 / 同色系 / 同材质已有几件、估算单次成本、愿望清单重复、预算）；
- *   2) 已配置 AI 时，只把压缩后的衣橱摘要（最多 60 件）与核查事实交给模型，返回文字建议；
- *   3) 未配置 AI 时只展示本地核查，不假装智能，也不发送任何内容；
- *   4) 回复可「存为备注」写入藏品 note 或愿望清单 advice；
- *   5) 密钥只经 api 层发往用户填写的接口，不写日志、错误信息里脱敏。
+ *   2) 已配置 AI 时，把按相关性排序的摘要（最多 120 件、约 8,800 字符预算）、核查事实、衣橱状态、
+ *      相关长期记忆（≤8 条）、早前对话摘要与最多 3 张图片交给模型；未配置 AI 时只做本地核查；
+ *   3) 回复支持卡片（outfit / items / plan / list）、待确认动作（点击后才由本地执行，可撤销）、
+ *      后续追问、有用 / 没用反馈与「记住这条」；
+ *   4) 会话保存在本机 db.assistant.threads（最多 20 个会话 × 60 条消息），超过 8 轮滚动摘要；
+ *      买前评估的 AI 结论自动进入决策记录；记忆 / 会话 / 反馈都不随请求全量外发；
+ *   5) 文本模型与视觉模型分开配置；带图提问用视觉模型，模型不支持图片时自动降级为纯文字重试；
+ *   6) 动作只做白名单校验后的本地写入，不提供删除 / 出藏 / 改价格等危险操作；
+ *   7) 密钥只经 api 层发往用户填写的接口，不写日志、错误信息里脱敏。
  * ========================================================================== */
 'use strict';
 
@@ -13,12 +18,26 @@ const advisorModal = $('#advisorModal'), advisorLogEl = $('#advisorLog'), adviso
 const advisorAskLabelEl = $('#advisorAskLabel'), advisorFactsEl = $('#advisorFacts'), advisorSendInfoEl = $('#advisorSendInfo');
 const advisorRefEl = $('#advisorRef'), advisorInputLabelEl = $('#advisorInputLabel'), advisorStepsEl = $('#advisorSteps');
 const advisorImageFileEl = $('#advisorImageFile'), advisorImagePickEl = $('#advisorImagePick'), advisorImageClearEl = $('#advisorImageClear');
-const advisorImageNameEl = $('#advisorImageName'), advisorImagePrevEl = $('#advisorImagePrev'), advisorImageThumbEl = $('#advisorImageThumb');
+const advisorImageNameEl = $('#advisorImageName'), advisorImagePrevEl = $('#advisorImagePrev');
+const advisorChipsEl = $('#advisorChips');
+const advisorThreadListEl = $('#advisorThreadList'), advisorThreadNewEl = $('#advisorThreadNew'), advisorThreadClearEl = $('#advisorThreadClear');
+const advisorSendListEl = $('#advisorSendList');
 
-const ADV_MAX_ITEMS = 60;
+const ADV_MAX_ITEMS = 120;
+const ADV_SUMMARY_CHARS = 8800; // 摘要字符预算：与本地事实、日历等合计不超过约 12k 字符
 const ADV_MAX_QUESTION = 600;
-const ADV_ASSUMED_WEARS_PER_YEAR = 20; // 买前估算首年单次成本：按每年穿 20 次
 const ADV_MAX_IMAGE_BYTES = 6 * 1024 * 1024;
+const ADV_MAX_IMAGES = 3; // 最多 3 张：商品图 / 实拍 / 参考图
+const ADV_IMG_SIDE = 1024; // 压缩后最长边上限
+const ADV_IMG_BYTES = 1.5 * 1024 * 1024; // 压缩后每张上限
+const ADV_THREADS_MAX = 20;
+const ADV_THREAD_MSGS_MAX = 60;
+const ADV_CHIPS = {
+  buy: ['黑色羊毛大衣 ¥5200', '米色羊绒针织衫 ¥1290', '白色真丝衬衫 ¥890'],
+  week: ['这周怎么搭？', '周三见客户穿什么？', '下雨天穿什么鞋？', '先排久未上身的'],
+  chat: ['我缺什么？', '哪几件最该断舍离？', '最近哪些在闲着？', '今年买得最值的是哪件？']
+};
+const ADV_ASSUMED_WEARS_PER_YEAR = 20; // 买前估算首年单次成本：按每年穿 20 次
 const ADV_VERDICTS = ['值', '再想想', '不建议', '—'];
 const ADV_MODE_META = {
   buy: {
@@ -62,17 +81,26 @@ const ADV_MAT_RULES = [
 ];
 const ADV_MAT_RE = ADV_MAT_RULES.reduce((m, [k, re]) => { m[k] = re; return m; }, {});
 
-const advisorState = { mode: 'buy', busy: false, msgs: [], ctx: null, refItemId: '', image: '', imageName: '' };
+const advisorState = {
+  mode: 'buy', busy: false, msgs: [], ctx: null, refItemId: '', images: [],
+  threadId: '', threadTitle: '', renamingThreadId: '', deletingThreadId: '', clearArm: false, clearTimer: 0,
+  lastSendText: '', lastSend: null, lastFallback: '', lastSendPlan: null
+};
 let advMsgSeq = 0;
 let advPreviewTimer = 0;
 
 /* ---------- AI 配置与错误处理 ---------- */
-function advisorAiConfig() {
+// 双模型（v0.13.0）：文本模型用于顾问 / 造型；视觉模型用于带图提问 / 编目（留空沿用文本模型）
+function advisorAiConfig(hasImages) {
   const ai = (db && db.settings && db.settings.ai) || {};
+  const textModel = String(ai.model || '').trim() || 'gpt-4o-mini';
+  const visionModel = String(ai.visionModel || '').trim() || textModel;
   return {
     enabled: !!ai.enabled,
     baseUrl: String(ai.baseUrl || '').trim(),
-    model: String(ai.model || '').trim() || 'gpt-4o-mini',
+    model: hasImages ? visionModel : textModel,
+    textModel,
+    visionModel,
     apiKey: String(ai.apiKey || '')
   };
 }
@@ -162,8 +190,9 @@ function advParseProduct(text) {
 }
 
 /* ---------- 压缩后的衣橱摘要（≤60 件） ---------- */
-function advSummary(mode, parsed, refItem) {
+function advSummary(mode, parsed, refItem, question) {
   const list = inItems();
+  const tokens = assistantQuestionTokens(question || '');
   const scored = list.map(it => {
     let score = 0;
     const clean = washStateOf(it) === 'clean' && !isSeasonalRoom(it.room);
@@ -183,16 +212,29 @@ function advSummary(mode, parsed, refItem) {
       }
       if (clean) score += 1;
     }
+    if (tokens.length) score += assistantTokenScore(it, tokens);
+    score += assistantIntentBoost(it, question || '');
+    if (refItem && it.id === refItem.id) score += 100;
     return { it, score };
   }).sort((a, b) => (b.score - a.score) || ((b.it.wears || 0) - (a.it.wears || 0)) || ((a.it.no || 0) - (b.it.no || 0)));
-  const items = scored.slice(0, ADV_MAX_ITEMS).map(x => {
+  // 按相关性取前若干件，同时守住字符预算：至少保留 1 件，超出预算的低相关单品留给本地检索
+  const items = [];
+  let used = 0;
+  for (const x of scored) {
+    if (items.length >= ADV_MAX_ITEMS) break;
     const it = x.it;
-    return {
+    const row = {
       id: it.id, no: it.no, name: it.name, brand: it.brand || '', cat: it.cat || '',
       material: it.material || '', color: it.color || '', seasons: it.seasons || '',
-      price: Number(it.price) || 0, wears: Number(it.wears) || 0, lastFull: it.lastFull || ''
+      price: Number(it.price) || 0, listPrice: Math.max(0, Number(it.listPrice) || 0),
+      wears: Number(it.wears) || 0, lastFull: it.lastFull || '',
+      state: WASH_LABELS[washStateOf(it)] || '在藏', room: it.room || ''
     };
-  });
+    const cost = JSON.stringify(row).length + 1;
+    if (items.length && used + cost > ADV_SUMMARY_CHARS) break;
+    items.push(row);
+    used += cost;
+  }
   return { items, total: list.length, truncated: list.length > items.length, chars: JSON.stringify(items).length };
 }
 
@@ -221,7 +263,7 @@ function advisorBuildContext(mode, text, opts) {
   const push = (k, label, txt, warn) => facts.push({ k, label, text: txt, warn: !!warn });
   const list = inItems();
   const total = list.length;
-  const summary = advSummary(mode, parsed, ref);
+  const summary = advSummary(mode, parsed, ref, text);
   const avgCpwOf = cat => {
     const arr = list.filter(i => (!cat || i.cat === cat) && i.wears > 0 && costPerWearOf(i) != null).map(i => costPerWearOf(i));
     return arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : null;
@@ -378,12 +420,13 @@ function normalizeAdviceReply(out) {
     v = extractAdviceJson(trimmed);
     if (!v) {
       if (trimmed.length < 2) throw new Error('AI 返回格式异常，请重试');
-      return { answer: trimmed.slice(0, 800), verdict: '', reasons: [], calc: '', cites: [] };
+      return { answer: trimmed.slice(0, 800), verdict: '', reasons: [], calc: '', cites: [], cards: [], actions: [], followups: [], droppedActions: 0, fallback: '' };
     }
   }
   if (!v || typeof v !== 'object') throw new Error('AI 返回格式异常：不是对象');
   const answer = String(v.answer == null ? '' : v.answer).trim();
   if (!answer) throw new Error('AI 返回格式异常：缺少 answer 字段');
+  const fallback = v.fallback === 'text-only' ? 'text-only' : '';
   const verdictRaw = String(v.verdict == null ? '' : v.verdict).trim();
   const verdict = ADV_VERDICTS.includes(verdictRaw) ? verdictRaw : '';
   const reasons = (Array.isArray(v.reasons) ? v.reasons : [])
@@ -392,7 +435,13 @@ function normalizeAdviceReply(out) {
     .map(x => x.trim().slice(0, 80));
   const calc = String(v.calc == null ? '' : v.calc).trim().slice(0, 140);
   const cites = Array.isArray(v.cites) ? v.cites.slice(0, 12) : [];
-  return { answer: answer.slice(0, 800), verdict, reasons, calc, cites };
+  const cards = assistantNormalizeCards(v.cards);
+  const normActions = assistantNormalizeActions(v.actions);
+  const followups = assistantNormalizeFollowups(v.followups);
+  return {
+    answer: answer.slice(0, 420), verdict, reasons, calc, cites, cards,
+    actions: normActions.actions, followups, droppedActions: normActions.dropped, fallback
+  };
 }
 function advResolveCites(cites) {
   const out = [];
@@ -439,7 +488,7 @@ function advisorLocalMessage(ctx) {
   }
   (loc.lines || []).forEach(x => lines.push('· ' + x));
   if (ctx.mode === 'buy' && ctx.wishMatch) lines.push(`愿望清单已有「${ctx.wishMatch.name}」，可在下面直接存为备注。`);
-  if (!ctx.ready && advisorState.image) lines.push('图片需要配置 AI 后才能解读；也可以先用文字补一句品类、颜色、材质与价格。');
+  if (!ctx.ready && advisorState.images.length) lines.push('图片需要配置 AI 后才能解读；也可以先用文字补一句品类、颜色、材质与价格。');
   lines.push('（未配置 AI：以上为本地规则核查，不发送任何内容。到 设置 → 智能造型 填入接口后可获得文字建议。）');
   return {
     answer: lines.join('\n'),
@@ -463,6 +512,97 @@ function advisorEmptyText() {
     return ref ? `关于「${ref.name}」还能怎么搭、值不值得留下，写个问题再点「问问衣橱」。` : ADV_MODE_META.chat.empty;
   }
   return (ADV_MODE_META[advisorState.mode] || ADV_MODE_META.chat).empty;
+}
+function advItemTileHtml(it) {
+  if (!it) return '';
+  const ci = costPerWearOf(it);
+  const sub = [it.cat, it.color].filter(Boolean).join(' · ');
+  const subTxt = ci != null ? `${sub}${sub ? ' · ' : ''}${fmtPrice(Math.round(ci))}/次` : sub;
+  const imgHtml = it.img
+    ? `<img class="adv-item-img ${fxCls(it)}" src="${esc(mediaUrl(it.img))}" alt="" draggable="false" loading="lazy">`
+    : '<span class="adv-item-noimg" aria-hidden="true">—</span>';
+  return `<button type="button" class="adv-item" data-adv-cite="${esc(it.id)}" title="在展厅查看 ${esc(it.name)}">
+    ${imgHtml}
+    <span class="adv-item-no">N° ${pad(it.no)}</span>
+    <span class="adv-item-name">${esc(it.name)}</span>
+    <span class="adv-item-sub">${esc(subTxt)}</span>
+  </button>`;
+}
+function advCardsHtml(m) {
+  const cards = Array.isArray(m.cards) ? m.cards : [];
+  if (!cards.length) return '';
+  const html = cards.map(c => {
+    if (c.type === 'items') {
+      const items = c.itemIds.map(getItem).filter(it => it && !isOut(it));
+      if (!items.length) return '';
+      return `<div class="adv-card" data-adv-card="items">
+        <div class="adv-card-head"><span class="adv-card-kicker">相关藏品</span>${c.title ? `<b class="adv-card-title">${esc(c.title)}</b>` : ''}</div>
+        <div class="adv-card-grid">${items.map(it => advItemTileHtml(it)).join('')}</div>
+      </div>`;
+    }
+    if (c.type === 'outfit') {
+      const items = c.itemIds.map(getItem).filter(it => it && !isOut(it));
+      if (!items.length) return '';
+      const total = items.reduce((s, it) => s + (Number(it.price) || 0), 0);
+      const bad = items.filter(it => washStateOf(it) !== 'clean' || isSeasonalRoom(it.room));
+      return `<div class="adv-card is-outfit" data-adv-card="outfit">
+        <div class="adv-card-head"><span class="adv-card-kicker">搭配提案</span>${c.title ? `<b class="adv-card-title">${esc(c.title)}</b>` : ''}</div>
+        ${c.note ? `<p class="adv-card-note">${esc(c.note)}</p>` : ''}
+        <div class="adv-card-grid">${items.map(it => advItemTileHtml(it)).join('')}</div>
+        <div class="adv-card-foot"><span>合计 ${esc(fmtPrice(total))} · ${items.length} 件</span>${bad.length ? `<span class="adv-card-warn">含 ${bad.length} 件待洗 / 送洗中 / 换季</span>` : ''}</div>
+      </div>`;
+    }
+    if (c.type === 'plan') {
+      const rows = c.days.map(d => {
+        const items = d.itemIds.map(getItem).filter(it => it && !isOut(it));
+        if (!items.length) return '';
+        return `<div class="adv-plan-row"><span class="adv-plan-date">${esc(shortDate(d.date))} ${esc(advWeekdayOf(d.date))}</span><span class="adv-plan-items">${items.map(it => `<button type="button" class="adv-plan-item" data-adv-cite="${esc(it.id)}">${esc(it.short || it.name)}</button>`).join('、')}</span></div>`;
+      }).join('');
+      if (!rows) return '';
+      return `<div class="adv-card" data-adv-card="plan">
+        <div class="adv-card-head"><span class="adv-card-kicker">计划草案</span>${c.title ? `<b class="adv-card-title">${esc(c.title)}</b>` : ''}</div>
+        <div class="adv-plan">${rows}</div>
+      </div>`;
+    }
+    if (c.type === 'list') {
+      return `<div class="adv-card" data-adv-card="list">
+        <div class="adv-card-head"><span class="adv-card-kicker">清单</span>${c.title ? `<b class="adv-card-title">${esc(c.title)}</b>` : ''}</div>
+        <ol class="adv-list">${c.lines.map(x => `<li>${esc(x)}</li>`).join('')}</ol>
+      </div>`;
+    }
+    return '';
+  }).filter(Boolean).join('');
+  return html ? `<div class="adv-cards">${html}</div>` : '';
+}
+function advActionsHtml(m) {
+  const acts = Array.isArray(m.actions) ? m.actions : [];
+  const notes = [];
+  if (m.droppedActions > 0) notes.push(`已忽略 ${m.droppedActions} 个无效动作（目标不存在、日期不符或超出数量上限）`);
+  if (!acts.length && !notes.length) return '';
+  const rows = acts.map((a, i) => {
+    const st = a.state || 'pending';
+    const cls = st === 'done' ? ' is-done' : st === 'undone' ? ' is-undone' : st === 'failed' ? ' is-failed' : '';
+    const kicker = st === 'done' ? '已执行' : st === 'undone' ? '已撤销' : st === 'failed' ? '未执行' : '待确认动作';
+    let btn = '';
+    if (st === 'pending' || st === 'failed') btn = `<button type="button" class="btn-line adv-act-btn" data-adv-run="${m.id}:${i}">${st === 'failed' ? '重试' : '执行'}</button>`;
+    else if (st === 'done' && a.undoId) btn = `<button type="button" class="btn-line adv-act-btn" data-adv-undo="${esc(a.undoId)}">撤销</button>`;
+    const result = a.result ? ` · ${esc(a.result)}` : '';
+    return `<div class="adv-act${cls}" data-adv-act="${i}">
+      <div class="adv-act-main">
+        <span class="adv-act-k">${kicker}</span>
+        <b>${esc(a.label)}</b>
+        <span class="adv-act-d">${esc(a.detail || '')}${result}</span>
+      </div>
+      <div class="adv-act-btns">${btn}</div>
+    </div>`;
+  }).join('');
+  const noteHtml = notes.map(x => `<p class="adv-act-note">${esc(x)}</p>`).join('');
+  return `<div class="adv-acts" role="group" aria-label="可执行动作（需确认）">${rows}${noteHtml}</div>`;
+}
+function advFollowupsHtml(m) {
+  const list = Array.isArray(m.followups) ? m.followups : [];
+  if (!list.length) return '';
+  return `<div class="adv-followups" role="group" aria-label="接着问"><span class="adv-followups-lbl">接着问</span>${list.map(x => `<button type="button" class="adv-followup" data-adv-follow="${esc(x)}">${esc(x)}</button>`).join('')}</div>`;
 }
 function advMsgHtml(m) {
   if (m.role === 'user') {
@@ -489,10 +629,18 @@ function advMsgHtml(m) {
         ${m.saved ? `<span class="adv-saved" role="status">${esc(m.saved)}</span>` : ''}
       </div>`
     : '';
+  const foot = `<div class="adv-msg-foot">
+    <div class="adv-fb" role="group" aria-label="这条回答是否有用">
+      <button type="button" class="adv-fb-btn${m.feedback === 'up' ? ' is-on' : ''}" data-adv-fb="up" data-adv-fbid="${m.id}" aria-pressed="${m.feedback === 'up'}">有用</button>
+      <button type="button" class="adv-fb-btn${m.feedback === 'down' ? ' is-on' : ''}" data-adv-fb="down" data-adv-fbid="${m.id}" aria-pressed="${m.feedback === 'down'}">没用</button>
+    </div>
+    <button type="button" class="adv-remember${m.remembered ? ' is-on' : ''}" data-adv-remember="${m.id}"${m.remembered ? ' disabled' : ''}>${m.remembered ? '已记住' : '记住这条'}</button>
+    ${m.fallback === 'text-only' ? '<span class="adv-fallback-note">模型不接受图片，已自动降级为纯文字</span>' : ''}
+  </div>`;
   return `<div class="adv-msg is-ai${m.local ? ' is-local' : ''}" data-adv-msg="${m.id}">
     <span class="adv-who">${m.local ? '本地核查' : '衣橱顾问'}${badge}</span>
     <p class="adv-answer">${esc(m.text).replace(/\n/g, '<br>')}</p>
-    ${reasons}${calc}${cites ? `<div class="adv-cites">${cites}</div>` : ''}${save}
+    ${reasons}${calc}${advCardsHtml(m)}${cites ? `<div class="adv-cites">${cites}</div>` : ''}${advActionsHtml(m)}${save}${foot}${advFollowupsHtml(m)}
   </div>`;
 }
 function renderAdvisorLog() {
@@ -538,28 +686,128 @@ function renderAdvisorRef() {
   advisorRefEl.hidden = false;
   advisorRefEl.innerHTML = `<span class="adv-ref-lbl">参考藏品</span><b>N° ${pad(it.no)} ${esc(it.name)}</b><em>${esc(it.brand || it.cat || '')}</em><button type="button" class="adv-ref-x" id="advisorRefClear" aria-label="移除参考藏品" title="移除参考藏品">×</button>`;
 }
+/* ---------- 图片（最多 3 张，压缩到 ≤1024px / ≤1.5MB） ---------- */
+function advisorImageUrls() {
+  return advisorState.images.map(x => x && x.url).filter(Boolean);
+}
 function renderAdvisorImage() {
-  const has = !!advisorState.image;
-  if (advisorImagePrevEl) advisorImagePrevEl.hidden = !has;
-  if (advisorImageThumbEl && has) advisorImageThumbEl.src = advisorState.image;
+  const list = advisorState.images;
+  const has = list.length > 0;
+  if (advisorImagePrevEl) {
+    advisorImagePrevEl.hidden = !has;
+    advisorImagePrevEl.innerHTML = has ? list.map((im, i) => `<figure class="adv-imgthumb"><img src="${esc(im.url)}" alt="待发送图片 ${i + 1}" draggable="false"><button type="button" class="adv-imgthumb-x" data-adv-img-rm="${i}" aria-label="移除图片 ${esc(im.name || (i + 1))}" title="移除">×</button></figure>`).join('') : '';
+  }
   if (advisorImageClearEl) advisorImageClearEl.hidden = !has;
-  if (advisorImageNameEl) advisorImageNameEl.textContent = has ? advisorState.imageName : '';
+  if (advisorImagePickEl) advisorImagePickEl.textContent = has ? `＋ 再附一张（${list.length}/${ADV_MAX_IMAGES}）` : '＋ 商品图 / 实拍';
+  if (advisorImageNameEl) advisorImageNameEl.textContent = has ? `${list.length}/${ADV_MAX_IMAGES} 张 · ${list.map(x => x.name).join('、').slice(0, 36)}` : '';
+}
+// 浏览器端压缩：等比缩到最长边 ≤1024px，JPEG 质量逐档下调直到 ≤1.5MB
+function advisorCompressImage(dataUrl, name) {
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+        if (!w || !h) { resolve(null); return; }
+        const scale = Math.min(1, ADV_IMG_SIDE / Math.max(w, h));
+        const cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+        const cv = document.createElement('canvas');
+        cv.width = cw; cv.height = ch;
+        const cx = cv.getContext('2d');
+        cx.fillStyle = '#ffffff';
+        cx.fillRect(0, 0, cw, ch);
+        cx.drawImage(img, 0, 0, cw, ch);
+        const sizeOf = u => Math.round((u.length - u.indexOf(',') - 1) * 3 / 4);
+        let q = 0.86, out = cv.toDataURL('image/jpeg', q);
+        while (sizeOf(out) > ADV_IMG_BYTES && q > 0.45) { q = Math.round((q - 0.1) * 100) / 100; out = cv.toDataURL('image/jpeg', q); }
+        if (sizeOf(out) > ADV_IMG_BYTES) { resolve(null); return; }
+        resolve({ url: out, name: String(name || '图片').slice(0, 40), width: cw, height: ch, bytes: sizeOf(out) });
+      } catch (_) { resolve(null); }
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
+}
+async function advisorAddImageFile(file) {
+  if (!file) return false;
+  if (!/^image\//.test(file.type || '')) { toast('请选择图片文件'); return false; }
+  if (file.size > ADV_MAX_IMAGE_BYTES) { toast('图片请不超过 6 MB'); return false; }
+  if (advisorState.images.length >= ADV_MAX_IMAGES) { toast(`最多附 ${ADV_MAX_IMAGES} 张图片`); return false; }
+  const dataUrl = await new Promise(res => {
+    const fr = new FileReader();
+    fr.onload = () => res(String(fr.result || ''));
+    fr.onerror = () => res('');
+    fr.readAsDataURL(file);
+  });
+  if (!dataUrl) { toast('读取图片失败'); return false; }
+  const img = await advisorCompressImage(dataUrl, file.name);
+  if (!img) { toast('图片处理失败或压缩后仍超过 1.5 MB，请换一张'); return false; }
+  if (advisorState.images.length >= ADV_MAX_IMAGES) { toast(`最多附 ${ADV_MAX_IMAGES} 张图片`); return false; }
+  advisorState.images.push(img);
+  advisorState.lastSendPlan = null;
+  renderAdvisorImage();
+  renderAdvisorSendInfo();
+  return true;
+}
+
+/* ---------- 本次发送计划：侧栏清单与实际请求共用同一份计算 ---------- */
+function advisorRequestPlan(ctx, text, msgsBefore) {
+  const mode = ctx && ctx.mode ? ctx.mode : advisorState.mode;
+  const parsed = ctx && ctx.parsed ? ctx.parsed : null;
+  const ref = ctx && ctx.ref ? ctx.ref : null;
+  const s = advSummary(mode, parsed, ref, text || '');
+  const memories = assistantRelevantMemories(ctx, text || '');
+  const sum = assistantThreadSummary(msgsBefore || advisorState.msgs);
+  const profile = advisorProfilePayload();
+  const images = advisorImageUrls();
+  const imageMeta = advisorState.images.map(x => ({ name: x.name, width: x.width, height: x.height, bytes: x.bytes }));
+  const cfg = advisorAiConfig(images.length > 0);
+  const ready = !!(cfg.enabled && cfg.baseUrl);
+  const payloadCtx = {
+    summary: { items: s.items, total: s.total, truncated: s.truncated },
+    facts: (ctx && ctx.facts ? ctx.facts : []).map(f => `${f.label}：${f.text}`),
+    parsed,
+    mode,
+    today: TODAY_ISO,
+    wardrobe: assistantWardrobeContext()
+  };
+  if (memories.length) payloadCtx.memories = memories;
+  if (sum.text) payloadCtx.thread = { summary: sum.text };
+  if (profile) payloadCtx.profile = profile;
+  return { mode, summary: s, memories, threadSummary: sum, profile, images, imageMeta, cfg, ready, payloadCtx };
 }
 function renderAdvisorSendInfo() {
-  const ctx = advisorState.ctx;
-  const mode = ctx && ctx.mode ? ctx.mode : advisorState.mode;
-  const s = advSummary(mode, ctx && ctx.parsed ? ctx.parsed : null, null);
-  const ready = advisorAiReady();
+  const inputText = advisorInputEl ? advisorInputEl.value : '';
+  // 发送后输入框已清空：侧栏继续显示刚才那次请求的实际内容，直到用户再次输入
+  const useLast = !inputText.trim() && advisorState.lastSendPlan;
+  const ctx = advisorState.ctx || advisorBuildContext(advisorState.mode, inputText, { itemId: advisorState.refItemId });
+  const plan = useLast ? advisorState.lastSendPlan : advisorRequestPlan(ctx, inputText, advisorState.msgs);
+  const ready = plan.ready, s = plan.summary, prof = plan.profile, images = plan.images;
   if (advisorStepsEl) advisorStepsEl.textContent = ready ? '本地核查 + AI 建议' : '本地核查 · 未配置 AI';
   if (!advisorSendInfoEl) return;
-  const prof = advisorProfilePayload();
+  const extra = [];
+  if (ready) {
+    if (plan.memories.length) extra.push(`记忆 ${plan.memories.length} 条`);
+    if (plan.threadSummary.text) extra.push('早前摘要');
+    if (images.length) extra.push(`图片 ${images.length} 张`);
+    if (prof) extra.push('附带身体档案');
+  }
   const head = ready
-    ? `已配置 AI · 本次会发送 ${s.items.length} 件摘要（约 ${s.chars.toLocaleString('zh-CN')} 字符）${s.truncated ? ` · 在藏 ${s.total} 件，已按相关性截断` : ''}${prof ? ' · 附带身体档案' : ''}`
+    ? `已配置 AI · 本次会发送 ${s.items.length} 件摘要（约 ${s.chars.toLocaleString('zh-CN')} 字符）${s.truncated ? ` · 在藏 ${s.total} 件，已按相关性截断` : ''}${extra.length ? ' · ' + extra.join(' · ') : ''}`
     : '尚未配置 AI · 只做本地核查，不发送任何内容';
   const profNote = !ready ? '' : prof
     ? ' 身体档案随本次请求发送（性别 / 身高 / 体重 / 尺码等，不含称呼），可在 设置 → 智能造型 关闭。'
     : (db && db.settings && db.settings.ai && db.settings.ai.useProfile === false ? ' 身体档案已按设置关闭发送。' : '');
-  advisorSendInfoEl.innerHTML = `<p class="adv-send-head">${esc(head)}</p><p class="adv-send-note">摘要只含编号、名称、品牌、类别、材质、颜色、季节、价格、穿着次数与最近穿着；不含照片、备注与密钥。${profNote}${advisorState.image ? ' 商品图仅随本次 AI 请求发送，不保存。' : ''}</p>`;
+  const imgNote = images.length ? ` 本次附 ${images.length} 张图片（压缩到 ${ADV_IMG_SIDE}px 内），仅随本次 AI 请求发送，不保存。` : '';
+  advisorSendInfoEl.innerHTML = `<p class="adv-send-head">${esc(head)}</p><p class="adv-send-note">摘要只含编号、名称、品牌、类别、材质、颜色、季节、价格、标价、穿着次数、最近穿着、洗护状态与所在展区，并附带今日与未来 14 天的日期 / 天气 / 已排计划、衣橱健康度、待办提醒、预算、愿望清单、行囊与近 7 天穿着摘要；文字摘要不含照片、备注与密钥。${profNote}${imgNote}</p>${ready ? `<ul class="adv-send-list" id="advisorSendList">${[
+    ['衣橱摘要', `${s.items.length} 件（约 ${s.chars.toLocaleString('zh-CN')} 字符）${s.truncated ? ` · 在藏 ${s.total} 件，已截断` : ''}`],
+    ['本地事实', `${ctx.facts ? ctx.facts.length : 0} 条核查 + 今日与 14 天日历 / 健康度 / 提醒 / 预算 / 愿望清单 / 行囊 / 近期穿着`],
+    ['长期记忆', plan.memories.length ? `${plan.memories.length} 条：${plan.memories.map(m => m.text).join('；').slice(0, 80)}` : '无匹配（可在 设置 → AI 记忆 查看）'],
+    ['早前摘要', plan.threadSummary.text ? plan.threadSummary.text : '无（同一会话超过 8 轮后自动生成）'],
+    ['图片', images.length ? `${images.length} 张 · ${(plan.imageMeta || []).map(x => `${x.width}×${x.height}`).join('、')}` : '无'],
+    ['身体档案', prof ? '附带（不含称呼）' : '不发送'],
+    ['模型', `${plan.cfg.model}${images.length && plan.cfg.visionModel !== plan.cfg.textModel ? '（视觉模型）' : '（文本模型）'}`]
+  ].map(([k, v]) => `<li><span>${esc(k)}</span><b>${esc(v)}</b></li>`).join('')}</ul>` : ''}`;
 }
 // 设置页「智能造型」里的说明：当前会发多少件摘要
 function renderAdvisorSettingsInfo() {
@@ -568,12 +816,211 @@ function renderAdvisorSettingsInfo() {
   const s = advSummary('chat', null, null);
   const prof = advisorProfilePayload();
   el.textContent = s.total
-    ? `顾问摘要 · 在藏 ${s.total} 件，每次对话最多发送 ${ADV_MAX_ITEMS} 件：本次会发 ${s.items.length} 件（约 ${s.chars.toLocaleString('zh-CN')} 字符）${prof ? '，并附身体档案' : ''}。只含编号、名称、品牌、类别、材质、颜色、季节、价格、穿着次数与最近穿着，不上传照片与备注。`
+    ? `顾问摘要 · 在藏 ${s.total} 件，每次对话最多发送 ${ADV_MAX_ITEMS} 件（约 ${ADV_SUMMARY_CHARS.toLocaleString('zh-CN')} 字符以内，按相关性保留）：本次会发 ${s.items.length} 件（约 ${s.chars.toLocaleString('zh-CN')} 字符）${prof ? '，并附身体档案' : ''}。只含编号、名称、品牌、类别、材质、颜色、季节、价格、标价、穿着次数、最近穿着、洗护状态与所在展区，另附日历 / 计划 / 健康度 / 提醒 / 预算 / 愿望清单 / 行囊摘要，不上传照片与备注。`
     : '顾问摘要 · 暂无在藏品可发送。';
 }
 
+/* ---------- 会话列表（本机会话，刷新后仍在） ---------- */
+function advisorModeLabel(mode) {
+  return (ADV_MODE_META[mode] || ADV_MODE_META.chat).label;
+}
+function renderAdvisorThreads() {
+  if (!advisorThreadListEl) return;
+  const all = assistantThreadList();
+  const list = all.slice().reverse();
+  if (advisorThreadClearEl) {
+    advisorThreadClearEl.disabled = !list.length;
+    advisorThreadClearEl.textContent = advisorState.clearArm ? '再点一次确认清空' : '清空全部会话';
+  }
+  if (!list.length) {
+    advisorThreadListEl.innerHTML = '<p class="adv-threads-empty">还没有会话。提问后会自动保存在本机，刷新后仍可继续。</p>';
+    return;
+  }
+  advisorThreadListEl.innerHTML = list.map(t => {
+    const active = t.id === advisorState.threadId;
+    const renaming = t.id === advisorState.renamingThreadId;
+    const deleting = t.id === advisorState.deletingThreadId;
+    const n = Array.isArray(t.msgs) ? t.msgs.length : 0;
+    const meta = `${advisorModeLabel(t.mode)} · ${esc(String(t.updatedAt || '').slice(5, 10).replace('-', '.'))} · ${n} 条`;
+    if (renaming) {
+      return `<div class="adv-thread is-renaming${active ? ' is-active' : ''}" role="listitem" data-adv-thread-item="${esc(t.id)}">
+        <input type="text" class="adv-thread-input" data-adv-thread-input="${esc(t.id)}" value="${esc(t.title || '')}" maxlength="30" aria-label="重命名会话" spellcheck="false">
+        <div class="adv-thread-acts">
+          <button type="button" class="adv-thread-act adv-thread-ok" data-adv-thread-save="${esc(t.id)}" title="保存">保存</button>
+          <button type="button" class="adv-thread-act" data-adv-thread-cancel title="取消">取消</button>
+        </div>
+      </div>`;
+    }
+    return `<div class="adv-thread${active ? ' is-active' : ''}" role="listitem" data-adv-thread-item="${esc(t.id)}">
+      <button type="button" class="adv-thread-open" data-adv-thread-open="${esc(t.id)}" aria-current="${active ? 'true' : 'false'}">
+        <b class="adv-thread-title">${esc(t.title || '未命名会话')}</b>
+        <span class="adv-thread-meta">${meta}</span>
+      </button>
+      <div class="adv-thread-acts">
+        <button type="button" class="adv-thread-act" data-adv-thread-rename="${esc(t.id)}" aria-label="重命名会话 ${esc(t.title || '')}" title="重命名">✎</button>
+        <button type="button" class="adv-thread-act adv-thread-del${deleting ? ' is-armed' : ''}" data-adv-thread-del="${esc(t.id)}" aria-label="${deleting ? '确认删除会话' : '删除会话'} ${esc(t.title || '')}" title="${deleting ? '再点一次确认删除' : '删除'}">${deleting ? '确认删除' : '×'}</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+function advisorNewThread() {
+  if (advisorState.busy) return;
+  advisorState.threadId = '';
+  advisorState.threadTitle = '';
+  advisorState.msgs = [];
+  advisorState.ctx = null;
+  advisorState.lastSendPlan = null;
+  advisorState.renamingThreadId = '';
+  advisorState.deletingThreadId = '';
+  advisorState.images = [];
+  if (advisorImageFileEl) advisorImageFileEl.value = '';
+  if (advisorInputEl) advisorInputEl.value = '';
+  renderAdvisorImage();
+  renderAdvisorThreads();
+  renderAdvisorLog();
+  renderAdvisorFacts(advisorBuildContext(advisorState.mode, '', { itemId: advisorState.refItemId }));
+  renderAdvisorSendInfo();
+  if (advisorInputEl) advisorInputEl.focus();
+}
+// 把落盘的精简消息还原成界面可渲染的消息（补回引用对象与 targets）
+function advisorHydrateMsg(m) {
+  const out = Object.assign({}, m);
+  if (m.ctxMeta && !m.ctx) {
+    const cm = m.ctxMeta;
+    out.ctx = {
+      mode: cm.mode || 'chat',
+      parsed: cm.parsed || null,
+      ref: cm.refId ? getItem(cm.refId) : null,
+      wishMatch: cm.wishMatchId ? ((db.wishlist || []).find(w => w && w.id === cm.wishMatchId) || null) : null
+    };
+  }
+  if (Array.isArray(m.actions)) out.actions = m.actions.map(a => Object.assign({ undoId: '' }, a));
+  if (out.role === 'assistant' && !out.isError) {
+    const saved = Array.isArray(m.targets) && m.targets.length ? m.targets : null;
+    out.targets = saved || advBuildTargets(out.ctx || { mode: (out.ctxMeta && out.ctxMeta.mode) || advisorState.mode }, out);
+  }
+  return out;
+}
+function advisorLoadThread(id) {
+  if (advisorState.busy) return false;
+  const t = assistantThreadList().find(x => x && x.id === id);
+  if (!t) return false;
+  advisorState.threadId = t.id;
+  advisorState.threadTitle = t.title || '';
+  advisorState.renamingThreadId = '';
+  advisorState.deletingThreadId = '';
+  advisorState.mode = ['buy', 'week', 'chat'].includes(t.mode) ? t.mode : 'chat';
+  const refIt = t.refId ? getItem(t.refId) : null;
+  advisorState.refItemId = refIt && !isOut(refIt) ? refIt.id : '';
+  advisorState.msgs = (Array.isArray(t.msgs) ? t.msgs : []).map(advisorHydrateMsg);
+  advMsgSeq = advisorState.msgs.reduce((mx, m) => Math.max(mx, Number(m.id) || 0), 0);
+  advisorState.ctx = null;
+  advisorState.lastSendPlan = null;
+  advisorState.images = [];
+  if (advisorImageFileEl) advisorImageFileEl.value = '';
+  if (advisorInputEl) advisorInputEl.value = '';
+  advisorApplyModeUI(advisorState.mode);
+  renderAdvisorRef();
+  renderAdvisorImage();
+  renderAdvisorThreads();
+  renderAdvisorFacts(advisorBuildContext(advisorState.mode, '', { itemId: advisorState.refItemId }));
+  renderAdvisorSendInfo();
+  renderAdvisorLog();
+  return true;
+}
+// 把当前消息写回本机会话（首次发送时懒创建），同时更新标题、滚动摘要与更新时间
+function advisorPersistThread() {
+  if (!advisorState.msgs.length) return null;
+  if (!advisorState.threadId) {
+    advisorState.threadId = 'th-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 900 + 100);
+  }
+  const t = assistantThreadUpsert(advisorState.threadId, {
+    mode: advisorState.mode, refId: advisorState.refItemId, msgs: advisorState.msgs
+  });
+  if (t) advisorState.threadTitle = t.title || '';
+  saveDb();
+  renderAdvisorThreads();
+  return t;
+}
+function advisorThreadRenameStart(id) {
+  advisorState.renamingThreadId = id;
+  advisorState.deletingThreadId = '';
+  renderAdvisorThreads();
+  const inp = advisorThreadListEl ? advisorThreadListEl.querySelector('[data-adv-thread-input]') : null;
+  if (inp) { inp.focus(); inp.select(); }
+}
+function advisorThreadRenameSave(id) {
+  const inp = advisorThreadListEl ? advisorThreadListEl.querySelector('[data-adv-thread-input]') : null;
+  const val = inp ? inp.value.trim() : '';
+  if (!val) { toast('会话名称不能为空'); if (inp) inp.focus(); return; }
+  const t = assistantThreadRename(id, val);
+  advisorState.renamingThreadId = '';
+  if (t) { if (advisorState.threadId === id) advisorState.threadTitle = t.title; saveDb(); toast('已重命名会话'); }
+  renderAdvisorThreads();
+}
+function advisorThreadRenameCancel() {
+  advisorState.renamingThreadId = '';
+  renderAdvisorThreads();
+}
+function advisorThreadDeleteClick(id) {
+  if (advisorState.deletingThreadId !== id) {
+    advisorState.deletingThreadId = id;
+    advisorState.renamingThreadId = '';
+    renderAdvisorThreads();
+    return;
+  }
+  advisorState.deletingThreadId = '';
+  const t = assistantThreadList().find(x => x && x.id === id);
+  const ok = assistantThreadDelete(id);
+  if (!ok) { renderAdvisorThreads(); return; }
+  if (advisorState.threadId === id) {
+    advisorState.threadId = '';
+    advisorState.threadTitle = '';
+    advisorState.msgs = [];
+    advisorState.ctx = null;
+    advMsgSeq = 0;
+    renderAdvisorLog();
+    renderAdvisorFacts(advisorBuildContext(advisorState.mode, advisorInputEl ? advisorInputEl.value : '', { itemId: advisorState.refItemId }));
+    renderAdvisorSendInfo();
+  }
+  saveDb();
+  renderAdvisorThreads();
+  toast(`已删除会话「${esc((t && t.title) || '')}」`);
+}
+function advisorThreadClearClick() {
+  if (!advisorState.clearArm) {
+    advisorState.clearArm = true;
+    renderAdvisorThreads();
+    clearTimeout(advisorState.clearTimer);
+    advisorState.clearTimer = setTimeout(() => { advisorState.clearArm = false; renderAdvisorThreads(); }, 4000);
+    return;
+  }
+  clearTimeout(advisorState.clearTimer);
+  advisorState.clearArm = false;
+  const n = assistantThreadClear();
+  advisorState.threadId = '';
+  advisorState.threadTitle = '';
+  advisorState.msgs = [];
+  advisorState.ctx = null;
+  advisorState.renamingThreadId = '';
+  advisorState.deletingThreadId = '';
+  advMsgSeq = 0;
+  saveDb();
+  renderAdvisorThreads();
+  renderAdvisorLog();
+  renderAdvisorFacts(advisorBuildContext(advisorState.mode, advisorInputEl ? advisorInputEl.value : '', { itemId: advisorState.refItemId }));
+  renderAdvisorSendInfo();
+  toast(`已清空 ${n} 个会话（仅本机）`);
+}
+
 /* ---------- 模式 / 图片 / 询问 ---------- */
-function advisorSetMode(mode) {
+function renderAdvisorChips() {
+  if (!advisorChipsEl) return;
+  const list = ADV_CHIPS[advisorState.mode] || ADV_CHIPS.chat;
+  advisorChipsEl.innerHTML = `<span class="adv-chips-lbl">${advisorState.mode === 'buy' ? '示例' : '快捷提问'}</span>${list.map(x => `<button type="button" class="adv-chip" data-adv-chip="${esc(x)}">${esc(x)}</button>`).join('')}`;
+}
+// 只更新模式相关的界面（不重置消息），供切换会话时复用
+function advisorApplyModeUI(mode) {
   if (!ADV_MODE_META[mode]) return;
   advisorState.mode = mode;
   if (advisorModal) {
@@ -587,7 +1034,13 @@ function advisorSetMode(mode) {
   if (advisorInputLabelEl) advisorInputLabelEl.textContent = meta.inputLbl;
   if (advisorInputEl) advisorInputEl.placeholder = meta.placeholder;
   if (advisorAskLabelEl) advisorAskLabelEl.textContent = meta.ask;
+  renderAdvisorChips();
+}
+function advisorSetMode(mode) {
+  if (!ADV_MODE_META[mode]) return;
+  advisorApplyModeUI(mode);
   advisorState.ctx = null;
+  advisorState.lastSendPlan = null;
   renderAdvisorFacts(advisorBuildContext(mode, advisorInputEl ? advisorInputEl.value : '', { itemId: advisorState.refItemId }));
   renderAdvisorSendInfo();
   renderAdvisorLog();
@@ -599,37 +1052,32 @@ function scheduleAdvisorPreview() {
     const text = advisorInputEl ? advisorInputEl.value : '';
     // 发送后输入框已清空：保留刚才那次核查的结论，不被空输入覆盖
     if (!text.trim() && advisorState.ctx) return;
+    advisorState.lastSendPlan = null;
     const ctx = advisorBuildContext(advisorState.mode, text, { itemId: advisorState.refItemId });
     advisorState.ctx = ctx;
     renderAdvisorFacts(ctx);
     renderAdvisorSendInfo();
   }, 140);
 }
-function advisorPickImage(file) {
-  if (!file) return;
-  if (!/^image\//.test(file.type || '')) { toast('请选择图片文件'); return; }
-  if (file.size > ADV_MAX_IMAGE_BYTES) { toast('商品图请不超过 6 MB'); return; }
-  const fr = new FileReader();
-  fr.onload = () => {
-    advisorState.image = String(fr.result || '');
-    advisorState.imageName = file.name || '商品图';
-    renderAdvisorImage();
-    renderAdvisorSendInfo();
-  };
-  fr.onerror = () => toast('读取图片失败');
-  fr.readAsDataURL(file);
-}
 function openAdvisor(opts) {
   opts = opts || {};
   const item = opts.itemId ? getItem(opts.itemId) : null;
   advisorState.refItemId = item && !isOut(item) ? item.id : '';
-  advisorState.image = '';
-  advisorState.imageName = '';
+  advisorState.images = [];
   advisorState.busy = false;
   advisorState.msgs = [];
   advisorState.ctx = null;
+  advisorState.lastSendPlan = null;
+  advisorState.threadId = '';
+  advisorState.threadTitle = '';
+  advisorState.renamingThreadId = '';
+  advisorState.deletingThreadId = '';
+  advisorState.clearArm = false;
+  clearTimeout(advisorState.clearTimer);
+  advMsgSeq = 0;
   if (advisorImageFileEl) advisorImageFileEl.value = '';
   renderAdvisorImage();
+  renderAdvisorThreads();
   const mode = opts.mode && ADV_MODE_META[opts.mode] ? opts.mode : (advisorState.refItemId ? 'chat' : 'buy');
   if (advisorInputEl) {
     if (item && !isOut(item) && mode === 'chat') advisorInputEl.value = `「${item.name}」还能怎么搭？`.slice(0, ADV_MAX_QUESTION);
@@ -649,7 +1097,7 @@ async function advisorAsk(override) {
   if (advisorState.busy) return;
   clearTimeout(advPreviewTimer);
   const text = String((override != null ? override : (advisorInputEl ? advisorInputEl.value : '')) || '').trim().slice(0, ADV_MAX_QUESTION);
-  if (!text && !advisorState.image) {
+  if (!text && !advisorState.images.length) {
     if (advisorInputEl) advisorInputEl.focus();
     toast('先写下想了解的单品或问题');
     return;
@@ -660,58 +1108,81 @@ async function advisorAsk(override) {
   renderAdvisorFacts(ctx);
   renderAdvisorSendInfo();
   const prior = advisorState.msgs.slice();
+  // 「记住…」指令：直接写入本机长期记忆并本地确认，不调用模型
+  const rememberBody = assistantRememberCommand(text);
+  if (rememberBody) {
+    advisorState.msgs.push({ id: ++advMsgSeq, role: 'user', text });
+    const mem = assistantAddMemory({ text: rememberBody, source: '对话', mode });
+    const msg = {
+      id: ++advMsgSeq, role: 'assistant', local: true, ctx,
+      text: `已记住：${rememberBody}\n之后向衣橱顾问提问时会参考这条偏好；可在 设置 → AI 记忆 里查看、修改或删除。`,
+      verdict: '', reasons: [], calc: '', citeIds: [], cards: [], actions: [], followups: [], droppedActions: 0
+    };
+    msg.targets = [];
+    advisorState.msgs.push(msg);
+    if (advisorInputEl) advisorInputEl.value = '';
+    advisorPersistThread();
+    renderAdvisorLog();
+    renderAdvisorSendInfo();
+    toast(mem ? `已记住：<b>${esc(rememberBody.slice(0, 20))}</b>` : '记忆已满，请先到 设置 → AI 记忆 清理');
+    return;
+  }
+  const plan = advisorRequestPlan(ctx, text, prior);
   const history = prior
     .filter(m => !m.isError && m.text)
     .slice(-4)
     .map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.text).slice(0, 400) }));
-  const userMsg = { id: ++advMsgSeq, role: 'user', text: (text || '（只看商品图）') + (advisorState.image ? '　[附商品图]' : '') };
+  const imgCount = plan.images.length;
+  const userMsg = { id: ++advMsgSeq, role: 'user', text: (text || '（只看图片）') + (imgCount ? `　[附 ${imgCount} 张图片]` : '') };
   advisorState.msgs.push(userMsg);
   renderAdvisorLog();
-  if (!advisorAiReady()) {
+  if (!plan.ready) {
     const localReply = advisorLocalMessage(ctx);
-    const msg = { id: ++advMsgSeq, role: 'assistant', local: true, ctx, text: localReply.answer, verdict: localReply.verdict, reasons: [], calc: '', citeIds: [] };
+    const msg = { id: ++advMsgSeq, role: 'assistant', local: true, ctx, text: localReply.answer, verdict: localReply.verdict, reasons: [], calc: '', citeIds: [], cards: [], actions: [], followups: [], droppedActions: 0 };
     msg.targets = advBuildTargets(ctx, msg);
     advisorState.msgs.push(msg);
     if (advisorInputEl) advisorInputEl.value = '';
+    advisorPersistThread();
     renderAdvisorLog();
     renderAdvisorSendInfo();
     return;
   }
   advisorState.busy = true;
+  advisorState.lastSendPlan = plan;
   if (advisorAskEl) advisorAskEl.disabled = true;
   if (advisorAskLabelEl) advisorAskLabelEl.textContent = '思考中…';
-  const cfg = advisorAiConfig();
-  const s = ctx.summary;
-  const payloadCtx = {
-    summary: { items: s.items, total: s.total, truncated: s.truncated },
-    facts: ctx.facts.map(f => `${f.label}：${f.text}`),
-    parsed: ctx.parsed || null,
-    mode
-  };
-  const profilePayload = advisorProfilePayload();
-  if (profilePayload) payloadCtx.profile = profilePayload;
   try {
     const out = await api.aiAdvice({
-      baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model,
-      mode, question: text, context: payloadCtx, history,
-      image: advisorState.image || undefined
+      baseUrl: plan.cfg.baseUrl, apiKey: plan.cfg.apiKey, model: plan.cfg.model,
+      mode, question: text, context: plan.payloadCtx, history,
+      image: plan.images[0] || undefined,
+      images: plan.images
     });
     const reply = normalizeAdviceReply(out);
     const msg = {
       id: ++advMsgSeq, role: 'assistant', local: false, ctx,
       text: reply.answer, verdict: reply.verdict, reasons: reply.reasons, calc: reply.calc,
-      citeIds: advResolveCites(reply.cites).map(x => x.id)
+      citeIds: advResolveCites(reply.cites).map(x => x.id),
+      cards: reply.cards, actions: reply.actions, followups: reply.followups, droppedActions: reply.droppedActions,
+      fallback: reply.fallback || ''
     };
     msg.targets = advBuildTargets(ctx, msg);
     advisorState.msgs.push(msg);
     if (advisorInputEl) advisorInputEl.value = '';
+    // 买前评估的 AI 结论自动进入「决策记录」，下次评估同品类时可见
+    if (mode === 'buy') assistantAddDecision(ctx, reply);
+    // 图片只随本次请求发送，发送后清空预览（不落盘）
+    if (imgCount) { advisorState.images = []; renderAdvisorImage(); }
   } catch (err) {
+    advisorState.lastSendPlan = null;
     advisorState.msgs.push({ id: ++advMsgSeq, role: 'assistant', isError: true, ctx, text: advisorFriendlyError(err) });
   } finally {
     advisorState.busy = false;
     if (advisorAskEl) advisorAskEl.disabled = false;
     if (advisorAskLabelEl) advisorAskLabelEl.textContent = (ADV_MODE_META[advisorState.mode] || ADV_MODE_META.chat).ask;
+    advisorPersistThread();
     renderAdvisorLog();
+    renderAdvisorSendInfo();
   }
 }
 
@@ -728,7 +1199,7 @@ function advisorSaveReply(msgId) {
   if (val.startsWith('item:')) {
     const it = getItem(val.slice(5));
     if (!it) { toast('找不到这件藏品'); return; }
-    it.note = text.slice(0, 32);
+    it.note = text.slice(0, 240);
     saveDb();
     renderAll();
     m.saved = `已写入「${it.name}」的备注`;
@@ -770,7 +1241,77 @@ function advisorSaveReply(msgId) {
     m.saved = `已写入愿望清单「${w.name}」的备注`;
     toast(`已写入愿望清单「<b>${esc(w.name)}</b>」的备注`);
   }
+  advisorPersistThread();
   renderAdvisorLog();
+}
+
+/* ---------- 动作确认与撤销（用户点击后才执行本地写入） ---------- */
+function advisorRunAction(msgId, idx) {
+  const m = advisorState.msgs.find(x => x.id === msgId);
+  const a = m && Array.isArray(m.actions) ? m.actions[idx] : null;
+  if (!a) return;
+  if (a.state && a.state !== 'pending' && a.state !== 'failed') return;
+  const res = assistantExecuteAction({ type: a.type, args: a.args });
+  if (res && res.ok) {
+    a.state = 'done';
+    a.undoId = res.undoId || '';
+    a.result = res.msg || '';
+    toast(esc(res.msg || '已执行'));
+  } else {
+    a.state = 'failed';
+    a.undoId = '';
+    a.result = (res && res.msg) || '执行失败';
+    toast('未执行：' + esc(a.result));
+  }
+  advisorPersistThread();
+  renderAdvisorLog();
+}
+function advisorUndoAction(undoId) {
+  if (!undoId) return;
+  const ok = assistantUndo(undoId);
+  if (ok) {
+    advisorState.msgs.forEach(m => {
+      (Array.isArray(m.actions) ? m.actions : []).forEach(a => {
+        if (a.undoId === undoId && a.state === 'done') { a.state = 'undone'; a.result = ''; }
+      });
+    });
+    toast('已撤销上一步动作，数据已恢复');
+  } else {
+    toast('撤销失败：该动作已不可撤销');
+  }
+  advisorPersistThread();
+  renderAdvisorLog();
+}
+
+/* ---------- 有用 / 没用反馈与「记住这条」（v0.13.0 阶段 B） ---------- */
+function advisorSetFeedback(msgId, kind) {
+  if (kind !== 'up' && kind !== 'down') return;
+  const m = advisorState.msgs.find(x => x.id === msgId);
+  if (!m || m.role !== 'assistant') return;
+  if (m.feedback === kind) {
+    m.feedback = '';
+    assistantClearFeedback(advisorState.threadId, m.id);
+    toast('已取消反馈标记');
+  } else {
+    m.feedback = kind;
+    assistantFeedback(advisorState.threadId, m.id, kind, (m.ctx && m.ctx.mode) || advisorState.mode, m.text);
+    toast(kind === 'up' ? '已记下：这条有用' : '已记下：这条没用，会用于后续改进');
+  }
+  advisorPersistThread();
+  renderAdvisorLog();
+}
+function advisorRememberMsg(msgId) {
+  const m = advisorState.msgs.find(x => x.id === msgId);
+  if (!m || m.role !== 'assistant' || m.isError) return;
+  if (m.remembered) { toast('这条已经记住了'); return; }
+  const text = assistantCleanMemoryText(advisorAdviceText(m));
+  if (!text) { toast('这条回复没有可记住的内容'); return; }
+  const mem = assistantAddMemory({ text, source: '回答', mode: (m.ctx && m.ctx.mode) || advisorState.mode });
+  if (!mem) { toast('记忆已满，请先到 设置 → AI 记忆 清理'); return; }
+  m.remembered = true;
+  advisorPersistThread();
+  renderAdvisorLog();
+  toast('已记住这条，可在 设置 → AI 记忆 查看');
 }
 
 /* ---------- 事件 ---------- */
@@ -778,12 +1319,50 @@ if (advisorModal) {
   advisorModal.addEventListener('click', e => {
     const modeBtn = e.target.closest('[data-advmode]');
     if (modeBtn) { advisorSetMode(modeBtn.dataset.advmode); return; }
+    const chip = e.target.closest('[data-adv-chip]');
+    if (chip) { advisorAsk(chip.dataset.advChip); return; }
+    const follow = e.target.closest('[data-adv-follow]');
+    if (follow) { advisorAsk(follow.dataset.advFollow); return; }
+    const runBtn = e.target.closest('[data-adv-run]');
+    if (runBtn) {
+      const parts = String(runBtn.dataset.advRun || '').split(':');
+      advisorRunAction(Number(parts[0]), Number(parts[1]));
+      return;
+    }
+    const undoBtn = e.target.closest('[data-adv-undo]');
+    if (undoBtn) { advisorUndoAction(undoBtn.dataset.advUndo); return; }
+    const fbBtn = e.target.closest('[data-adv-fb]');
+    if (fbBtn) { advisorSetFeedback(Number(fbBtn.dataset.advFbid), fbBtn.dataset.advFb); return; }
+    const remBtn = e.target.closest('[data-adv-remember]');
+    if (remBtn) { advisorRememberMsg(Number(remBtn.dataset.advRemember)); return; }
+    if (e.target.closest('#advisorThreadNew')) { advisorNewThread(); return; }
+    if (e.target.closest('#advisorThreadClear')) { advisorThreadClearClick(); return; }
+    const tOpen = e.target.closest('[data-adv-thread-open]');
+    if (tOpen) { advisorLoadThread(tOpen.dataset.advThreadOpen); return; }
+    const tRename = e.target.closest('[data-adv-thread-rename]');
+    if (tRename) { advisorThreadRenameStart(tRename.dataset.advThreadRename); return; }
+    const tSave = e.target.closest('[data-adv-thread-save]');
+    if (tSave) { advisorThreadRenameSave(tSave.dataset.advThreadSave); return; }
+    if (e.target.closest('[data-adv-thread-cancel]')) { advisorThreadRenameCancel(); return; }
+    const tDel = e.target.closest('[data-adv-thread-del]');
+    if (tDel) { advisorThreadDeleteClick(tDel.dataset.advThreadDel); return; }
     if (e.target.closest('#advisorAsk')) { advisorAsk(); return; }
     if (e.target.closest('#advisorImagePick')) { if (advisorImageFileEl) advisorImageFileEl.click(); return; }
     if (e.target.closest('#advisorImageClear')) {
-      advisorState.image = ''; advisorState.imageName = '';
+      advisorState.images = [];
+      advisorState.lastSendPlan = null;
       if (advisorImageFileEl) advisorImageFileEl.value = '';
       renderAdvisorImage(); renderAdvisorSendInfo();
+      return;
+    }
+    const imgRm = e.target.closest('[data-adv-img-rm]');
+    if (imgRm) {
+      const i = Number(imgRm.dataset.advImgRm);
+      if (i >= 0 && i < advisorState.images.length) {
+        advisorState.images.splice(i, 1);
+        advisorState.lastSendPlan = null;
+        renderAdvisorImage(); renderAdvisorSendInfo();
+      }
       return;
     }
     if (e.target.closest('#advisorRefClear')) {
@@ -807,10 +1386,11 @@ if (advisorModal) {
     const saveBtn = e.target.closest('[data-adv-save]');
     if (saveBtn) { advisorSaveReply(Number(saveBtn.dataset.advSave)); return; }
   });
-  advisorModal.addEventListener('change', e => {
+  advisorModal.addEventListener('change', async e => {
     if (e.target && e.target.id === 'advisorImageFile') {
-      const f = e.target.files && e.target.files[0];
-      if (f) advisorPickImage(f);
+      const files = Array.from(e.target.files || []);
+      for (const f of files) await advisorAddImageFile(f);
+      e.target.value = '';
     }
   });
   advisorModal.addEventListener('input', e => {
@@ -821,6 +1401,10 @@ if (advisorModal) {
     if (e.target && e.target.id === 'advisorInput' && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault();
       advisorAsk();
+    }
+    if (e.target && e.target.matches && e.target.matches('[data-adv-thread-input]')) {
+      if (e.key === 'Enter') { e.preventDefault(); advisorThreadRenameSave(e.target.dataset.advThreadInput); }
+      else if (e.key === 'Escape') { e.preventDefault(); advisorThreadRenameCancel(); }
     }
   });
 }

@@ -37,9 +37,9 @@ function aiModelsUrl(baseUrl) {
 }
 const AI_CATALOGUE_SYSTEM = '你是资深服装编目师。第一张图片是衣物主体照片，随后可能附有凭证图（洗标/材质牌、购买页面截图、小票/订单）。请以「凭证上读到的事实」优先于「从主体照片猜测」，只依据可见信息推断，不要编造看不出的品牌或价格。同一字段有冲突时，实付价格优先于标价，并同时保留两者。严格只输出一个 JSON 对象，不要任何解释文字或代码块标记，格式为：{"name":"简洁中文名称","brand":"品牌，读不到留空","cat":"外套/针织/上装/下装/连衣裙/鞋履/配饰 之一","material":"简短材质，如 羊毛 95% 氨纶 5%","materialDetail":"成分与工艺，来自洗标时写全面料/里料/填充，80字内","color":"中文颜色名","hex":"#RRGGBB","price":数字,"listPrice":数字,"paidPrice":数字,"seasons":"四季/春秋/秋冬/春夏 之一","en":"英文名可留空","acquired":"YYYY.MM 或留空","boughtAt":"渠道/店铺或留空","care":"洗标转译的洗护要点，如 仅限干洗 · 不可漂白，或留空","sources":{"字段名":"main|label|shop|receipt"},"uncertain":["读不准的字段名"]}。sources 只为有值的字段标注来源：name/brand/cat/material/materialDetail/color/price/seasons/acquired/boughtAt/care；主体照片推断填 main，读自洗标填 label，读自购买页填 shop，读自小票填 receipt。price 为最终采用的价格纯数字；listPrice 为页面标价（未知填0）；paidPrice 为实付或小票金额（未知填0）。uncertain 列出把握不足的字段名，没有就给空数组。cat 与 seasons 必须是给定选项之一；价格纯数字不要带货币符号。';
 const AI_EV_LABEL = { label: '洗标 / 材质牌', shop: '购买页面截图', receipt: '小票 / 订单' };
-// 衣橱顾问（v0.8.0）提示词与 Rust 侧 ADVICE_SYSTEM_PROMPT 保持一致
-const AI_ADVICE_SYSTEM = '你是私人衣橱顾问，服务于一个本地优先的私人衣帽间应用。根据随附的衣橱摘要、本地核查事实与用户问题，给出克制、具体、可执行的建议。规则：1) 只能引用摘要或事实里真实存在的单品（写编号如 N° 07 与名称），不得编造不存在的衣物或价格；2) 用中文回答，120 字以内，先给结论再给 1-2 条理由；3) 买前评估结合已有数量、重复度、预算与单次成本；搭配建议贴合天气与已排计划，优先推荐近 90 天没穿过的单品；4) 信息不足时直说缺什么，不要假装确定；5) 若 context.profile 存在（用户允许随请求发送的身体档案），只用于尺码、版型、保暖与配色建议，不评价身材、不计算或提及 BMI 或体重目标；未提供时不要猜测。严格只输出一个 JSON 对象，不要任何解释文字或代码块标记，格式为：{"answer":"中文回答","verdict":"值|再想想|不建议|— 之一","reasons":["要点，可选，最多 3 条"],"calc":"一句话的成本或搭配提示，可选","cites":[引用到的单品编号数字]}';
-// 浏览器预览组装顾问请求消息：历史只取最近 4 条、每条 400 字；问题截到 600 字；摘要已由前端截到 60 件
+// 衣橱顾问（v0.12.0）提示词与 Rust 侧 ADVICE_SYSTEM_PROMPT 保持一致
+const AI_ADVICE_SYSTEM = "你是私人衣橱顾问，服务于一个本地优先的私人衣帽间应用。输入是一个 JSON：context.summary.items 为按相关性排序的藏品摘要（含 id / no / name / brand / cat / material / color / seasons / price / listPrice / wears / lastFull / state / room），context.facts 为本地核查事实，context.today 与 context.wardrobe 含今日、未来 14 天日历与已排计划、健康度、待办提醒、预算、愿望清单、行囊、洗护与近期穿着，context.profile 为可选身体档案，context.memories 为用户要求记住的长期偏好或历史评估结论（可选），context.thread.summary 为更早对话的滚动摘要（可选）。给出克制、具体、可执行的建议。规则：1) 只能引用摘要或事实里真实存在的单品（用 id 或编号如 N° 07），不得编造不存在的衣物、价格或统计数字；金额、次数与占比一律以本地事实为准，不自行计算；2) 用中文回答：买前评估 180 字以内，其余 420 字以内；先给结论再给 1-3 条理由，明细放进 cards 卡片；3) 买前评估结合已有数量、重复度、预算与单次成本；搭配建议贴合天气、已排计划与洗护状态（state 为待洗 / 送洗中或位于换季箱的单品不作为当下可穿的主推）；整理类问题优先提及近 90 天没穿过的单品；4) 信息不足时直说缺什么，不要假装确定；5) 若 context.profile 存在（用户允许随请求发送的身体档案），只用于尺码、版型、保暖与配色建议，不评价身材、不计算或提及 BMI 或体重目标；未提供时不要猜测；6) context.memories 是用户明确要求记住的偏好或同品类历史评估结论：必须遵守其中的偏好（如不穿高领 / 只穿深色），历史评估可作对比参考；不要逐条复述，也不要据此编造未记录的商品或数字；context.thread.summary 只用于承接早前对话，不得当作新的藏品事实；7) actions 是你提议的本地动作，用户点击确认后才会执行；纯咨询问题不要给动作；每条回复最多 4 个；日期一律用 YYYY-MM-DD，且须在 context.today 起 30 天内（journal.add 可写过去 365 天内）；可用类型与参数：plan.setDay {date, ids[1-4]}（写入某日周计划）、plan.autoWeek {}（按天气补齐本周未排日期）、plan.adoptToday {}（把今天计划记为已着）、journal.add {date, ids[1-6]}、look.save {ids[1-6], title, note}、wishlist.add {name, brand, cat, price, note}、wishlist.update {id, advice}、trip.create {name, start, end, temp, scene}、care.mark {id, state: clean|toWash|atCleaner}、wash.start {id, due?}、note.append {id, text}、item.update {id, patch:{room}}；不得提议删除、出藏、改价格或覆盖原片；8) cards 最多 3 张：items {type:\"items\", title, itemIds[1-6]}、outfit {type:\"outfit\", title, itemIds[1-6], note}、plan {type:\"plan\", title, days:[{date, itemIds[1-6]}]}、list {type:\"list\", title, lines[最多 8 行]}；itemIds 必须是摘要或事实里真实存在的完整 id；9) followups 最多 3 个可点击的后续问题（每个 20 字内）。严格只输出一个 JSON 对象，不要任何解释文字或代码块标记，格式为：{\"answer\":\"中文回答\",\"verdict\":\"值|再想想|不建议|— 之一\",\"reasons\":[\"要点，可选，最多 3 条\"],\"calc\":\"一句话的成本或搭配提示，可选\",\"cites\":[引用到的单品编号数字],\"cards\":[],\"actions\":[],\"followups\":[]}";
+// 浏览器预览组装顾问请求消息：历史只取最近 4 条、每条 400 字；问题截到 600 字；摘要由前端按字符预算选取
 function advisorRequestMessages(mode, question, context, history) {
   const msgs = [{ role: 'system', content: AI_ADVICE_SYSTEM }];
   (Array.isArray(history) ? history : []).slice(-4).forEach(t => {
@@ -55,6 +55,13 @@ function advisorRequestMessages(mode, question, context, history) {
   };
   msgs.push({ role: 'user', content: JSON.stringify(payload) });
   return msgs;
+}
+// 判断失败响应是否因为当前模型 / 接口不接受图片输入（此时降级为纯文字重试一次）
+function aiImageUnsupportedReply(status, text) {
+  if (![400, 404, 415, 422].includes(Number(status))) return false;
+  const s = String(text || '').toLowerCase();
+  if (/image_url|image input|images? (are|is) not supported|does not support (image|vision)|not support image|多模态|不支持图片|不支持图像/.test(s)) return true;
+  return s.includes('image') && /unsupported|not support|invalid/.test(s);
 }
 function catalogueNum(x) {
   const n = Number(String(x == null ? '' : x).replace(/[¥￥,\s]/g, ''));
@@ -187,7 +194,8 @@ const api = IS_TAURI ? {
   aiAdvice: cfg => TAURI.core.invoke('ai_advice', {
     baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model,
     mode: cfg.mode || 'chat', question: cfg.question || '', context: cfg.context || {},
-    history: Array.isArray(cfg.history) ? cfg.history : [], image: cfg.image || null, sessionId: AI_SESSION_ID
+    history: Array.isArray(cfg.history) ? cfg.history : [], image: cfg.image || null,
+    images: Array.isArray(cfg.images) ? cfg.images.slice(0, 3) : [], sessionId: AI_SESSION_ID
   }),
   aiModels: cfg => TAURI.core.invoke('ai_models', {
     baseUrl: cfg.baseUrl, apiKey: cfg.apiKey
@@ -214,6 +222,7 @@ const api = IS_TAURI ? {
     return {
       origName: '', cutName: 'lab/camel-layer.webp', origUrl: dataUrl, cutUrl: 'media/lab/camel-layer.webp',
       colorHex: hex, colorName: name, width, height, srcWidth: width, srcHeight: height,
+      cropBox: [0, 0, Math.max(1, width || 1), Math.max(1, height || 1)],
       ms: Math.max(1, Math.round(performance.now() - t0)), preview: true, engine: 'preview', quality: null
     };
   },
@@ -277,7 +286,7 @@ const api = IS_TAURI ? {
   },
   async deleteMedia() { /* noop */ },
   async revealData() { return '浏览器预览模式：数据保存在 localStorage'; },
-  async appVersion() { return '0.10.0'; },
+  async appVersion() { return '0.13.0'; },
   async cutoutModels() { return []; },
   async cutoutDownloadModel() { throw new Error('预览模式不支持模型下载，请用桌面版'); },
   async cutoutImportModel() { throw new Error('预览模式不支持模型导入，请用桌面版'); },
@@ -378,23 +387,38 @@ const api = IS_TAURI ? {
     inner = inner.slice(a, b + 1);
     return normalizeCatalogueOut(JSON.parse(inner));
   },
-  // 衣橱顾问（浏览器预览）：与桌面端同样的消息结构；跨域被拦或返回异常时给出可读错误
+  // 衣橱顾问（浏览器预览）：与桌面端同样的消息结构；最多 3 张图片，模型不接受图片时降级为纯文字重试
   async aiAdvice(cfg) {
     const url = aiChatUrl(cfg.baseUrl);
-    const messages = advisorRequestMessages(cfg.mode, cfg.question, cfg.context, cfg.history);
-    if (cfg.image) {
-      const last = messages[messages.length - 1];
-      last.content = [{ type: 'text', text: last.content }, { type: 'image_url', image_url: { url: cfg.image } }];
-    }
+    const images = [];
+    const addImg = u => { const s = String(u || '').trim(); if (s && images.length < 3 && !images.includes(s)) images.push(s); };
+    if (cfg.image) addImg(cfg.image);
+    if (Array.isArray(cfg.images)) cfg.images.forEach(addImg);
+    if (images.some(x => !x.startsWith('data:image/'))) throw new Error('商品图片格式不正确，请重新选择图片');
+    const send = async withImages => {
+      const messages = advisorRequestMessages(cfg.mode, cfg.question, cfg.context, cfg.history);
+      if (withImages && images.length) {
+        const last = messages[messages.length - 1];
+        last.content = [{ type: 'text', text: last.content }].concat(images.map(u => ({ type: 'image_url', image_url: { url: u } })));
+      }
+      let resp, text;
+      try {
+        resp = await fetch(url, {
+          method: 'POST', headers: aiHeaders(url, cfg.apiKey, true),
+          body: JSON.stringify({ model: cfg.model, messages, temperature: 0.4, stream: false })
+        });
+        text = await resp.text();
+      } catch (e) {
+        throw new Error('浏览器直接请求 AI 接口被拦截（跨域限制），请在桌面版中使用');
+      }
+      return { resp, text };
+    };
     let resp, text;
-    try {
-      resp = await fetch(url, {
-        method: 'POST', headers: aiHeaders(url, cfg.apiKey, true),
-        body: JSON.stringify({ model: cfg.model, messages, temperature: 0.4, stream: false })
-      });
-      text = await resp.text();
-    } catch (e) {
-      throw new Error('浏览器直接请求 AI 接口被拦截（跨域限制），请在桌面版中使用');
+    ({ resp, text } = await send(images.length > 0));
+    let fallback = false;
+    if (!resp.ok && images.length && aiImageUnsupportedReply(resp.status, text)) {
+      fallback = true;
+      ({ resp, text } = await send(false));
     }
     if (!resp.ok) throw new Error('AI 服务返回 ' + resp.status + '：' + text.slice(0, 180));
     let content = text;
@@ -403,7 +427,9 @@ const api = IS_TAURI ? {
       const c = env && env.choices && env.choices[0] && env.choices[0].message && env.choices[0].message.content;
       if (c) content = c;
     } catch (_) { /* 纯文本 / 直接返回 JSON 的网关 */ }
-    return normalizeAdviceReply(String(content));
+    const out = normalizeAdviceReply(String(content));
+    if (fallback && out && typeof out === 'object') out.fallback = 'text-only';
+    return out;
   },
   // 浏览器预览读模型列表：与桌面端同样推导地址；跨域被拦时给出可操作的提示
   async aiModels(cfg) {
@@ -505,7 +531,7 @@ const api = IS_TAURI ? {
     return { removedFiles: 0, freedBytes: 0, cleanedFields: 0, audit };
   },
   async checkUpdate() {
-    const current = String(state.appVersion || '0.10.0').replace(/^v/i, '');
+    const current = String(state.appVersion || '0.13.0').replace(/^v/i, '');
     let resp;
     try {
       resp = await fetch('https://api.github.com/repos/yuanshipoem/wardrobe/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });

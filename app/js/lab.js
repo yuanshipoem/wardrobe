@@ -18,7 +18,7 @@ if (labModal) labModal.addEventListener('click', e => {
 const compareEl = $('#compare'), compareAfterEl = $('#compareAfter');
 const labRawEl = $('#labRaw'), labCutEl = $('#labCut');
 const labStatusEl = $('#labStatus'), labEngineEl = $('#labEngine'), labMetaEl = $('#labMeta'), labMetaWrapEl = $('#labMetaWrap');
-const labFormEl = $('#labForm'), labNameEl = $('#labName'), labBrandEl = $('#labBrand'), labMaterialEl = $('#labMaterial'), labPriceEl = $('#labPrice'), labDetailEl = $('#labDetail');
+const labFormEl = $('#labForm'), labNameEl = $('#labName'), labBrandEl = $('#labBrand'), labMaterialEl = $('#labMaterial'), labPriceEl = $('#labPrice'), labListPriceEl = $('#labListPrice'), labDetailEl = $('#labDetail');
 const labRoomEl = $('#labRoom'), labAcquiredEl = $('#labAcquired'), labSubmitEl = $('#labSubmit'), labColorReadEl = $('#labColorRead');
 const labBoughtEl = $('#labBought'), labCareEl = $('#labCare'), labNoteEl = $('#labNote');
 const labTonesEl = $('#labTones'), labBgsEl = $('#labBgs'), labCatsEl = $('#labCats'), labSeasonsEl = $('#labSeasons');
@@ -36,7 +36,7 @@ const labRetouchUndoEl = $('#labRetouchUndo'), labRetouchResetEl = $('#labRetouc
 const labRetouchCv = $('#labRetouchCv');
 const labReprocessModesEl = $('#labReprocessModes'), labRedetectEl = $('#labRedetect'), labReprocessHintEl = $('#labReprocessHint');
 const labMetaActsEl = $('#labMetaActs');
-const evSlotsEl = $('#evSlots'), evHintEl = $('#evHint'), labPricePickEl = $('#labPricePick');
+const evSlotsEl = $('#evSlots'), evHintEl = $('#evHint'), labPricePickEl = $('#labPricePick'), srcListPriceEl = $('#srcListPrice');
 const EV_DEFS = [
   { key: 'label', title: '洗标 / 材质牌', extra: 'label', srcLabel: '洗标' },
   { key: 'shop', title: '购买页面', extra: 'order', srcLabel: '购买页' },
@@ -55,6 +55,8 @@ let labAiFilled = new Set(), labManualFields = new Set();
 const rt = {
   active: false, mode: 'erase', edge: 'soft', brush: 28, wandTol: 32,
   drawing: false, last: null, stack: [], stackBytes: 0, baseline: null,
+  // 原片对齐栅格（与成片同画布尺寸的 RGBA）：修边时「恢复」可从这里补回被机器误抠掉的区域
+  orig: null,
   applying: false, hasAuto: false, dirty: false, peek: false,
   exitArm: false, exitTimer: null, strokeDirty: false, pending: null,
   // 视图变换：scale 显示缩放；panX/panY 为 CSS 像素平移；spaceDown 用于空格拖动平移
@@ -452,6 +454,52 @@ function rtZoomFit() {
   rtApplyView();
 }
 
+/** 成片内容（非透明像素）包围盒；全透明时返回 null */
+function rtContentBBox() {
+  const W = labRetouchCv ? labRetouchCv.width : 0, H = labRetouchCv ? labRetouchCv.height : 0;
+  if (!W || !H) return null;
+  let d;
+  try { d = rtCtx().getImageData(0, 0, W, H).data; } catch (_) { return null; }
+  let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let y = 0; y < H; y++) {
+    const row = y * W * 4;
+    for (let x = 0; x < W; x++) {
+      if (d[row + x * 4 + 3] > 8) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+  }
+  return x1 >= x0 ? { x0, y0, x1, y1 } : null;
+}
+
+/**
+ * 自动放缩到适中位置：按成片实际内容（非透明包围盒）居中，并缩放到内容约占可视区 82%。
+ * 下限保持 100%（内容已充满时不做无意义的缩小），上限 6 倍；空白留边或偏移过的成片会自动放大居中。
+ */
+function rtAutoFit() {
+  if (!labRetouchCv || !labRetouchCv.width) return;
+  const g = rtViewGeom();
+  if (!g.R.width || !g.R.height || !g.cw || !g.ch) { rt.scale = 1; rt.panX = 0; rt.panY = 0; rtApplyView(); return; }
+  const bb = rtContentBBox();
+  if (!bb) { rtZoomFit(); return; }
+  const cw = bb.x1 - bb.x0 + 1, ch = bb.y1 - bb.y0 + 1;
+  const dispW = Math.max(1, cw * g.fit), dispH = Math.max(1, ch * g.fit);
+  let target = Math.min((g.R.width * 0.82) / dispW, (g.R.height * 0.82) / dispH);
+  target = Math.max(RT_SCALE_MIN, Math.min(RT_SCALE_MAX, target));
+  const scale = Math.round(target * 100) / 100;
+  // 内容中心在未缩放画布里的 CSS 位置，再换算成平移量让内容中心落在容器中心
+  const ccx = (bb.x0 + bb.x1 + 1) / 2, ccy = (bb.y0 + bb.y1 + 1) / 2;
+  const lx = g.ox + ccx * g.fit, ly = g.oy + ccy * g.fit;
+  rt.scale = scale;
+  rt.panX = -((lx - g.R.width / 2) * scale);
+  rt.panY = -((ly - g.R.height / 2) * scale);
+  rtClampPan();
+  rtApplyView();
+}
+
 /** 复位视图状态（进入/退出/重置修边时调用） */
 function rtResetView() {
   rt.scale = 1; rt.panX = 0; rt.panY = 0; rt.panning = false; rt.panStart = null;
@@ -499,6 +547,47 @@ function rtLoad(src) {
   });
 }
 
+/** 当前画布对应的原片栅格（与成片同尺寸）；未载入或尺寸不符（如测试替换画布）时返回 null */
+function rtOrigRaster() {
+  if (!rt.orig || !rt.orig.data || !labRetouchCv) return null;
+  return (rt.orig.width === labRetouchCv.width && rt.orig.height === labRetouchCv.height) ? rt.orig.data : null;
+}
+
+/**
+ * 把原片按裁切框对齐到成片画布，供修边「恢复」补回被机器误抠掉的区域。
+ * lab.result.cropBox 为成片在原片（origUrl 对应 JPEG）中的 [x, y, 宽, 高]；
+ * 旧结果没有 cropBox 时退回整张原片拉伸对齐（仅作近似素材）。
+ */
+function rtLoadOrig() {
+  return new Promise(resolve => {
+    const r = lab.result;
+    const W = labRetouchCv ? labRetouchCv.width : 0, H = labRetouchCv ? labRetouchCv.height : 0;
+    rt.orig = null;
+    if (!r || !r.origUrl || !W || !H) { resolve(); return; }
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const c = document.createElement('canvas');
+        c.width = W; c.height = H;
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        ctx.clearRect(0, 0, W, H);
+        const cb = Array.isArray(r.cropBox) && r.cropBox.length === 4 ? r.cropBox.map(Number) : null;
+        if (cb && cb[2] > 0 && cb[3] > 0) {
+          ctx.drawImage(img, cb[0], cb[1], cb[2], cb[3], 0, 0, W, H);
+          rt.orig = { width: W, height: H, data: ctx.getImageData(0, 0, W, H).data, cropBox: cb };
+        } else {
+          ctx.drawImage(img, 0, 0, W, H);
+          rt.orig = { width: W, height: H, data: ctx.getImageData(0, 0, W, H).data, cropBox: null };
+        }
+      } catch (_) { rt.orig = null; }
+      resolve();
+    };
+    img.onerror = () => { rt.orig = null; resolve(); };
+    img.src = r.origUrl;
+  });
+}
+
 /** 压入一份快照：总字节超过预算时淘汰最旧一步（至少保留当前一步） */
 function rtPushSnapshot(snap) {
   if (!snap) return;
@@ -539,6 +628,7 @@ function rtStroke(x0, y0, x1, y1) {
   const dist = Math.hypot(x1 - x0, y1 - y0);
   const steps = Math.max(1, Math.ceil(dist / Math.max(2, r * 0.5)));
   const baseData = rt.baseline ? rt.baseline.data : null;
+  const origData = rtOrigRaster();
   for (let i = 0; i <= steps; i++) {
     const cx = x0 + (x1 - x0) * (i / steps), cy = y0 + (y1 - y0) * (i / steps);
     const minX = Math.max(0, Math.floor(cx - r)), maxX = Math.min(W - 1, Math.ceil(cx + r));
@@ -559,14 +649,24 @@ function rtStroke(x0, y0, x1, y1) {
           const a = d[idx + 3];
           const na = Math.max(0, Math.round(a * (1 - w)));
           if (na !== a) { d[idx + 3] = na; rt.strokeDirty = true; }
-        } else if (baseData) {
-          // 恢复：alpha 向 baseline 原值插值，RGB 同步取回（原像素就在 baseline 里）
+        } else {
+          // 恢复：优先向自动结果（baseline）插值取回；若该像素本来就被机器判成透明（baseline alpha≈0），
+          // 则从原片对应位置取回不透明像素 —— 被机器误抠掉的衣角也能补回来；都没有时不改动
+          if (!baseData && !origData) continue;
           const bi = ((minY + yy) * W + (minX + xx)) * 4;
+          let sR, sG, sB, sA;
+          if (baseData && baseData[bi + 3] > 8) {
+            sR = baseData[bi]; sG = baseData[bi + 1]; sB = baseData[bi + 2]; sA = baseData[bi + 3];
+          } else if (origData) {
+            sR = origData[bi]; sG = origData[bi + 1]; sB = origData[bi + 2]; sA = 255;
+          } else {
+            sR = baseData[bi]; sG = baseData[bi + 1]; sB = baseData[bi + 2]; sA = baseData[bi + 3];
+          }
           const r0 = d[idx], g0 = d[idx + 1], b0 = d[idx + 2], a0 = d[idx + 3];
-          const nr = Math.round(r0 * (1 - w) + baseData[bi] * w);
-          const ng = Math.round(g0 * (1 - w) + baseData[bi + 1] * w);
-          const nb = Math.round(b0 * (1 - w) + baseData[bi + 2] * w);
-          const na = Math.round(a0 * (1 - w) + baseData[bi + 3] * w);
+          const nr = Math.round(r0 * (1 - w) + sR * w);
+          const ng = Math.round(g0 * (1 - w) + sG * w);
+          const nb = Math.round(b0 * (1 - w) + sB * w);
+          const na = Math.round(a0 * (1 - w) + sA * w);
           if (nr !== r0 || ng !== g0 || nb !== b0 || na !== a0) {
             d[idx] = nr; d[idx + 1] = ng; d[idx + 2] = nb; d[idx + 3] = na;
             rt.strokeDirty = true;
@@ -588,21 +688,26 @@ function rtWandApply(x, y) {
   const cur = ctx.getImageData(0, 0, W, H);
   const d = cur.data;
   const base = rt.baseline ? rt.baseline.data : null;
+  const orig = rtOrigRaster();
   const erase = rt.mode === 'wand-erase';
   const si = (y * W + x) * 4;
+  let seedSrc = null;
   if (erase) {
     if (d[si + 3] <= 8) { toast('这里已经是透明背景；要恢复请切到「相似区恢复」'); return; }
   } else {
-    if (!base) { toast('还没有可恢复的自动抠图基准'); return; }
-    const ba = base[si + 3];
-    if (ba <= 16 || d[si + 3] >= ba - 8) { toast('这里没有可恢复的透明区；请点被擦除的区域'); return; }
+    // 恢复来源：自动结果里被手动擦掉的区域从 baseline 取回；机器本来就抠成透明的区域退回原片
+    const baseOk = !!base && base[si + 3] > 16 && d[si + 3] < base[si + 3] - 8;
+    if (baseOk) seedSrc = base;
+    else if (orig && d[si + 3] < 250) seedSrc = orig;
+    else if (!base && !orig) { toast('还没有可恢复的自动抠图基准或原片'); return; }
+    else { toast('这里没有可恢复的透明区；请点被机器误抠或被擦除的位置'); return; }
   }
   const tol = Math.max(8, Math.min(90, Number(rt.wandTol) || 32));
   const lim = tol * 2;
   const thr2 = lim * lim;
-  const seedR = erase ? d[si] : base[si];
-  const seedG = erase ? d[si + 1] : base[si + 1];
-  const seedB = erase ? d[si + 2] : base[si + 2];
+  const seedR = erase ? d[si] : seedSrc[si];
+  const seedG = erase ? d[si + 1] : seedSrc[si + 1];
+  const seedB = erase ? d[si + 2] : seedSrc[si + 2];
   const maxArea = Math.floor(W * H * 0.35);
   const visited = new Uint8Array(W * H);
   const stack = [y * W + x];
@@ -618,9 +723,13 @@ function rtWandApply(x, y) {
       const dr = d[pi] - seedR, dg = d[pi + 1] - seedG, db = d[pi + 2] - seedB;
       if (dr * dr + dg * dg + db * db > thr2) continue;
     } else {
-      if (base[pi + 3] <= 16) continue;
-      if (d[pi + 3] >= base[pi + 3] - 8) continue; // 该像素没有被擦过
-      const dr = base[pi] - seedR, dg = base[pi + 1] - seedG, db = base[pi + 2] - seedB;
+      let src = null;
+      if (base && base[pi + 3] > 16) src = base;
+      else if (orig) src = orig;
+      else continue;
+      const sa = src === orig ? 255 : src[pi + 3];
+      if (d[pi + 3] >= sa - 8) continue; // 该像素已经恢复或本来不透明
+      const dr = src[pi] - seedR, dg = src[pi + 1] - seedG, db = src[pi + 2] - seedB;
       if (dr * dr + dg * dg + db * db > thr2) continue;
     }
     targets.push(idx);
@@ -634,7 +743,7 @@ function rtWandApply(x, y) {
   if (!targets.length) return;
   // 先用未改动的画布做撤销快照，再修改并回写
   rtPushSnapshot(ctx.getImageData(0, 0, W, H));
-  let changed = 0;
+  let changed = 0, fromOrig = 0, fromBase = 0;
   if (erase) {
     for (let k = 0; k < targets.length; k++) {
       const pi = targets[k] * 4;
@@ -646,8 +755,14 @@ function rtWandApply(x, y) {
   } else {
     for (let k = 0; k < targets.length; k++) {
       const pi = targets[k] * 4;
-      if (d[pi] !== base[pi] || d[pi + 1] !== base[pi + 1] || d[pi + 2] !== base[pi + 2] || d[pi + 3] !== base[pi + 3]) {
-        d[pi] = base[pi]; d[pi + 1] = base[pi + 1]; d[pi + 2] = base[pi + 2]; d[pi + 3] = base[pi + 3];
+      let src = null;
+      if (base && base[pi + 3] > 16) src = base;
+      else if (orig) src = orig;
+      if (!src) continue;
+      const sa = src === orig ? 255 : src[pi + 3];
+      if (d[pi] !== src[pi] || d[pi + 1] !== src[pi + 1] || d[pi + 2] !== src[pi + 2] || d[pi + 3] !== sa) {
+        d[pi] = src[pi]; d[pi + 1] = src[pi + 1]; d[pi + 2] = src[pi + 2]; d[pi + 3] = sa;
+        if (src === orig) fromOrig++; else fromBase++;
         changed++;
       }
     }
@@ -656,7 +771,10 @@ function rtWandApply(x, y) {
   ctx.putImageData(cur, 0, 0);
   rt.dirty = rtCanvasDiffersFromBaseline();
   rtUpdateButtons();
-  toast(erase ? `相似区擦除 · 清除 ${changed} 像素` : `相似区恢复 · 找回 ${changed} 像素`);
+  if (erase) toast(`相似区擦除 · 清除 ${changed} 像素`);
+  else if (fromOrig && !fromBase) toast(`相似区恢复 · 从原片补回 ${changed} 像素`);
+  else if (fromOrig) toast(`相似区恢复 · 找回 ${changed} 像素（原片补回 ${fromOrig}）`);
+  else toast(`相似区恢复 · 找回 ${changed} 像素`);
 }
 
 /** 光标圈：跟随指针，直径按成片像素 → 屏幕像素换算（含缩放），魔棒模式固定小圈 */
@@ -719,8 +837,8 @@ function rtSyncModeUI() {
   }
   if (labRetouchHintEl && rt.active) {
     if (rt.mode === 'wand-erase') labRetouchHintEl.textContent = '相似区擦除：点一下残留背景，清除与它相连且颜色相近的像素 · 可在下方调容差';
-    else if (rt.mode === 'wand-restore') labRetouchHintEl.textContent = '相似区恢复：点一下被擦掉的透明区，找回与它相连且颜色相近的原始像素';
-    else if (rt.mode === 'restore') labRetouchHintEl.textContent = '恢复笔刷：按住拖动，把被误删的衣角找回来 · 可按住「看自动」对照';
+    else if (rt.mode === 'wand-restore') labRetouchHintEl.textContent = '相似区恢复：点一下透明区，从原片或自动结果找回与它相连且颜色相近的像素（自动结果优先）';
+    else if (rt.mode === 'restore') labRetouchHintEl.textContent = '恢复笔刷：按住拖动，从原片补回被机器误抠掉的衣角、或找回已擦除的部分 · 可按住「看自动」对照';
     else labRetouchHintEl.textContent = '擦除笔刷：按住拖动擦掉残留背景 · 可在上方调笔刷大小，可按住「看自动」对照';
   }
 }
@@ -770,6 +888,7 @@ function rtSetRetouch(on) {
   rt.active = true;
   rt.dirty = false;
   rt.baseline = null;
+  rt.orig = null;
   rt.stack = [];
   rt.stackBytes = 0;
   rt.pending = null;
@@ -787,8 +906,12 @@ function rtSetRetouch(on) {
   rtSyncModeUI();
   rtUpdateButtons();
   rtLoad(lab.result.cutUrl).then(() => {
+    rtAutoFit();
     rtUpdateButtons();
+    // 原片栅格异步对齐（失败时退回仅用自动结果恢复），不阻塞修边入口
+    rtLoadOrig().then(() => { if (rt.active) rtUpdateButtons(); });
   }).catch(err => {
+    // 修边初始化失败：直接退出，避免停在半启用状态
     toast('修边初始化失败：' + esc(String(err && err.message ? err.message : err)));
     rtExit();
   });
@@ -804,6 +927,7 @@ function rtExit() {
   rt.strokeDirty = false;
   rt.panning = false;
   rt.panStart = null;
+  rt.orig = null;
   if (rtCursorEl) rtCursorEl.hidden = true;
   rtResetView();
   compareEl.classList.remove('is-retouch');
@@ -823,6 +947,7 @@ function rtHardReset() {
   rt.stack = [];
   rt.stackBytes = 0;
   rt.baseline = null;
+  rt.orig = null;
   rt.hasAuto = false;
   rt.dirty = false;
   rt.mode = 'erase';
@@ -1020,7 +1145,7 @@ if (rtWandTolEl) rtWandTolEl.addEventListener('input', () => {
 });
 if (rtZoomInEl) rtZoomInEl.addEventListener('click', () => rtZoomStep(RT_SCALE_STEP));
 if (rtZoomOutEl) rtZoomOutEl.addEventListener('click', () => rtZoomStep(1 / RT_SCALE_STEP));
-if (rtZoomFitEl) rtZoomFitEl.addEventListener('click', () => rtZoomFit());
+if (rtZoomFitEl) rtZoomFitEl.addEventListener('click', () => rtAutoFit());
 if (rtPeekEl) {
   rtPeekEl.addEventListener('pointerdown', e => { e.preventDefault(); rtPeekStart(); });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => rtPeekEl.addEventListener(ev, rtPeekEnd));
@@ -1079,7 +1204,7 @@ window.addEventListener('keydown', e => {
   else if (e.key === ']') { e.preventDefault(); rtSetBrush(rt.brush + 2); }
   else if (k === 'e') { e.preventDefault(); if (rt.peek) rtPeekEnd(); rt.mode = 'erase'; rtSyncModeUI(); }
   else if (k === 'r') { e.preventDefault(); if (rt.peek) rtPeekEnd(); rt.mode = 'restore'; rtSyncModeUI(); }
-  else if (e.key === '0') { e.preventDefault(); rtZoomFit(); }
+  else if (e.key === '0') { e.preventDefault(); rtAutoFit(); }
   else if (e.key === '+' || e.key === '=') { e.preventDefault(); rtZoomStep(RT_SCALE_STEP); }
   else if (e.key === '-' || e.key === '_') { e.preventDefault(); rtZoomStep(1 / RT_SCALE_STEP); }
 }, true);
@@ -1237,8 +1362,32 @@ function clearAiMarks() {
     const el = $('#' + id);
     if (el) { el.hidden = true; el.textContent = ''; el.removeAttribute('data-src'); el.classList.remove('is-warn', 'is-manual'); }
   });
+  if (labListPriceEl) labListPriceEl.classList.remove('is-uncertain');
+  if (srcListPriceEl) { srcListPriceEl.hidden = true; srcListPriceEl.textContent = ''; srcListPriceEl.removeAttribute('data-src'); srcListPriceEl.classList.remove('is-warn', 'is-manual'); }
   if (labPricePickEl) { labPricePickEl.hidden = true; labPricePickEl.innerHTML = ''; }
   lab.aiSources = {}; lab.aiUncertain = []; lab.priceOpts = { list: 0, paid: 0 };
+}
+/** 标价字段的来源徽章（AI 从购买页读出 / 用户手改保留） */
+function setListPriceSource(src) {
+  if (!srcListPriceEl) return;
+  const txt = EV_SRC_TEXT[src];
+  if (!txt) {
+    srcListPriceEl.hidden = true; srcListPriceEl.textContent = '';
+    srcListPriceEl.removeAttribute('data-src'); srcListPriceEl.classList.remove('is-warn', 'is-manual');
+    return;
+  }
+  srcListPriceEl.hidden = false; srcListPriceEl.dataset.src = src;
+  srcListPriceEl.classList.remove('is-manual'); srcListPriceEl.classList.toggle('is-warn', lab.aiUncertain.includes('price'));
+  srcListPriceEl.textContent = 'AI · ' + txt;
+  srcListPriceEl.title = `字段来源：${src === 'main' ? '原片识别' : txt}`;
+}
+/** 标价被手动改过：再次识别时保留手填值，徽章明确标注 */
+function setListPriceManualBadge() {
+  if (!srcListPriceEl) return;
+  srcListPriceEl.hidden = false; srcListPriceEl.dataset.src = 'manual';
+  srcListPriceEl.classList.remove('is-warn'); srcListPriceEl.classList.add('is-manual');
+  srcListPriceEl.textContent = '已手动修改 · 保留';
+  srcListPriceEl.title = '你已手动改过标价，再次识别时 AI 不会覆盖';
 }
 function setManualBadge(field) {
   const id = AI_SRC_IDS[field]; if (!id) return;
@@ -1278,6 +1427,12 @@ if (labPricePickEl) {
     const v = b.dataset.priceOpt === 'list' ? lab.priceOpts.list : lab.priceOpts.paid;
     if (!(v > 0)) return;
     labPriceEl.value = String(Math.round(v));
+    // 标价与购入价同时保留：切换口径时标价框始终写回购买页标价
+    if (labListPriceEl) {
+      const listV = Math.round(lab.priceOpts.list || 0);
+      labListPriceEl.value = listV > 0 ? String(listV) : '';
+      if (listV > 0) { labAiFilled.add('listPrice'); setListPriceSource('shop'); }
+    }
     labManualFields.delete('price');
     labAiFilled.add('price');
     setFieldSource('price', 'shop');
@@ -1327,6 +1482,22 @@ function applyAiCatalogue(r) {
     labAiFilled.add('price');
     setFieldSource('price', 'shop');
   }
+  // 标价单独保留：AI 给出 listPrice 就回填标价框（与购入价同时显示）；用户手改过则保留
+  if (labListPriceEl) {
+    if (labManualFields.has('listPrice') && labListPriceEl.value.trim()) {
+      // 手改过的标价保留原值，并恢复「已手动修改 · 保留」徽章（clearAiMarks 会先清掉徽章）
+      setListPriceManualBadge();
+    } else if (lab.priceOpts.list > 0) {
+      labListPriceEl.value = String(Math.round(lab.priceOpts.list));
+      labAiFilled.add('listPrice');
+      setListPriceSource('shop');
+    } else {
+      labListPriceEl.value = '';
+      labAiFilled.delete('listPrice');
+      setListPriceSource('');
+    }
+    labListPriceEl.classList.toggle('is-uncertain', lab.aiUncertain.includes('price') && !labManualFields.has('listPrice'));
+  }
   renderPricePick();
   const cat = CATS.includes(r.cat) ? r.cat : null;
   if (cat) { lab.cat = cat; $$('[data-lcat]', labCatsEl).forEach(b => b.classList.toggle('is-active', b.dataset.lcat === cat)); }
@@ -1359,6 +1530,14 @@ Object.entries(AI_FIELD_IDS).forEach(([k, id]) => {
     if (k === 'price') renderPricePick();
   });
 });
+if (labListPriceEl) {
+  labListPriceEl.addEventListener('input', () => {
+    const wasAi = labAiFilled.has('listPrice') || !!(lab.aiSources && lab.aiSources.price);
+    labManualFields.add('listPrice');
+    if (wasAi) setListPriceManualBadge();
+    labListPriceEl.classList.remove('is-uncertain');
+  });
+}
 
 async function runAiCatalogue() {
   if (lab.aiBusy || !lab.result || lab.processing) return;
@@ -1375,7 +1554,7 @@ async function runAiCatalogue() {
   lab.aiBusy = true; lab.error = '';
   updateLabView();
   try {
-    const out = await api.aiCatalogue({ baseUrl: ai.baseUrl, apiKey: ai.apiKey, model: ai.model, image, evidence });
+    const out = await api.aiCatalogue({ baseUrl: ai.baseUrl, apiKey: ai.apiKey, model: aiVisionModel(ai), image, evidence });
     applyAiCatalogue(out);
     lab.aiDone = true;
     const kept = [...labManualFields].filter(k => $('#' + (AI_FIELD_IDS[k] || '')) && $('#' + AI_FIELD_IDS[k]).value.trim()).length;
@@ -1512,6 +1691,7 @@ labFormEl.addEventListener('submit', e => {
   if (!name) { labNameEl.focus(); toast('先给这件衣服起个名字'); return; }
   const res = lab.result;
   const priceNum = parseFloat(labPriceEl.value);
+  const listNum = parseFloat(labListPriceEl ? labListPriceEl.value : '');
   const no = db.items.reduce((m, i) => Math.max(m, i.no || 0), 0) + 1;
   const it = {
     id: 'u-' + Date.now() + '-' + Math.floor(Math.random() * 900 + 100),
@@ -1526,6 +1706,8 @@ labFormEl.addEventListener('submit', e => {
     material: labMaterialEl.value.trim() || '未填写',
     materialDetail: labDetailEl.value.trim(),
     price: Number.isFinite(priceNum) && priceNum > 0 ? Math.round(priceNum * 100) / 100 : 0,
+    // 标价与购入价同时保存：购入价低于标价时展签 / 履历卡会显示折扣
+    listPrice: Number.isFinite(listNum) && listNum > 0 ? Math.round(listNum * 100) / 100 : 0,
     acquired: labAcquiredEl.value.trim() || THIS_MONTH,
     boughtAt: labBoughtEl.value.trim(),
     seasons: lab.season,

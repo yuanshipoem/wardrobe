@@ -102,6 +102,10 @@ function buildArchiveCardHtml(it) {
   const looksHtml = st.looks.length
     ? `<ul class="ac-look-list">${st.looks.map(l => `<li><button type="button" class="ac-look" data-card-look="${esc(l.idx)}" title="在图录里查看这套搭配"><span>${esc(l.name)}</span><em>${l.count} 件${l.kept ? ' · 已入图录' : ''}</em></button></li>`).join('')}</ul>`
     : '<p class="ac-empty">还没有搭配用到这件 · 今日着装里点「自定搭配」试试。</p>';
+  const cpp = pricePairOf(it);
+  const cardPriceTxt = cpp.paid > 0
+    ? `${esc(fmtPrice(cpp.paid))}${cpp.list > cpp.paid ? `<small>标价 ${esc(fmtPrice(cpp.list))} · ${esc(priceDealTxt(cpp.paid, cpp.list))}</small>` : ''}`
+    : (cpp.list > 0 ? `标价 ${esc(fmtPrice(cpp.list))}` : '未记录');
   const statsHtml = `
     <div class="ac-stat"><span>累计着装</span><b>${esc(st.totalWears)}</b><em>次</em></div>
     <div class="ac-stat"><span>穿着天数</span><b>${esc(st.wornDays)}</b><em>天</em></div>
@@ -130,7 +134,7 @@ function buildArchiveCardHtml(it) {
           <div><dt>入藏</dt><dd>${esc(acquiredTxt)}</dd></div>
           <div><dt>材质</dt><dd>${esc(it.material || '未填写')}</dd></div>
           <div><dt>来源</dt><dd>${esc(it.boughtAt || '—')}</dd></div>
-          <div><dt>价格</dt><dd>${Number(it.price) > 0 ? esc(fmtPrice(it.price)) : '未记录'}</dd></div>
+          <div><dt>价格</dt><dd>${cardPriceTxt}</dd></div>
           <div><dt>编号</dt><dd>Catalogue N° ${esc(pad(it.no || 0))}</dd></div>
           <div><dt>细节</dt><dd>${st.extras} 张档案图</dd></div>
         </dl>
