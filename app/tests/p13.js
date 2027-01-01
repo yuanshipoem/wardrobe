@@ -28,7 +28,7 @@ const { open } = require('./harness');
       exportBtnType: (document.querySelector('#setArchiveExport') || {}).type || ''
     }));
     check('设置页出现完整归档、数据体检与检查更新入口', init.controls && init.auditHidden && init.linkHidden && init.auditBtnType === 'button' && init.exportBtnType === 'button', init);
-    check('浏览器预览下完整归档给出说明而非空白，关于区显示当前版本', /浏览器预览模式不读写本机文件/.test(init.archiveText) && /当前 v0\.13\.0/.test(init.updateState), init);
+    check('浏览器预览下完整归档给出说明而非空白，关于区显示当前版本', /浏览器预览模式不读写本机文件/.test(init.archiveText) && /当前 v\d+\.\d+\.\d+/.test(init.updateState), init);
 
     // ============ 2. 数据体检与修复 ============
     await page.evaluate(() => {
@@ -192,35 +192,37 @@ const { open } = require('./harness');
     // ============ 4. 检查更新 ============
     await page.evaluate(() => {
       const w = window.__wardrobe;
-      w.api.checkUpdate = async () => ({ current: '0.13.0', latest: '1.0.0', hasUpdate: true, url: 'https://github.com/yuanshipoem/wardrobe/releases/tag/v1.0.0', name: 'v1.0.0 · 下一站', publishedAt: '', notes: '' });
+      w.api.checkUpdate = async () => ({ current: state.appVersion, latest: '1.0.0', hasUpdate: true, url: 'https://github.com/yuanshipoem/wardrobe/releases/tag/v1.0.0', name: 'v1.0.0 · 下一站', publishedAt: '', notes: '' });
       w.api.openUrl = async url => { window.__p13.opened.push(url); };
     });
     await page.locator('#setCheckUpdate').click();
     await page.waitForTimeout(420);
     const upd1 = await page.evaluate(() => ({
+      current: state.appVersion,
       state: document.querySelector('#aboutUpdateState').textContent,
       linkHidden: document.querySelector('#aboutReleaseLink').hidden,
       toast: document.querySelector('#toast').textContent.replace(/\s+/g, ' ').trim(),
       btn: document.querySelector('#setCheckUpdate').textContent,
       disabled: document.querySelector('#setCheckUpdate').disabled
     }));
-    check('检查更新发现新版本并显示发布页入口', /发现新版本 v1\.0\.0/.test(upd1.state) && /当前 v0\.13\.0/.test(upd1.state) && !upd1.linkHidden && /发现新版本/.test(upd1.toast) && !upd1.disabled, upd1);
+    check('检查更新发现新版本并显示发布页入口', /发现新版本 v1\.0\.0/.test(upd1.state) && upd1.state.includes('当前 v' + upd1.current) && !upd1.linkHidden && /发现新版本/.test(upd1.toast) && !upd1.disabled, upd1);
     await page.locator('#aboutReleaseLink').click();
     await page.waitForTimeout(220);
     const opened = await page.evaluate(() => window.__p13.opened);
     check('查看发布页只打开本仓库 Release 地址', opened.length === 1 && opened[0] === 'https://github.com/yuanshipoem/wardrobe/releases/tag/v1.0.0', opened);
 
     await page.evaluate(() => {
-      window.__wardrobe.api.checkUpdate = async () => ({ current: '0.13.0', latest: '0.13.0', hasUpdate: false, url: '', name: '', publishedAt: '', notes: '' });
+      window.__wardrobe.api.checkUpdate = async () => ({ current: state.appVersion, latest: state.appVersion, hasUpdate: false, url: '', name: '', publishedAt: '', notes: '' });
     });
     await page.locator('#setCheckUpdate').click();
     await page.waitForTimeout(380);
     const upd2 = await page.evaluate(() => ({
+      current: state.appVersion,
       state: document.querySelector('#aboutUpdateState').textContent,
       linkHidden: document.querySelector('#aboutReleaseLink').hidden,
       toast: document.querySelector('#toast').textContent.replace(/\s+/g, ' ').trim()
     }));
-    check('无新版本时显示已是最新并隐藏发布页入口', /已是最新版本 v0\.13\.0/.test(upd2.state) && upd2.linkHidden && /已是最新版本/.test(upd2.toast), upd2);
+    check('无新版本时显示已是最新并隐藏发布页入口', upd2.state.includes('已是最新版本 v' + upd2.current) && upd2.linkHidden && /已是最新版本/.test(upd2.toast), upd2);
 
     await page.evaluate(() => {
       window.__wardrobe.api.checkUpdate = async () => { throw new Error('网络不可用'); };

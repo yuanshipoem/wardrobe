@@ -19,7 +19,7 @@ function customTitle(label) {
 }
 function applyStyleMode() {
   const plan = style.mode === 'plan';
-  if (styleTitleEl) styleTitleEl.innerHTML = plan ? '安排这一天 <em>Plan a Day</em>' : '自定着装 <em>Your Own Edit</em>';
+  if (styleTitleEl) styleTitleEl.innerHTML = plan ? '安排这一天 <em>Plan a Day</em>' : '自定搭配 <em>Your Own Edit</em>';
   if (styleStepsEl) styleStepsEl.textContent = plan ? '为选中的那一天挑 1–4 件 · 保存后不写入穿着志' : '馆藏任选 1–4 件 · 组成今天的着装';
   if (styleEyebrowEl) styleEyebrowEl.textContent = plan ? 'Look Board　·　计划造型板' : 'Look Board　·　今日造型板';
   if (styleSubmitEl) styleSubmitEl.innerHTML = plan ? '保存到这一天 <span>→</span>' : '今日着此套 <span>→</span>';
@@ -139,25 +139,29 @@ function submitStyle() {
   const key = ids.slice().sort().join('|');
   const label = styleNameEl.value.trim().slice(0, 16);
   const names = picks.map(it => it.short || it.name).join(' · ');
-  let idx = db.looks.findIndex(l => l.custom && (l.pieces || []).slice().sort().join('|') === key);
-  if (idx < 0) {
-    db.looks.push({
+  const idx = db.looks.findIndex(l => l.custom && (l.pieces || []).slice().sort().join('|') === key);
+  // 审计第二批（A-06）：今天已有记录时先让用户选「替换 / 追加」；新搭配在确认时才写入 db.looks
+  askTodayRecord({
+    pieceIds: ids,
+    idx,
+    label: label || `自定搭配 · ${picks.length} 件`,
+    pendingLook: idx < 0 ? lookIds => ({
       id: 'own-' + Date.now(), custom: true, label,
-      title: customTitle(label), note: `自定搭配 · ${names}`, pieces: ids, madeAt: TODAY_ISO
-    });
-    idx = db.looks.length - 1;
-  } else {
-    const lk = db.looks[idx];
-    lk.label = label; lk.title = customTitle(label); lk.pieces = ids; lk.note = `自定搭配 · ${names}`;
-  }
-  state.outfit = idx;
-  picks.forEach(markWorn);
-  db.settings.recorded[TODAY_ISO] = idx;
-  saveDb();
-  closeModal(styleModal);
-  renderHero(false); renderWall(); renderArchive(); renderLabel(getItem(state.selected));
-  scrollStageTop();
-  toast(`今日已着装 · <b>${picks.length}</b> 件（${esc(names)}）已写入穿着志`);
+      title: customTitle(label), note: `自定搭配 · ${names}`, pieces: lookIds, madeAt: TODAY_ISO
+    }) : null,
+    onDone: mode => {
+      if (idx >= 0) {
+        const lk = db.looks[idx];
+        lk.label = label; lk.title = customTitle(label); lk.pieces = ids; lk.note = `自定搭配 · ${names}`;
+        state.outfit = idx;
+        saveDb();
+      }
+      closeStyle();
+      renderHero(false); renderWall(); renderArchive(); renderLabel(getItem(state.selected));
+      scrollStageTop();
+      if (mode === 'new') toast(`今日已着装 · <b>${picks.length}</b> 件（${esc(names)}）已写入穿着志`);
+    }
+  });
 }
 
 btnCustomEl.addEventListener('click', openStyle);
@@ -178,7 +182,7 @@ pickGridEl.addEventListener('click', e => {
 });
 styleSubmitEl.addEventListener('click', submitStyle);
 
-/* ================= 15b-2. 搭配管理（改名 / 删除自定与 AI 搭配） ================= */
+/* ================= 15b-2. 图录管理（改名 / 删除自定与 AI 搭配） ================= */
 const looksModal = $('#looksModal'), looksListEl = $('#looksList');
 const looksArm = { idx: -1, timer: null };
 

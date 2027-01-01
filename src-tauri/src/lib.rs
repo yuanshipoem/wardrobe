@@ -18,8 +18,13 @@ use base64::Engine;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
+use std::future::Future;
 use std::io::Write as IoWrite;
 use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::task::{Context, Poll, Waker};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::Manager;
 
@@ -329,7 +334,7 @@ fn save_db(app: tauri::AppHandle, db: serde_json::Value) -> Result<(), String> {
     Ok(())
 }
 
-/// 存档室核心：解码照片 → 自动抠图 → 存原片与透明底成片 → 生成主色与预览。
+/// 入藏室核心：解码照片 → 自动抠图 → 存原片与透明底成片 → 生成主色与预览。
 /// mode 可选：None/auto 走设置偏好，classic 强制经典，isnet 强制 AI。
 #[tauri::command]
 async fn process_photo(
@@ -640,7 +645,7 @@ fn write_media_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String
     Ok(())
 }
 
-/// 存档室手动修边：接收前端 Canvas 直接改写 alpha 后的 RGBA PNG，原子覆盖写回原成片。
+/// 入藏室手动修边：接收前端 Canvas 直接改写 alpha 后的 RGBA PNG，原子覆盖写回原成片。
 /// - 文件名不变（藏品的 img 引用不受影响），只改 alpha、不触碰原片；主色按新实心区域重算；
 /// - 首次修边前把自动抠图结果另存为 `<stem>-auto.png`，可随时用 `restore_cutout_auto` 找回；
 /// - 没有任何 alpha 改动时不写盘、不占用自动结果备份。
@@ -1771,6 +1776,402 @@ async fn ai_models(base_url: String, api_key: String) -> Result<serde_json::Valu
     Ok(serde_json::json!({ "url": url, "models": models }))
 }
 
+/* ================= v0.14.0：穿搭生图（OpenAI 兼容 /images/edits） ================= */
+
+/// 由接口地址推导 /images/edits 完整地址：允许直接粘贴到 /images/edits。
+fn images_edits_url(base_url: &str) -> Result<String, String> {
+    let mut base = base_url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return Err("未填写生图接口地址".into());
+    }
+    for suffix in ["/chat/completions", "/models"] {
+        if let Some(rest) = base.strip_suffix(suffix) {
+            base = rest.trim_end_matches('/');
+        }
+    }
+    if base.ends_with("/images/edits") {
+        return Ok(base.to_string());
+    }
+    Ok(format!("{base}/images/edits"))
+}
+
+fn multipart_text(body: &mut Vec<u8>, boundary: &str, name: &str, value: &str) {
+    let clean = value.replace(['\r', '\n'], " ");
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{clean}\r\n"
+        )
+        .as_bytes(),
+    );
+}
+
+/// 手工拼 multipart/form-data：不引入额外 crate，兼容任意 OpenAI 兼容的 /images/edits 服务。
+fn build_images_edits_body(
+    model: &str,
+    prompt: &str,
+    size: &str,
+    images: &[String],
+) -> Result<(String, Vec<u8>), String> {
+    if model.trim().is_empty() {
+        return Err("未填写生图模型名称".into());
+    }
+    if images.is_empty() || images.len() > 6 {
+        return Err("请提供 1–6 张衣物成片".into());
+    }
+    if prompt.trim().is_empty() {
+        return Err("生图提示词为空".into());
+    }
+    let boundary = format!("----WardrobeGen{}", now_ms());
+    let mut body = Vec::new();
+    multipart_text(&mut body, &boundary, "model", model.trim());
+    multipart_text(&mut body, &boundary, "prompt", prompt.trim());
+    multipart_text(&mut body, &boundary, "size", size.trim());
+    multipart_text(&mut body, &boundary, "n", "1");
+    multipart_text(&mut body, &boundary, "response_format", "b64_json");
+    for (i, im) in images.iter().enumerate() {
+        let payload = match im.find(";base64,") {
+            Some(p) => &im[p + 8..],
+            None => im.as_str(),
+        };
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(payload.trim())
+            .map_err(|e| format!("第 {} 张衣物图解码失败：{e}", i + 1))?;
+        if bytes.is_empty() || bytes.len() > MAX_UPLOAD_BYTES {
+            return Err("衣物图片过大或为空".into());
+        }
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"item-{}.png\"\r\nContent-Type: image/png\r\n\r\n",
+                i + 1
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(&bytes);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    Ok((boundary, body))
+}
+
+/// 从生图响应中取出 base64 或图片 URL，兼容 OpenAI /images 与 Responses API 信封。
+fn extract_generated_image(raw: &str) -> Result<String, String> {
+    let v: serde_json::Value = serde_json::from_str(raw).map_err(|_| {
+        format!(
+            "生图服务返回不是有效 JSON：{}",
+            raw.chars().take(200).collect::<String>()
+        )
+    })?;
+    let first = v
+        .get("data")
+        .and_then(|d| d.as_array())
+        .and_then(|a| a.first())
+        .or_else(|| {
+            v.get("output")
+                .and_then(|o| o.as_array())
+                .and_then(|a| a.first())
+        })
+        .or(Some(&v));
+    if let Some(f) = first {
+        for key in ["b64_json", "b64", "image"] {
+            if let Some(s) = f.get(key).and_then(|x| x.as_str()) {
+                if !s.starts_with("http://") && !s.starts_with("https://") {
+                    return Ok(s.to_string());
+                }
+            }
+        }
+        if let Some(s) = f.get("url").and_then(|x| x.as_str()) {
+            return Ok(s.to_string());
+        }
+        if let Some(img) = f
+            .get("content")
+            .and_then(|c| c.as_array())
+            .and_then(|a| a.first())
+            .and_then(|c| c.get("image"))
+            .and_then(|i| i.as_str())
+        {
+            return Ok(img.to_string());
+        }
+    }
+    Err("生图服务未返回图片数据".into())
+}
+
+/* ---------- 审计第二批（A-12）：穿搭生图的取消等待 ---------- */
+/// 进行中的生图请求取消表：requestId →（取消标志，等待者 waker）
+struct AiGenCancelSlot {
+    flag: Arc<AtomicBool>,
+    waker: Option<Waker>,
+}
+
+fn ai_gen_cancels() -> &'static Mutex<HashMap<String, AiGenCancelSlot>> {
+    static MAP: OnceLock<Mutex<HashMap<String, AiGenCancelSlot>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// requestId 只保留字母 / 数字 / `-` / `_`，最长 64 字符；空串视为未提供
+fn ai_gen_norm_id(request_id: &str) -> String {
+    request_id
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(64)
+        .collect()
+}
+
+/// 一次生图请求的取消句柄：Drop 时自动从取消表移除。
+struct AiGenCancelGuard {
+    id: Option<String>,
+    flag: Option<Arc<AtomicBool>>,
+}
+
+impl AiGenCancelGuard {
+    fn register(request_id: Option<&str>) -> Self {
+        let id = request_id.map(ai_gen_norm_id).filter(|s| !s.is_empty());
+        let flag = id.as_ref().map(|id| {
+            let flag = Arc::new(AtomicBool::new(false));
+            if let Ok(mut map) = ai_gen_cancels().lock() {
+                // 正常请求结束即移除；极端异常遗留的条目封顶，避免表无限增长
+                if map.len() >= 32 {
+                    map.clear();
+                }
+                map.insert(
+                    id.clone(),
+                    AiGenCancelSlot { flag: flag.clone(), waker: None },
+                );
+            }
+            flag
+        });
+        Self { id, flag }
+    }
+    fn is_cancelled(&self) -> bool {
+        self.flag
+            .as_ref()
+            .is_some_and(|f| f.load(Ordering::SeqCst))
+    }
+    fn cancellable<F: Future>(&self, fut: F) -> AiGenCancelable<F> {
+        AiGenCancelable {
+            inner: Box::pin(fut),
+            id: self.id.clone(),
+            flag: self.flag.clone(),
+        }
+    }
+}
+
+impl Drop for AiGenCancelGuard {
+    fn drop(&mut self) {
+        if let Some(id) = &self.id {
+            if let Ok(mut map) = ai_gen_cancels().lock() {
+                map.remove(id);
+            }
+        }
+    }
+}
+
+/// 给信号：置位取消标志并唤醒正在等待该请求的任务；返回是否命中一个进行中的请求。
+fn ai_gen_signal_cancel(request_id: &str) -> bool {
+    let id = ai_gen_norm_id(request_id);
+    if id.is_empty() {
+        return false;
+    }
+    let waker = match ai_gen_cancels().lock() {
+        Ok(mut map) => match map.get_mut(&id) {
+            Some(slot) => {
+                slot.flag.store(true, Ordering::SeqCst);
+                slot.waker.take()
+            }
+            None => return false,
+        },
+        Err(_) => return false,
+    };
+    if let Some(w) = waker {
+        w.wake();
+    }
+    true
+}
+
+/// 包一层可取消的 Future：每次 poll 登记 waker；取消标志置位后返回 Err("已取消生成")，
+/// 内层请求（reqwest 的 send / text / bytes）随之被 drop 中止。
+struct AiGenCancelable<F> {
+    inner: Pin<Box<F>>,
+    id: Option<String>,
+    flag: Option<Arc<AtomicBool>>,
+}
+
+impl<F: Future> Future for AiGenCancelable<F> {
+    type Output = Result<F::Output, String>;
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        if let (Some(id), Some(flag)) = (self.id.clone(), self.flag.clone()) {
+            if flag.load(Ordering::SeqCst) {
+                return Poll::Ready(Err("已取消生成".into()));
+            }
+            if let Ok(mut map) = ai_gen_cancels().lock() {
+                if let Some(slot) = map.get_mut(&id) {
+                    slot.waker = Some(cx.waker().clone());
+                }
+            }
+            // 登记 waker 之后再查一次，避免与取消信号擦肩而过
+            if flag.load(Ordering::SeqCst) {
+                return Poll::Ready(Err("已取消生成".into()));
+            }
+        }
+        self.inner.as_mut().poll(cx).map(Ok)
+    }
+}
+
+/// 前端「取消等待」：把 requestId 对应的进行中生图请求标记为已取消。
+#[tauri::command]
+fn cancel_generate_outfit(request_id: String) -> bool {
+    ai_gen_signal_cancel(&request_id)
+}
+
+/// 以用户选定的真实衣物成片为参考，生成穿着效果图并写入媒体目录。
+/// 该命令只在用户开启「允许发送照片」并在发送清单确认后由前端调用。
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn ai_generate_outfit(
+    app: tauri::AppHandle,
+    base_url: String,
+    api_key: String,
+    model: String,
+    prompt: String,
+    images: Vec<String>,
+    size: Option<String>,
+    session_id: Option<String>,
+    request_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let url = images_edits_url(&base_url)?;
+    let size = size.unwrap_or_else(|| "1024x1536".to_string());
+    let (boundary, body) = build_images_edits_body(&model, &prompt, &size, &images)?;
+    // A-12：注册取消句柄；request_id 为空时退化为不可取消，行为与之前一致
+    let cancel = AiGenCancelGuard::register(request_id.as_deref());
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(180))
+        .user_agent(AI_UA)
+        .build()
+        .map_err(|e| format!("网络客户端初始化失败：{e}"))?;
+    let req = apply_ai_headers(
+        client.post(&url),
+        &url,
+        &api_key,
+        session_id.as_deref(),
+    )
+    .header("Content-Type", format!("multipart/form-data; boundary={boundary}"))
+    .body(body);
+    let resp = cancel
+        .cancellable(req.send())
+        .await?
+        .map_err(|e| format!("无法连接生图服务：{e}"))?;
+    let status = resp.status();
+    let raw = cancel
+        .cancellable(resp.text())
+        .await?
+        .map_err(|e| format!("读取生图结果失败：{e}"))?;
+    if !status.is_success() {
+        return Err(format!(
+            "生图服务返回 {}：{}",
+            status.as_u16(),
+            ai_error_brief(&raw)
+        ));
+    }
+    let payload = extract_generated_image(&raw)?;
+    let bytes = if payload.starts_with("http://") || payload.starts_with("https://") {
+        let download = apply_ai_headers(client.get(&payload), &payload, &api_key, None);
+        let r = cancel
+            .cancellable(download.send())
+            .await?
+            .map_err(|e| format!("下载生图结果失败：{e}"))?;
+        if !r.status().is_success() {
+            return Err(format!("下载生图结果失败：HTTP {}", r.status().as_u16()));
+        }
+        let body = cancel
+            .cancellable(r.bytes())
+            .await?
+            .map_err(|e| format!("读取生图结果失败：{e}"))?;
+        body.to_vec()
+    } else {
+        let b64 = match payload.find(";base64,") {
+            Some(i) => &payload[i + 8..],
+            None => payload.as_str(),
+        };
+        base64::engine::general_purpose::STANDARD
+            .decode(b64.trim())
+            .map_err(|e| format!("生图数据解码失败：{e}"))?
+    };
+    if cancel.is_cancelled() {
+        return Err("已取消生成".into());
+    }
+    if bytes.len() > MAX_UPLOAD_BYTES {
+        return Err("生成图过大，未能保存".into());
+    }
+    let dynimg = image::load_from_memory(&bytes)
+        .map_err(|_| "生图服务返回的不是有效图片".to_string())?;
+    let rgba = dynimg.to_rgba8();
+    let out = if rgba.width().max(rgba.height()) > 1536 {
+        let r = 1536.0 / rgba.width().max(rgba.height()) as f32;
+        let nw = ((rgba.width() as f32 * r).round() as u32).max(16);
+        let nh = ((rgba.height() as f32 * r).round() as u32).max(16);
+        image::imageops::resize(&rgba, nw, nh, image::imageops::FilterType::Lanczos3)
+    } else {
+        rgba
+    };
+    // 落盘前再确认一次：取消后不留下孤儿生成图
+    if cancel.is_cancelled() {
+        return Err("已取消生成".into());
+    }
+    let dir = data_dir(&app)?;
+    let media_dir = dir.join("media");
+    fs::create_dir_all(&media_dir).map_err(|e| format!("无法创建媒体目录：{e}"))?;
+    let stamp = now_ms();
+    let mut chosen = None;
+    for n in 1..=99 {
+        let cand = format!("u-gen-{stamp}-{n}.png");
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(media_dir.join(&cand))
+        {
+            Ok(f) => {
+                chosen = Some((cand, f));
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("无法保存生成图：{e}")),
+        }
+    }
+    let (name, file) = chosen.ok_or_else(|| "无法生成图片文件名".to_string())?;
+    let mut w = std::io::BufWriter::new(file);
+    out.write_to(&mut w, image::ImageFormat::Png)
+        .map_err(|e| format!("写入生成图失败：{e}"))?;
+    w.flush()
+        .map_err(|e| format!("写入生成图失败：{e}"))?;
+    Ok(serde_json::json!({
+        "name": name,
+        "url": format!("media/{name}"),
+        "model": model.trim()
+    }))
+}
+
+/// 清空本机缓存的生成图（仅删除 u-gen-*.png，不触碰藏品照片）。
+#[tauri::command]
+async fn clear_generated_images(app: tauri::AppHandle) -> Result<usize, String> {
+    let dir = data_dir(&app)?;
+    let media = dir.join("media");
+    if !media.exists() {
+        return Ok(0);
+    }
+    let mut n = 0usize;
+    for entry in fs::read_dir(&media).map_err(|e| format!("读取媒体目录失败：{e}"))? {
+        let entry = entry.map_err(|e| format!("读取媒体目录失败：{e}"))?;
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with("u-gen-")
+            && name.ends_with(".png")
+            && fs::remove_file(entry.path()).is_ok()
+        {
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
 /// AI 造型推荐：把衣橱摘要与天气交给 OpenAI 兼容的 Chat Completions 接口，
 /// 让模型从现有单品中挑出一套搭配。返回结构化的 { ids, title, note }。
 /// 兼容 OpenAI / DeepSeek / 通义 / OpenCode Go 等任意 OpenAI 格式端点。
@@ -1861,7 +2262,7 @@ fn parse_ai_reply(raw: &str) -> Result<serde_json::Value, String> {
     Ok(v)
 }
 
-/// 存档室 AI 辅助编目：把原片与可选凭证（洗标 / 购买页 / 小票）交给视觉模型，
+/// 入藏室 AI 辅助编目：把原片与可选凭证（洗标 / 购买页 / 小票）交给视觉模型，
 /// 识别名称 / 品牌 / 类别 / 材质 / 价格 / 颜色等字段，并标出每个字段的来源与低置信项。
 #[derive(serde::Deserialize)]
 struct CatalogueEvidence {
@@ -2778,6 +3179,9 @@ pub fn run() {
             ai_catalogue,
             ai_advice,
             ai_models,
+            ai_generate_outfit,
+            cancel_generate_outfit,
+            clear_generated_images,
             cutout_models,
             cutout_download_model,
             cutout_import_model,
@@ -3373,6 +3777,49 @@ mod tests {
     }
 
     #[test]
+    fn builds_images_edits_request() {
+        assert_eq!(
+            images_edits_url("https://api.openai.com/v1").unwrap(),
+            "https://api.openai.com/v1/images/edits"
+        );
+        assert_eq!(
+            images_edits_url("https://example.test/v1/chat/completions/").unwrap(),
+            "https://example.test/v1/images/edits"
+        );
+        assert_eq!(
+            images_edits_url("https://example.test/v1/images/edits").unwrap(),
+            "https://example.test/v1/images/edits"
+        );
+        assert!(images_edits_url("  ").is_err());
+        let img = "data:image/png;base64,AAAA".to_string();
+        let (boundary, body) = build_images_edits_body(
+            "gpt-image-1",
+            "穿上大衣\n保持细节",
+            "1024x1536",
+            &[img.clone(), img.clone()],
+        )
+        .unwrap();
+        let s = String::from_utf8(body).unwrap();
+        assert!(s.contains("Content-Disposition: form-data; name=\"model\""));
+        assert!(s.contains("gpt-image-1"));
+        assert!(s.contains("穿上大衣 保持细节"), "提示词换行应被规范化");
+        assert!(s.contains("name=\"image\"; filename=\"item-1.png\""));
+        assert!(s.contains("name=\"image\"; filename=\"item-2.png\""));
+        assert!(s.ends_with(&format!("--{boundary}--\r\n")));
+        assert!(build_images_edits_body("", "p", "1024x1536", std::slice::from_ref(&img)).is_err());
+        assert!(build_images_edits_body("m", "p", "1024x1536", &[]).is_err());
+        assert_eq!(
+            extract_generated_image(r#"{"data":[{"b64_json":"AAAA"}]}"#).unwrap(),
+            "AAAA"
+        );
+        assert_eq!(
+            extract_generated_image(r#"{"data":[{"url":"https://img.test/a.png"}]}"#).unwrap(),
+            "https://img.test/a.png"
+        );
+        assert!(extract_generated_image(r#"{"data":[]}"#).is_err());
+    }
+
+    #[test]
     fn parses_model_catalogs_and_filters_non_chat() {
         // OpenAI 兼容的 data 数组：过滤 embedding / decision，标注可识图，去重
         let raw = r#"{"object":"list","data":[
@@ -3791,5 +4238,42 @@ mod tests {
             "{\"error\":{\"message\":\"model not found\"}}"
         ));
         assert!(!is_image_unsupported_reply(200, "image"));
+    }
+
+    #[test]
+    fn ai_gen_cancel_registry_signals_and_cleans_up() {
+        let guard = AiGenCancelGuard::register(Some("req-test-1"));
+        assert!(!guard.is_cancelled());
+        assert!(!ai_gen_signal_cancel("req-not-there"));
+        assert!(ai_gen_signal_cancel("req-test-1"));
+        assert!(guard.is_cancelled());
+        drop(guard);
+        // 请求结束后取消表不再命中，防止旧 id 影响下一次请求
+        assert!(!ai_gen_signal_cancel("req-test-1"));
+    }
+
+    #[test]
+    fn ai_gen_cancel_guard_normalizes_ids_and_ignores_blank() {
+        let none = AiGenCancelGuard::register(None);
+        assert!(!none.is_cancelled());
+        let blank = AiGenCancelGuard::register(Some("   "));
+        assert!(blank.flag.is_none());
+        let dirty = AiGenCancelGuard::register(Some("  gen: 12/ab  "));
+        assert_eq!(dirty.id.as_deref(), Some("gen12ab"));
+        assert!(ai_gen_signal_cancel("gen12ab"));
+        assert!(dirty.is_cancelled());
+    }
+
+    #[test]
+    fn ai_gen_cancelable_future_turns_cancel_signal_into_error() {
+        let guard = AiGenCancelGuard::register(Some("gen-test-fut"));
+        let mut fut = guard.cancellable(std::future::pending::<()>());
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(matches!(Pin::new(&mut fut).poll(&mut cx), Poll::Pending));
+        assert!(ai_gen_signal_cancel("gen-test-fut"));
+        match Pin::new(&mut fut).poll(&mut cx) {
+            Poll::Ready(Err(msg)) => assert_eq!(msg, "已取消生成"),
+            _ => panic!("取消信号应让等待中的 Future 立刻返回错误"),
+        }
     }
 }

@@ -93,7 +93,7 @@ function buildInventorySheetHtml() {
     return `<tr class="inv-row${isOut(it) ? ' is-out' : ''}">
       <td class="inv-no">${esc(pad(it.no || 0))}</td>
       <td class="inv-item">
-        <span class="inv-thumb tone-${esc(it.tone || 'paper')}"><img class="${fxCls(it)}" src="${mediaUrl(it.img)}" alt="" draggable="false"></span>
+        ${isDraftItem(it) ? '<span class="inv-thumb is-draft" role="img" aria-label="待补图">＋</span>' : `<span class="inv-thumb tone-${esc(it.tone || 'paper')}"><img class="${fxCls(it)}" src="${mediaUrl(it.img)}" alt="" draggable="false"></span>`}
         <span class="inv-name"><b>${esc(it.name)}</b><em>${esc(it.material || '材质未填')}${Number(it.wears) ? ` · 已穿 ${it.wears} 次` : ''}</em></span>
       </td>
       <td>${esc(it.brand || '—')}</td>
@@ -149,13 +149,28 @@ function printInventorySheet() {
 if (archBodyEl) {
   archBodyEl.addEventListener('change', e => {
     const cb = e.target.closest('#archIncludeOut');
-    if (cb) archState.includeOut = !!cb.checked;
+    if (cb) { archState.includeOut = !!cb.checked; return; }
+    // 审计第三批（A-15）：选择 CSV 文件后解析并在预览弹窗里确认
+    const cf = e.target.closest('#archCsvFile');
+    if (cf) {
+      const f = cf.files && cf.files[0];
+      if (f) {
+        const fr = new FileReader();
+        fr.onload = () => { if (typeof openCsvImportPreview === 'function') openCsvImportPreview(String(fr.result || ''), f.name); };
+        fr.onerror = () => { if (typeof toast === 'function') toast('读取 CSV 失败，请确认文件没有损坏'); };
+        fr.readAsText(f, 'utf-8');
+      } else if (typeof toast === 'function') toast('没有选中 CSV 文件');
+    }
   });
   archBodyEl.addEventListener('click', e => {
     const b = e.target.closest('[data-arch-export]');
     if (!b) return;
     if (b.dataset.archExport === 'csv') exportInventoryCsv();
     else if (b.dataset.archExport === 'print') openInventorySheet();
+    else if (b.dataset.archExport === 'import-csv') {
+      const cf = $('#archCsvFile');
+      if (cf) { cf.value = ''; cf.click(); }
+    }
   });
 }
 if (inventoryPrintEl) inventoryPrintEl.addEventListener('click', printInventorySheet);

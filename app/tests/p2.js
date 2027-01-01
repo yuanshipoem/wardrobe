@@ -12,7 +12,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { open } = require('./harness');
+const { open, clickHero } = require('./harness');
 
 (async () => {
   const { page, errors, close } = await open();
@@ -113,7 +113,7 @@ const { open } = require('./harness');
     await page.waitForTimeout(520);
 
     // ============ 3. 焦点栈：穿着志 → 补记一天 ============
-    await page.locator('#openJournalHero').click();
+    await clickHero(page, '#openJournalHero');
     await page.waitForTimeout(560);
     await page.locator('#journalAdd').click();
     await page.waitForTimeout(480);
@@ -131,7 +131,7 @@ const { open } = require('./harness');
       journalOpen: document.querySelector('#journalModal').classList.contains('is-open'),
       activeId: document.activeElement.id || ''
     }));
-    check('再 Esc 关闭穿着志后焦点回到顶部入口', !jEsc2.journalOpen && jEsc2.activeId === 'openJournalHero', jEsc2);
+    check('再 Esc 关闭穿着志后焦点回到「更多」入口键（菜单收起后焦点不落在隐藏项上）', !jEsc2.journalOpen && jEsc2.activeId === 'heroMoreBtn', jEsc2);
 
     // ============ 4. 搭配管理：改名 / 删除 / 预设只读 ============
     const setup = await page.evaluate(() => {
@@ -148,7 +148,7 @@ const { open } = require('./harness');
       renderAll();
       return { base, own, ai, z, total: db.looks.length, presets: db.looks.filter(l => !l.custom && !l.ai).length };
     });
-    await page.locator('#openLooksHero').click();
+    await clickHero(page, '#openLooksHero');
     await page.waitForTimeout(520);
     const looksUi = await page.evaluate(() => ({
       open: document.querySelector('#looksModal').classList.contains('is-open'),
@@ -337,7 +337,7 @@ const { open } = require('./harness');
     check('390px 设置弹窗可见按钮触控高度 ≥ 44px', smallSet.length === 0, smallSet.slice(0, 8));
     await page.keyboard.press('Escape');
     await page.waitForTimeout(520);
-    await page.locator('#openLooksHero').click();
+    await clickHero(page, '#openLooksHero');
     await page.waitForTimeout(560);
     const smallLooks = await page.evaluate(() => {
       const bad = [];

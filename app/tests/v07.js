@@ -6,7 +6,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { open } = require('./harness');
+const { open, clickHero } = require('./harness');
 
 (async () => {
   const { page, errors, close } = await open();
@@ -59,7 +59,7 @@ const { open } = require('./harness');
         return 'E:/wardrobe-data/exports/' + name;
       };
     });
-    await page.locator('#btnShare').click();
+    await clickHero(page, '#btnShare');
     await page.waitForFunction(() => !!(typeof shareState !== 'undefined' && shareState.dataUrl), { timeout: 12000 }).catch(() => {});
     await page.waitForFunction(() => {
       const el = document.querySelector('#shareImg');

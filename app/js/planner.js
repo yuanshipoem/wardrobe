@@ -203,31 +203,38 @@ function adoptPlanForToday() {
   if (!items.length) { toast('今天还没有安排单品，先点「排一套」'); return false; }
   if (!e || e.done) { toast('今天的计划已经着过了'); return false; }
   const ids = items.map(it => it.id);
+  const key = ids.slice().sort().join('|');
   // 若今天尚未通过「今日着装 / 自定搭配」记录过，则把这一套固化为搭配并记到 recorded，
   // 让顶部「今日着装」的已着印章与按钮状态保持一致（与 submitStyle 相同口径）。
-  if (recordedLook() < 0) {
-    const key = ids.slice().sort().join('|');
-    let idx = db.looks.findIndex(l => (l.pieces || []).slice().sort().join('|') === key && !l.ai);
+  const needRecord = recordedLook() < 0;
+  let idx = -1, pendingLook = null;
+  if (needRecord) {
+    idx = db.looks.findIndex(l => (l.pieces || []).slice().sort().join('|') === key && !l.ai);
     if (idx < 0) {
-      db.looks.push({
+      pendingLook = lookIds => ({
         id: 'plan-' + Date.now(), custom: true, label: '',
         title: customTitle(''), note: `本周计划 · ${items.map(it => it.short || it.name).join(' · ')}`,
-        pieces: ids, madeAt: date
+        pieces: lookIds, madeAt: date
       });
-      idx = db.looks.length - 1;
     }
-    db.settings.recorded[date] = idx;
-    state.outfit = idx;
   }
-  let worn = 0;
-  items.forEach(it => { if (markWorn(it)) worn++; });
-  e.done = true;
-  e.doneAt = date;
-  saveDb();
-  renderAll();
-  renderPlannerIfOpen();
-  toast(`今日已着装 · <b>${items.length}</b> 件（已写入穿着志${worn ? ` · 新增 ${worn} 件次` : ' · 今日已记过'}）`);
-  return true;
+  // 审计第二批（A-06）：今天已有记录时先弹「替换 / 追加」选择，返回 'pending'；直接写入返回 true
+  const res = askTodayRecord({
+    pieceIds: ids,
+    idx,
+    label: '今日计划',
+    pendingLook,
+    onDone: mode => {
+      if (needRecord && idx >= 0) state.outfit = idx;
+      e.done = true;
+      e.doneAt = date;
+      saveDb();
+      renderAll();
+      renderPlannerIfOpen();
+      if (mode === 'new') toast(`今日已着装 · <b>${items.length}</b> 件（已写入穿着志）`);
+    }
+  });
+  return res === 'ask' ? 'pending' : true;
 }
 
 /* ---------- 渲染 ---------- */

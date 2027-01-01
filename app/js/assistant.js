@@ -531,6 +531,7 @@ function assistantExecuteAction(action) {
       items: db.items.map(it => ({ id: it.id, wears: it.wears, lastFull: it.lastFull, isNew: it.isNew }))
     };
     const ok = adoptPlanForToday();
+    if (ok === 'pending') return { ok: true, msg: '今天已有着装记录 · 请在弹窗中选择「替换」或「追加」，确认后才会写入穿着志', undoId: '' };
     if (!ok) return { ok: false, msg: '今天还没有可穿的计划，或已经记为已着' };
     const undoId = assistantRegisterUndo(() => {
       db.settings.planner = before.planner;
@@ -723,6 +724,16 @@ function assistantNormalizeFollowups(raw) {
 
 const ASSIST_MEMORY_MAX = 80;
 const ASSIST_DECISION_MAX = 50;
+// A-17：记忆 ID 必须唯一。旧写法「Date.now() + 900 个随机槽位」在批量写入时同毫秒碰撞，
+// 而按 id 裁剪 / 删除会把同 id 的两条一起带走；优先用 crypto.randomUUID()，降级用单调计数 + 随机后缀。
+let assistMemSeq = 0;
+function assistNewMemoryId() {
+  try {
+    if (typeof crypto !== 'undefined' && crypto && typeof crypto.randomUUID === 'function') return 'mem-' + crypto.randomUUID();
+  } catch (_) {}
+  assistMemSeq += 1;
+  return 'mem-' + Date.now().toString(36) + '-' + assistMemSeq.toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+}
 const ASSIST_MEMORY_TEXT_MAX = 120;
 const ASSIST_MEMORY_INJECT_MAX = 8;
 const ASSIST_FEEDBACK_MAX = 300;
@@ -773,7 +784,7 @@ function assistantAddMemory(opts) {
     return dup;
   }
   const entry = {
-    id: 'mem-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 900 + 100),
+    id: assistNewMemoryId(),
     text, kind,
     source: String(opts.source || (kind === 'decision' ? '买前评估' : '对话')).slice(0, 12),
     mode: ['buy', 'week', 'chat'].includes(opts.mode) ? opts.mode : '',
@@ -800,9 +811,11 @@ function assistantUpdateMemory(id, text) {
 
 function assistantDeleteMemory(id) {
   const asst = assistantAsst();
-  const before = asst.memories.length;
-  asst.memories = asst.memories.filter(m => m.id !== id);
-  return asst.memories.length < before;
+  // 只删第一条匹配项：即使旧数据里残留同 id 的两条，也不会误删用户没选中的那条
+  const i = asst.memories.findIndex(m => m.id === id);
+  if (i < 0) return false;
+  asst.memories.splice(i, 1);
+  return true;
 }
 
 function assistantClearMemories() {

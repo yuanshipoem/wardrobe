@@ -1,5 +1,5 @@
 //! 手机扫码传图：仅在本机局域网临时开放一个带随机令牌的 HTTP 端点，
-//! 手机浏览器拍照/选图后 POST 到本机，图片落盘到 scan-inbox，由前端取回送入存档室。
+//! 手机浏览器拍照/选图后 POST 到本机，图片落盘到 scan-inbox，由前端取回送入入藏室。
 //! 不经过任何外部服务器；单次会话限 24 张、单张 40MB、合计 120MB。
 
 use base64::Engine;
@@ -227,7 +227,7 @@ button:disabled{{opacity:.45}}
 <button id="send" disabled>送到电脑</button>
 <div class="log" id="log">等待选择照片…</div>
 </div>
-<p class="foot">传完后回到电脑「手机扫码传图」窗口，点「批量入藏」可依次送入存档室；每入藏一件，收件箱自动腾出名额，可继续拍照上传。</p>
+<p class="foot">传完后回到电脑「手机扫码传图」窗口，点「批量入藏」可依次送入入藏室；每入藏一件，收件箱自动腾出名额，可继续拍照上传。</p>
 </div>
 <script>
 const TOKEN = {token:?};
@@ -463,7 +463,7 @@ pub fn scan_status() -> ScanStartInfo {
     SCAN.lock().ok().and_then(|g| g.as_ref().map(info_of)).unwrap_or_else(unsupported_info)
 }
 
-/// 读取某张已接收照片的 data URL，供存档室直接载入抠图。
+/// 读取某张已接收照片的 data URL，供入藏室直接载入抠图。
 pub fn scan_get(id: &str) -> Result<ScanPhotoData, String> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err("无效的照片编号".to_string());

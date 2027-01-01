@@ -7,6 +7,15 @@
 
 const HEALTH_RECENT_DAYS = 90;
 
+// 洗护拖延：待洗超过 7 天，或送洗已过预计取回日（健康度与展墙「洗护拖延」快速筛选共用口径）
+function careDelayedOf(it) {
+  if (!it) return false;
+  const ws = washStateOf(it);
+  if (ws === 'toWash') return !!(it.washSince && daysSince(it.washSince) > 7);
+  if (ws === 'atCleaner') return !!(it.washDue && daysSince(it.washDue) > 0);
+  return false;
+}
+
 // 颜色名 → 色系（与色彩缺口分析共用 COLOR_FAMILIES；匹配不到归入「其他」）
 function healthColorFamily(color) {
   const c = String(color || '');
@@ -18,7 +27,8 @@ function healthColorFamily(color) {
 
 // 传入在藏藏品（inItems()）。空库 / 全出藏时返回安全的零值与提示，不抛错。
 function wardrobeHealth(list) {
-  const items = Array.isArray(list) ? list.filter(Boolean) : [];
+  // 草稿藏品尚未补图，不纳入健康度口径（补图转正后自动计入）
+  const items = Array.isArray(list) ? list.filter(i => i && !isDraftItem(i)) : [];
   const total = items.length;
   if (!total) {
     return {
@@ -75,12 +85,7 @@ function wardrobeHealth(list) {
     : '没有「同类别 + 同色系」3 件以上的重复组，结构清爽。';
 
   // 4. 洗护及时率：待洗超过 7 天、送洗已过预计取回日 记为拖延
-  const delayed = items.filter(i => {
-    const ws = washStateOf(i);
-    if (ws === 'toWash') return !!(i.washSince && daysSince(i.washSince) > 7);
-    if (ws === 'atCleaner') return !!(i.washDue && daysSince(i.washDue) > 0);
-    return false;
-  });
+  const delayed = items.filter(careDelayedOf);
   const delayedNames = delayed.slice(0, 2).map(i => `「${i.name}」`).join('、');
   const careAdvice = delayed.length
     ? `${delayed.length} 件洗护拖延（${delayedNames}${delayed.length > 2 ? ' 等' : ''}）：尽快送洗或取回，别让衣物等太久。`

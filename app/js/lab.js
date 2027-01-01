@@ -1,12 +1,12 @@
 /* ============================================================================
- * 衣橱 · MAISON WARDROBE — 存档室（抠图与入藏）
+ * 衣橱 · MAISON WARDROBE — 入藏室（抠图与入藏）
  * 从原 app.js 按职责拆分；各文件共享全局词法作用域，按 index.html 顺序加载。
  * ========================================================================== */
 'use strict';
 
-/* ================= 14. 存档室（自动抠图 + 编目入藏） ================= */
+/* ================= 14. 入藏室（自动抠图 + 编目入藏） ================= */
 const labModal = $('#labModal');
-// 批量入藏中关闭存档室（未入藏）→ 保留队列但清掉 currentId，下次「继续」不会误删已处理照片。
+// 批量入藏中关闭入藏室（未入藏）→ 保留队列但清掉 currentId，下次「继续」不会误删已处理照片。
 if (labModal) labModal.addEventListener('click', e => {
   if (e.target === labModal || e.target.closest('[data-close]')) {
     if (typeof pauseScanBatch === 'function' && typeof scanState !== 'undefined' && scanState.batch.active) {
@@ -239,7 +239,7 @@ function openLab(opts) {
   openModal(labModal);
 }
 
-// 手机扫码传图 / 其他来源直接把 data URL 送入存档室走完整抠图流程
+// 手机扫码传图 / 其他来源直接把 data URL 送入入藏室走完整抠图流程
 function openLabWithPhoto(dataUrl) {
   if (!/^data:image\//.test(String(dataUrl || ''))) return;
   openLab();
@@ -941,7 +941,7 @@ function rtExit() {
   rtUpdateButtons();
 }
 
-/** 清空全部修边状态（关闭/重置存档室时调用） */
+/** 清空全部修边状态（关闭/重置入藏室时调用） */
 function rtHardReset() {
   rtExit();
   rt.stack = [];
@@ -1441,7 +1441,7 @@ if (labPricePickEl) {
   });
 }
 
-// 把 AI 识别结果回填到存档室表单：凭证读到的事实优先；用户手动改过的字段不再覆盖
+// 把 AI 识别结果回填到入藏室表单：凭证读到的事实优先；用户手动改过的字段不再覆盖
 function applyAiCatalogue(r) {
   if (!r) return;
   clearAiMarks();
@@ -1629,7 +1629,7 @@ labSeasonsEl.addEventListener('click', e => {
 });
 labRoomEl.addEventListener('change', () => { lab.room = labRoomEl.value; });
 
-/* —— v0.3 存档室：入藏时一并追加细节图 —— */
+/* —— v0.3 入藏室：入藏时一并追加细节图 —— */
 if (labExtraKindEl) {
   labExtraKindEl.addEventListener('click', e => {
     const b = e.target.closest('[data-lextra-kind]');
@@ -1748,8 +1748,8 @@ labFormEl.addEventListener('submit', e => {
     lab.wishId = '';
   }
 
-  state.cat = CAT_FULL; state.room = ROOM_FULL; state.quick = null; state.q = ''; state.sort = 'curated';
-  searchEl.value = ''; clearSearchEl.hidden = true; sortBtnEl.textContent = SORT_LABEL.curated;
+  state.cat = CAT_FULL; state.room = ROOM_FULL; state.quick = null; state.q = ''; state.sort = 'curated'; state.sortDir = 'asc';
+  searchEl.value = ''; clearSearchEl.hidden = true; sortBtnEl.textContent = sortLabel();
   state.selected = it.id;
   closeModal(labModal);
   saveDb();

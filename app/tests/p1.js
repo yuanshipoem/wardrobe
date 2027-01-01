@@ -31,7 +31,7 @@ const { open } = require('./harness');
     check('首屏可见馆藏卡片 ≥ 1', geo.inside >= 1, geo);
     check('首屏至少一列卡片图片完整可见', geo.fullCols >= 1, geo);
 
-    // 2. 单入口导航（v0.10.0）：顶部仅有「衣橱 / 存档室 / 档案馆」；衣橱始终高亮；
+    // 2. 单入口导航（v0.10.0）：顶部仅有「衣橱 / 入藏室 / 档案馆」（UXA P2 U-04 一对一名）；衣橱始终高亮；
     //    「下看馆藏」滚到展墙、点「衣橱」回顶部，均不换套、不触发 AI，滚动不再切换高亮
     const navShape = await page.evaluate(() => ({
       items: [...document.querySelectorAll('.nav-btn')].map(b => ({ nav: b.dataset.nav, text: b.textContent.trim() })),
@@ -41,7 +41,7 @@ const { open } = require('./harness');
       downN: Number(document.querySelector('#heroColN')?.textContent || -1),
       inN: inItems().length
     }));
-    check('顶部导航合并为单入口：衣橱 / 存档室 / 档案馆，默认高亮衣橱', navShape.items.length === 3 && navShape.items.map(x => x.text).join('/') === '衣橱/存档室/档案馆' && navShape.active === 'hall' && navShape.lookGone, navShape);
+    check('顶部导航合并为单入口：衣橱 / 入藏室 / 档案馆，默认高亮衣橱', navShape.items.length === 3 && navShape.items.map(x => x.text).join('/') === '衣橱/入藏室/档案馆' && navShape.active === 'hall' && navShape.lookGone, navShape);
     check('首屏底部「下看馆藏」文字链显示在藏件数', /下看馆藏\s*\d+\s*件/.test(navShape.down) && navShape.downN === navShape.inN, navShape);
 
     const before = await page.evaluate(() => ({ outfit: window.__wardrobe.state.outfit, sort: window.__wardrobe.state.sort }));

@@ -820,6 +820,16 @@ pub fn audit_data_in(data_dir: &Path) -> Result<DataAudit, String> {
             keep.insert(auto);
         }
     }
+    // v0.14.0：穿搭生图缓存由 db.generated 引用，体检不应把它当成孤儿清理
+    if let Some(generated) = db["generated"].as_array() {
+        for g in generated {
+            if let Some(name) = g.get("name").and_then(|x| x.as_str()) {
+                if is_user_media_name(name) {
+                    keep.insert(name.to_string());
+                }
+            }
+        }
+    }
     let mut orphans: Vec<OrphanFile> = Vec::new();
     for (name, _path, bytes) in &files {
         if !keep.contains(name) {
@@ -881,7 +891,7 @@ pub fn repair_data_in(
                             changed = true;
                         }
                     }
-                    // 成片缺失不自动清空：保留条目与其它资料，提示用户在存档室重新补图
+                    // 成片缺失不自动清空：保留条目与其它资料，提示用户在入藏室重新补图
                 }
             }
         }

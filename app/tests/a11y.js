@@ -2,12 +2,12 @@
  * 回归 2：可访问性门禁（P3）。
  * - 正文字色对实际背景的 WCAG 对比度 ≥ 4.5:1（大字号 ≥ 3:1）；
  * - 不出现声明字号 < 12px 的可见文字（与 P1 字阶口径一致）；
- * - 逐一打开设置 / 存档室 / 档案馆 / 穿着志 / 自定着装 / 编目弹窗复检；
+ * - 逐一打开设置 / 存档室 / 档案馆 / 穿着志 / 自定搭配 / 编目弹窗复检；
  * - 象牙与夜览两套主题都扫描：末尾切到夜览后复扫主要视图。
  * 运行：npm run test:a11y
  */
 const assert = require('assert');
-const { open, clickTool } = require('./harness');
+const { open, clickTool, clickHero, clickCol } = require('./harness');
 
 const SCAN = function () {
   function parse(c) {
@@ -112,10 +112,15 @@ const SCAN = function () {
     r.clipped.forEach(x => allClipped.push({ tag, ...x }));
   };
   const TOOLS = new Set(['#openAnnual', '#openTrip', '#openScan', '#openAdvisor']);
+  // UXA P2（U-05）：hero 次级入口与馆藏工具各自收进弹出菜单，先展开菜单再点条目
+  const HERO_MENU = new Set(['#openPlanner', '#openJournalHero', '#openLookbook', '#openLooksHero', '#btnCustom', '#btnShare']);
+  const COL_MENU = new Set(['#sortDirBtn', '#multiBtn', '#openCinema']);
   const visit = async (sel, tag) => {
     const el = page.locator(sel).first();
     if (!(await el.count())) return false;
     if (TOOLS.has(sel)) await clickTool(page, sel);
+    else if (HERO_MENU.has(sel)) await clickHero(page, sel);
+    else if (COL_MENU.has(sel)) await clickCol(page, sel);
     else await el.click({ force: true }).catch(() => {});
     await page.waitForTimeout(520);
     await scan(tag);
@@ -327,7 +332,7 @@ const SCAN = function () {
     await page.waitForTimeout(400);
 
     // v0.7.5：一周穿搭计划（含计划态造型板）/ 分享卡 / 打印清单 / 批量重抠进度区
-    await page.locator('#openPlanner').click();
+    await clickHero(page, '#openPlanner');
     await page.waitForTimeout(520);
     await scan('planner');
     await page.locator('#plannerAuto').click();
@@ -341,7 +346,7 @@ const SCAN = function () {
     await page.keyboard.press('Escape');
     await page.waitForTimeout(420);
 
-    await page.locator('#btnShare').click();
+    await clickHero(page, '#btnShare');
     await page.waitForFunction(() => typeof shareState !== 'undefined' && !!shareState.dataUrl, null, { timeout: 12000 }).catch(() => {});
     await page.waitForTimeout(300);
     await scan('share-card');
@@ -456,7 +461,7 @@ const SCAN = function () {
       lk.book = { note: '降温天见客户，外套撑住气场，围巾收一点情绪。', scene: '通勤', season: '秋冬', keptAt: TODAY_ISO };
       saveDb();
     });
-    await page.locator('#openLookbook').click();
+    await clickHero(page, '#openLookbook');
     await page.waitForTimeout(520);
     await scan('lookbook');
     await page.locator('[data-lb-act="edit"]').click();
@@ -467,7 +472,7 @@ const SCAN = function () {
     await page.keyboard.press('Escape');
     await page.waitForTimeout(420);
 
-    await page.locator('#openCinema').click();
+    await clickCol(page, '#openCinema');
     await page.waitForTimeout(620);
     await scan('cinema-items');
     await page.locator('#cinemaModal [data-cine-src="looks"]').click();

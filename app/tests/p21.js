@@ -69,6 +69,8 @@ const { open } = require('./harness');
       out.memMax = assistantAsst().memories.length;
       for (let i = 0; i < 60; i++) assistantAddMemory({ text: '决策 ' + i, kind: 'decision', source: '买前评估', cat: '外套', name: '款 ' + i });
       out.decMax = assistantAsst().memories.filter(m => m.kind === 'decision').length;
+      // A-17：批量写入后记忆 id 必须全唯一（旧写法同毫秒碰撞会删一条少两条）
+      out.ids = { total: assistantAsst().memories.length, unique: new Set(assistantAsst().memories.map(m => m.id)).size };
       out.stats = assistantMemoryStats();
       // 删除 / 清空
       const someId = assistantAsst().memories[0].id;
@@ -125,6 +127,7 @@ const { open } = require('./harness');
     check('记忆检索：主动偏好始终参考，决策记录按同品类注入且保留 kind', logic.relChat.includes('我不穿高领和紧身领口') && logic.relBuy.texts.some(x => /不建议/.test(x)) && logic.relBuy.kinds.includes('decision') && logic.relBuy.kinds.includes('memory'), logic.relBuy);
     check('决策记录按 品类 + 名称 去重并更新为最新结论', logic.decision.same && logic.decision.total === 1 && /不建议/.test(logic.decision.text), logic.decision);
     check('记忆上限：注入 ≤8 条、合计 ≤80 条、决策 ≤50 条', logic.relMax > 0 && logic.relMax <= 8 && logic.memMax === 80 && logic.decMax === 50, { relMax: logic.relMax, memMax: logic.memMax, decMax: logic.decMax });
+    check('批量写入 162 条记忆后 id 全唯一（A-17）', logic.ids.total > 0 && logic.ids.unique === logic.ids.total, logic.ids);
     check('记忆删除 / 清空与统计', logic.del.ok && !logic.del.again && logic.afterClear === 0 && logic.cleared > 0 && logic.stats.total >= 0, { del: logic.del, cleared: logic.cleared });
     check('会话滚动摘要：≤8 轮为空；9 轮起把更早轮次压成 ≤200 字摘要', logic.sum8.text === '' && logic.sum8.rounds === 8 && logic.sum9.text.startsWith('早前 1 轮：') && logic.sum9.text.length <= 200 && logic.sum9.early === 1 && logic.sum12.early === 4 && logic.sum12.text.length <= 200, { s8: logic.sum8, s9: logic.sum9, s12: logic.sum12 });
     check('线程落盘：自动标题、精简动作（不保留 undoId）、空消息不落线程', logic.thread.title === '想买一件黑色羊毛大衣，5200 元' && logic.thread.mode === 'buy' && logic.thread.msgs === 2 && logic.thread.actionKeys === 'args,detail,label,result,state,type' && logic.thread.hasUndo === false && logic.emptyThread === null, logic.thread);

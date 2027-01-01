@@ -1,5 +1,5 @@
 /* ============================================================================
- * 衣橱 · MAISON WARDROBE — 造型集 · 搭配册（v0.9.0「图录」P3-2）
+ * 衣橱 · MAISON WARDROBE — 图录（v0.9.0「图录」P3-2）
  * 把喜欢的搭配（预设 / 自定 / AI）收入「图录」，写一句小记并标注场合与季节，
  * 以双页图录的方式逐页翻看。数据存在对应 look.book = { note, scene, season, keptAt }，
  * 删除搭配时随之消失；只读展示不改动穿着志与次数。
@@ -52,8 +52,8 @@ function renderLookbook() {
     lookbookSpreadEl.innerHTML = `<div class="lb-empty">
       <span class="lb-empty-mark" aria-hidden="true">册</span>
       <h3>图录还空着。</h3>
-      <p>到「搭配管理」把喜欢的搭配点「收入图录」，在这里写一句小记、标上场合与季节，像翻一本衣橱图录一样重看它们。</p>
-      <button type="button" class="btn-line" data-lb-act="open-looks">打开搭配管理 ↗</button>
+      <p>到「图录管理」把喜欢的搭配点「收入图录」，在这里写一句小记、标上场合与季节，像翻一本衣橱图录一样重看它们。</p>
+      <button type="button" class="btn-line" data-lb-act="open-looks">打开图录管理 ↗</button>
     </div>`;
     return;
   }
@@ -104,7 +104,7 @@ function renderLookbook() {
         <div class="lb-gallery">${pics}</div>
       </div>
       <div class="lb-page lb-right">
-        <div class="style-eyebrow">Lookbook　·　造型集</div>
+        <div class="style-eyebrow">Lookbook　·　图录</div>
         <h3 class="lb-title">${esc(name)}</h3>
         <p class="lb-sub">${pieces.length} 件单品 · 收入于 ${esc(book.keptAt || '—')}${isCur ? ' · 当前今日搭配' : ''}</p>
         ${noteHtml}
@@ -171,7 +171,7 @@ function openLookbook(idx) {
 function openLookbookByLook(lookIdx) {
   const entries = lookbookEntries();
   const pos = entries.findIndex(e => e.idx === Number(lookIdx));
-  if (pos < 0) { toast('这套搭配还没收入图录 · 可在「搭配管理」里收入'); return; }
+  if (pos < 0) { toast('这套搭配还没收入图录 · 可在「图录管理」里收入'); return; }
   openLookbook(pos);
 }
 function stepLookbook(delta) {
@@ -204,7 +204,7 @@ function takeLookBookOut(look, after) {
   return true;
 }
 
-/** 搭配管理里「收入图录 / 已入图录 ✓」的切换 */
+/** 图录管理里「收入图录 / 已入图录 ✓」的切换 */
 function toggleLookBook(idx) {
   const lk = db && db.looks ? db.looks[idx] : null;
   if (!lk) return false;

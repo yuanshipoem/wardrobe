@@ -46,7 +46,8 @@ const { open, clickTool } = require('./harness');
     const entry = await page.evaluate(() => {
       const b = document.querySelector('#openAdvisor');
       const askBtn = document.querySelector('[data-act="ask"]');
-      return { exists: !!b, text: (b || {}).textContent.trim(), hasLabelBtn: document.querySelectorAll('[data-act="ask"]').length, askBtn: (askBtn || {}).textContent || '' };
+      // A-14：菜单项改为「标题 + 副标题」两行，入口名取 .tool-lbl
+      return { exists: !!b, text: (b ? ((b.querySelector('.tool-lbl') || b).textContent.trim()) : ''), sub: b ? ((b.querySelector('.tool-sub') || {}).textContent || '').trim() : '', hasLabelBtn: document.querySelectorAll('[data-act="ask"]').length, askBtn: (askBtn || {}).textContent || '' };
     });
     check('顶栏提供「问衣橱」入口', entry.exists && entry.text === '问衣橱', entry);
     await clickTool(page, '#openAdvisor');
@@ -95,7 +96,7 @@ const { open, clickTool } = require('./harness');
       facts: [...document.querySelectorAll('#advisorFacts .adv-fact')].map(x => x.textContent.replace(/\s+/g, ' ').trim()),
       headline: document.querySelector('#advisorFacts .adv-local b')?.textContent || ''
     }));
-    check('「自由提问」：显示衣橱概况（在藏 18 件 · 累计 368 次 · 近 90 天穿着统计）', chat.mode === 'chat' && chat.label === '问题' && chat.ask === '问问衣橱' && chat.facts.length === 1 && /衣橱概况/.test(chat.facts[0]) && /在藏 18 件，累计穿着 368 次，近 90 天穿过 \d+ 件/.test(chat.facts[0]) && chat.headline === '本地核查', chat);
+    check('「自由提问」：显示衣橱概况（在藏 18 件 · 累计 337 次 · 近 90 天穿着统计）', chat.mode === 'chat' && chat.label === '问题' && chat.ask === '问问衣橱' && chat.facts.length === 1 && /衣橱概况/.test(chat.facts[0]) && /在藏 18 件，累计穿着 337 次，近 90 天穿过 \d+ 件/.test(chat.facts[0]) && chat.headline === '本地核查', chat);
 
     // ============ 2. 买前评估：本地核查 ============
     await page.locator('#advisorModal [data-advmode="buy"]').click();
@@ -115,7 +116,7 @@ const { open, clickTool } = require('./harness');
     await page.locator('#advisorInput').fill('想买一件黑色羊毛大衣，5200 元');
     await page.waitForTimeout(380);
     const buyFacts = await factsOf();
-    check('买前评估本地核查：同类别 / 同色系 / 同材质 / 愿望清单 / 单次成本', buyFacts.facts.length === 5 && buyFacts.facts[0].l === '同类别' && /外套已有 4 件/.test(buyFacts.facts[0].t) && buyFacts.facts[0].warn && buyFacts.facts[1].l === '同色系' && /黑色系已有 3 件/.test(buyFacts.facts[1].t) && buyFacts.facts[2].l === '同材质 · 羊毛' && /羊毛材质已有 7 件/.test(buyFacts.facts[2].t) && buyFacts.facts[3].l === '愿望清单' && /没有相似条目/.test(buyFacts.facts[3].t) && buyFacts.facts[4].l === '单次成本' && /首年单次约 ¥260/.test(buyFacts.facts[4].t) && /3 年摊薄到约 ¥87\/次/.test(buyFacts.facts[4].t) && /同类别现有平均单次成本 ¥287/.test(buyFacts.facts[4].t), buyFacts);
+    check('买前评估本地核查：同类别 / 同色系 / 同材质 / 愿望清单 / 单次成本', buyFacts.facts.length === 5 && buyFacts.facts[0].l === '同类别' && /外套已有 4 件/.test(buyFacts.facts[0].t) && buyFacts.facts[0].warn && buyFacts.facts[1].l === '同色系' && /黑色系已有 3 件/.test(buyFacts.facts[1].t) && buyFacts.facts[2].l === '同材质 · 羊毛' && /羊毛材质已有 7 件/.test(buyFacts.facts[2].t) && buyFacts.facts[3].l === '愿望清单' && /没有相似条目/.test(buyFacts.facts[3].t) && buyFacts.facts[4].l === '单次成本' && /首年单次约 ¥260/.test(buyFacts.facts[4].t) && /3 年摊薄到约 ¥87\/次/.test(buyFacts.facts[4].t) && /同类别现有平均单次成本 ¥304/.test(buyFacts.facts[4].t), buyFacts);
     check('本地结论「再想想」并列出可执行理由', /is-warn/.test(buyFacts.tier) && buyFacts.headline === '本地核查：建议再想想' && buyFacts.lines.some(x => /同类别与同色系都已不少/.test(x)) && buyFacts.lines.some(x => /羊毛已有 3 件以上/.test(x)), buyFacts);
 
     // 预算：设置本月预算后提示超预算

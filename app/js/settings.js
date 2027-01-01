@@ -11,12 +11,17 @@ const setWeatherModeEl = $('#setWeatherMode'), setFetchWeatherEl = $('#setFetchW
 const setTonesEl = $('#setTones'), setSortsEl = $('#setSorts'), setDirEl = $('#setDataDir'), setCountsEl = $('#setDataCounts');
 const setRevealEl = $('#setReveal'), setBackupEl = $('#setBackup'), setSaveEl = $('#setSave');
 const setImportEl = $('#setImport'), setImportFileEl = $('#setImportFile'), setImportArmEl = $('#importArm');
+// UXA-2026 U-03：示例衣橱清空（只移除 isSample 藏品）
+const setSampleBoxEl = $('#setSampleBox'), setSampleNoteEl = $('#setSampleNote'), setSampleActsEl = $('#setSampleActs'), setSampleArmEl = $('#sampleArm'), setSampleClearEl = $('#setSampleClear');
 const setBackupAutoEl = $('#setBackupAuto'), setBackupListEl = $('#setBackupList'), setBackupCountEl = $('#setBackupCount');
 const setBudgetMonthEl = $('#setBudgetMonth'), setBudgetYearEl = $('#setBudgetYear'), setBudgetHintEl = $('#setBudgetHint');
 const setAiEnabledEl = $('#setAiEnabled'), setAiBaseEl = $('#setAiBase'), setAiKeyEl = $('#setAiKey'), setAiModelEl = $('#setAiModel'), setAiTestEl = $('#setAiTest'), setAiHintEl = $('#setAiHint');
 const setAiProviderEl = $('#setAiProvider'), setAiModelsEl = $('#setAiModels'), setAiModelPickWrapEl = $('#setAiModelPickWrap'), setAiModelPickEl = $('#setAiModelPick'), setAiKeyHintEl = $('#setAiKeyHint');
 // v0.13.0 阶段 B：视觉模型与 AI 记忆管理
 const setAiVisionEl = $('#setAiVision'), setAiVisionHintEl = $('#setAiVisionHint');
+// v0.14.0：穿搭生图（独立照片发送授权）
+const setGenAllowEl = $('#setGenAllow'), setGenBaseEl = $('#setGenBase'), setGenModelEl = $('#setGenModel');
+const setGenHintEl = $('#setGenHint'), setGenCacheEl = $('#setGenCache'), setGenClearEl = $('#setGenClear');
 const setMemListEl = $('#setMemList'), setMemStatsEl = $('#setMemStats'), setMemClearEl = $('#setMemClear'), setMemClearHintEl = $('#setMemClearHint');
 const memUi = { editingId: '', clearArmed: false, clearTimer: 0 };
 const setCutoutModeEl = $('#setCutoutMode'), setCutoutQualityEl = $('#setCutoutQuality'), setCutoutModelsEl = $('#setCutoutModels'), setCutoutModelCountEl = $('#setCutoutModelCount'), setCutoutHintEl = $('#setCutoutHint');
@@ -24,7 +29,7 @@ const setCutoutImportEl = $('#setCutoutImport'), setCutoutImportFileEl = $('#set
 const setArchiveExportEl = $('#setArchiveExport'), setArchiveListEl = $('#setArchiveList'), setArchiveCountEl = $('#setArchiveCount');
 const setAuditEl = $('#setAudit'), auditBoxEl = $('#auditBox');
 const setCheckUpdateEl = $('#setCheckUpdate'), aboutUpdateStateEl = $('#aboutUpdateState'), aboutReleaseLinkEl = $('#aboutReleaseLink');
-const setDraft = { tone: 'none', sort: 'curated', weatherAuto: true, aiEnabled: false, aiProvider: 'custom', aiUseProfile: true, autoBackup: true, budgetMonth: 0, budgetYear: 0, cutoutMode: 'auto', cutoutQuality: 'standard', theme: 'light' };
+const setDraft = { tone: 'none', sort: 'curated', weatherAuto: true, aiEnabled: false, aiProvider: 'custom', aiUseProfile: true, genAllowPhotos: false, autoBackup: true, budgetMonth: 0, budgetYear: 0, cutoutMode: 'auto', cutoutQuality: 'standard', theme: 'light' };
 const setThemeEl = $('#setTheme'), setThemeHintEl = $('#setThemeHint');
 // v0.10.0 个人档案 / 顾问参考档案
 const setProfileHintEl = $('#setProfileHint'), setAiProfileEl = $('#setAiProfile'), setAiProfileHintEl = $('#setAiProfileHint');
@@ -135,6 +140,35 @@ function syncAiProfileHint() {
     : '已允许发送身体档案，但「个人档案」尚未填写任何字段；填写后向衣橱顾问提问时会随摘要一起发送。';
 }
 
+/* ---- v0.14.0 穿搭生图：独立照片授权的状态提示与缓存统计 ---- */
+function genConfig() {
+  const ai = (db && db.settings && db.settings.ai) || {};
+  const g = ai.gen || {};
+  return {
+    allowPhotos: g.allowPhotos === true,
+    baseUrl: String(g.baseUrl || ai.baseUrl || '').trim(),
+    model: String(g.model || '').trim(),
+    apiKey: String(ai.apiKey || '').trim()
+  };
+}
+function syncGenHint() {
+  if (!setGenHintEl) return;
+  const ai = (db && db.settings && db.settings.ai) || {};
+  const base = (setGenBaseEl && setGenBaseEl.value.trim()) || (ai.baseUrl || '');
+  const model = setGenModelEl && setGenModelEl.value.trim();
+  if (!setDraft.genAllowPhotos) {
+    setGenHintEl.textContent = '照片发送已关闭：今日着装只显示单品对照；开启后仍须在每次生成前确认发送清单。';
+    return;
+  }
+  setGenHintEl.textContent = `已允许发送衣物照片 · 接口：${base || '未填写'}${model ? ' · 模型：' + model : ' · 未指定模型'}${!base ? ' · 请先在「智能造型」填写接口地址' : ''}`;
+}
+function renderGenCache() {
+  if (!setGenCacheEl) return;
+  const arr = (db && Array.isArray(db.generated)) ? db.generated : [];
+  setGenCacheEl.textContent = arr.length ? `${arr.length} 张（存于数据目录 media/，随完整归档保存）` : '暂无';
+  if (setGenClearEl) setGenClearEl.disabled = !arr.length;
+}
+
 /* ---- 智能造型：第三方接口预设（baseUrl / model 只是默认值，保存后仍可手改） ---- */
 const AI_PRESETS = {
   custom: {
@@ -179,7 +213,7 @@ const AI_PRESETS = {
   zhipu: {
     label: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4v-flash',
     keyPlaceholder: 'API Key（仅存本机）',
-    note: '智谱开放平台：在 open.bigmodel.cn 创建 API Key；默认填入视觉模型，便于存档室的 AI 编目。'
+    note: '智谱开放平台：在 open.bigmodel.cn 创建 API Key；默认填入视觉模型，便于入藏室的 AI 编目。'
   },
   siliconflow: {
     label: '硅基流动 SiliconFlow', baseUrl: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-7B-Instruct',
@@ -491,16 +525,89 @@ function syncWeatherFields() {
   setFeelsEl.value = s.feelsLike;
   updateSetPreview();
 }
+function resolvedDraftTheme(pref) {
+  if (pref === 'auto') {
+    try { return window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'light'; } catch (_) { return 'light'; }
+  }
+  return pref === 'night' ? 'night' : 'light';
+}
 function syncThemeHint() {
   if (!setThemeHintEl) return;
   const pref = setDraft.theme || 'light';
-  const resolved = pref === 'auto'
-    ? (typeof resolvedTheme === 'function' ? resolvedTheme() : 'light')
-    : (pref === 'night' ? 'night' : 'light');
+  // U-11：提示行按「草稿」解析主题（与预览一致），而不是按已保存的 db.settings.theme
+  const resolved = resolvedDraftTheme(pref);
   const map = { light: '象牙纸面 · 浅色', night: '夜览 · 墨色底 + 古铜', auto: '跟随系统 · 当前' + (resolved === 'night' ? '夜览' : '浅色') };
-  setThemeHintEl.textContent = '当前：' + (map[pref] || map.light) + (pref === 'auto' ? `（已按系统解析为${resolved === 'night' ? '夜览' : '浅色'}）` : '') + ' · 保存后应用';
+  setThemeHintEl.textContent = '当前：' + (map[pref] || map.light) + (pref === 'auto' ? `（已按系统解析为${resolved === 'night' ? '夜览' : '浅色'}）` : '') + ' · 已实时预览，保存后生效；取消或关闭会还原';
 }
-function openSettings() {
+/* UXA-2026 P3（U-11）：点选外观主题即临时应用到界面，取消 / 关闭时由 modal:close 还原为已保存主题 */
+function previewThemeDraft() {
+  const pref = ['light', 'night', 'auto'].includes(setDraft.theme) ? setDraft.theme : 'light';
+  document.documentElement.setAttribute('data-theme', resolvedDraftTheme(pref));
+}
+if (setModal) setModal.addEventListener('modal:close', () => {
+  // U-11：未保存就关闭（取消 / Esc / 遮罩）时，把预览主题还原为已保存设置；保存后此处等于再次应用已保存值
+  if (typeof applyTheme === 'function') applyTheme();
+});
+/* ---- 审计第二批（A-07）：粘性分区导航 + 记住上次分区 ---- */
+const SET_NAV_ITEMS = [
+  ['setProfileSec', '档案'], ['setClimateSec', '环境'], ['setDefaultsSec', '入藏默认'],
+  ['setBudgetSec', '预算'], ['setAiSec', '智能造型'], ['setGenSec', '穿搭生图'],
+  ['setMemorySec', 'AI 记忆'], ['setCutoutSec', '抠图'], ['setDataSec', '数据备份'],
+  ['setLookSec', '外观'], ['setKeysSec', '快捷键'], ['setAboutSec', '关于']
+];
+const setNavEl = $('#setNav'), setBodyEl = $('#setBody');
+const setNavState = { current: '', saveTimer: 0 };
+function renderSetNav() {
+  if (!setNavEl || setNavEl.childElementCount) return;
+  setNavEl.innerHTML = SET_NAV_ITEMS.map(([id, label]) => `<button type="button" class="modal-nav-btn" data-setnav="${id}">${label}</button>`).join('');
+}
+function setScrollToSection(id, smooth) {
+  const sec = id ? document.getElementById(id) : null;
+  if (!sec || !setBodyEl) return false;
+  const y = Math.max(0, sec.getBoundingClientRect().top - setBodyEl.getBoundingClientRect().top + setBodyEl.scrollTop - 6);
+  setBodyEl.scrollTo({ top: y, behavior: smooth && !reduceMotion ? 'smooth' : 'auto' });
+  return true;
+}
+function rememberSetSection(id) {
+  if (!db || !db.settings || !id || db.settings.lastSetSec === id) return;
+  db.settings.lastSetSec = id;
+  clearTimeout(setNavState.saveTimer);
+  setNavState.saveTimer = setTimeout(() => { try { saveDb(); } catch (_) {} }, 500);
+}
+function syncSetNav(activeId) {
+  if (!setNavEl || !setBodyEl || !setModal.classList.contains('is-open')) return;
+  let cur = activeId || '';
+  if (!cur) {
+    const bodyTop = setBodyEl.getBoundingClientRect().top;
+    const secs = SET_NAV_ITEMS.map(([id]) => document.getElementById(id)).filter(Boolean);
+    if (!secs.length) return;
+    cur = secs[0].id;
+    secs.forEach(sec => { if (sec.getBoundingClientRect().top - bodyTop <= 28) cur = sec.id; });
+    if (setBodyEl.scrollTop + setBodyEl.clientHeight >= setBodyEl.scrollHeight - 2) cur = secs[secs.length - 1].id;
+  }
+  if (setNavState.current !== cur) { setNavState.current = cur; rememberSetSection(cur); }
+  $$('.modal-nav-btn', setNavEl).forEach(b => {
+    const on = b.dataset.setnav === cur;
+    b.classList.toggle('is-active', on);
+    if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+    if (on && setNavEl.scrollWidth > setNavEl.clientWidth) {
+      const r = b.getBoundingClientRect(), nr = setNavEl.getBoundingClientRect();
+      if (r.left < nr.left || r.right > nr.right) setNavEl.scrollTo({ left: Math.max(0, b.offsetLeft - 12), behavior: reduceMotion ? 'auto' : 'smooth' });
+    }
+  });
+}
+if (setNavEl) setNavEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-setnav]');
+  if (!b) return;
+  const id = b.dataset.setnav;
+  setNavState.current = id;
+  setScrollToSection(id, true);
+  syncSetNav(id);
+  rememberSetSection(id);
+});
+if (setBodyEl) setBodyEl.addEventListener('scroll', () => syncSetNav(), { passive: true });
+
+function openSettings(focusSecId) {
   const s = db.settings;
   resetImport();
   archiveArm.name = ''; clearTimeout(archiveArm.timer);
@@ -546,8 +653,9 @@ function openSettings() {
   chipSet(setAiEnabledEl, 'data-ai', setDraft.aiEnabled ? 'on' : 'off');
   applyAiProviderUI(aiProv, { fill: false });
   setDirEl.textContent = dataDirText || '—';
-  const outCount = db.items.filter(isOut).length;
-  setCountsEl.innerHTML = `在藏 <b>${db.items.length - outCount}</b> 件${outCount ? ` · 已出藏 <b>${outCount}</b> 件` : ''} · 着装记录 <b>${(db.logs || []).length}</b> 条 · 自定搭配 <b>${db.looks.filter(l => l.custom).length}</b> 套`;
+  updateDataCounts();
+  resetSampleArm();
+  renderSampleBox();
   setRevealEl.hidden = !IS_TAURI;
   setBackupEl.textContent = IS_TAURI ? '备份一份 wardrobe.json' : '备份并导出 wardrobe.json';
   updateSetPreview();
@@ -559,8 +667,25 @@ function openSettings() {
   setDraft.aiUseProfile = !(s.ai && s.ai.useProfile === false);
   if (setAiProfileEl) chipSet(setAiProfileEl, 'data-aiprofile', setDraft.aiUseProfile ? 'on' : 'off');
   syncAiProfileHint();
+  const gen = (s.ai && s.ai.gen) || {};
+  setDraft.genAllowPhotos = gen.allowPhotos === true;
+  if (setGenAllowEl) chipSet(setGenAllowEl, 'data-genallow', setDraft.genAllowPhotos ? 'on' : 'off');
+  if (setGenBaseEl) setGenBaseEl.value = gen.baseUrl || '';
+  if (setGenModelEl) setGenModelEl.value = gen.model || '';
+  syncGenHint();
+  renderGenCache();
   fillProfileForm(db.profile);
+  renderSetNav();
   openModal(setModal);
+  // 记住上次停留的分区；从「更多 → 外观」进入时直接定位到外观
+  const wanted = typeof focusSecId === 'string' ? focusSecId : '';
+  const target = (wanted && document.getElementById(wanted)) ? wanted
+    : ((s.lastSetSec && document.getElementById(s.lastSetSec)) ? s.lastSetSec : '');
+  requestAnimationFrame(() => {
+    if (target) setScrollToSection(target, false); else if (setBodyEl) setBodyEl.scrollTop = 0;
+    setNavState.current = '';
+    syncSetNav(target || '');
+  });
 }
 function saveSettings() {
   const profile = readProfileForm();
@@ -577,8 +702,8 @@ function saveSettings() {
   s.feelsLike = Math.round(feels);
   s.summary = ambientSummary(s.temperature);
   s.weatherAuto = setDraft.weatherAuto;
-  s.theme = ['light', 'night', 'auto'].includes(setDraft.theme) ? setDraft.theme : 'light';
-  if (typeof applyTheme === 'function') applyTheme();
+  // U-11：主题先记草稿，等下面全部校验通过再写入（校验失败 / 取消时已保存主题保持原样）
+  const nextTheme = ['light', 'night', 'auto'].includes(setDraft.theme) ? setDraft.theme : 'light';
   s.autoBackup = setDraft.autoBackup;
   s.cutoutMode = CUTOUT_MODES.includes(setDraft.cutoutMode) ? setDraft.cutoutMode : 'auto';
   s.cutoutQuality = setDraft.cutoutQuality === 'fine' ? 'fine' : 'standard';
@@ -597,17 +722,26 @@ function saveSettings() {
   ai.model = setAiModelEl.value.trim().slice(0, 80) || 'gpt-4o-mini';
   ai.visionModel = setAiVisionEl ? setAiVisionEl.value.trim().slice(0, 80) : '';
   ai.useProfile = setDraft.aiUseProfile !== false;
+  ai.gen = {
+    allowPhotos: setDraft.genAllowPhotos === true,
+    baseUrl: setGenBaseEl ? setGenBaseEl.value.trim().slice(0, 240) : '',
+    model: setGenModelEl ? setGenModelEl.value.trim().slice(0, 80) : ''
+  };
   const keyVal = setAiKeyEl.value.trim();
   if (keyVal) ai.apiKey = keyVal;
   if (setDraft.aiEnabled && !ai.baseUrl) { setAiBaseEl.focus(); toast('启用 AI 推荐前请填写接口地址'); return; }
+  s.theme = nextTheme;
+  if (typeof applyTheme === 'function') applyTheme();
   s.prefs = { tone: setDraft.tone, sort: setDraft.sort };
   db.profile = profile;
+  const prevSort = state.sort;
   state.sort = setDraft.sort;
-  sortBtnEl.textContent = SORT_LABEL[state.sort];
+  if (prevSort !== state.sort) state.sortDir = typeof defaultSortDir === 'function' ? defaultSortDir(state.sort) : 'desc';
+  updateSortUI();
   saveDb();
   closeModal(setModal);
   renderAmbient(); renderHero(false); renderRail(); renderWall(); renderLabel(getItem(state.selected)); renderArchive();
-  toast('设置已保存 · 已应用到展厅与存档室');
+  toast('设置已保存 · 已应用到展厅与入藏室');
 }
 
 /* ---- 抠图精度：模型状态与下载/导入/移除 ---- */
@@ -886,6 +1020,47 @@ async function restoreFromBackup(name) {
   }
 }
 
+function updateDataCounts() {
+  if (!setCountsEl || !db) return;
+  const outCount = db.items.filter(isOut).length;
+  const sampleN = sampleItems().length;
+  setCountsEl.innerHTML = `在藏 <b>${db.items.length - outCount}</b> 件${outCount ? ` · 已出藏 <b>${outCount}</b> 件` : ''}${sampleN ? `（含示例 <b>${sampleN}</b> 件）` : ''} · 着装记录 <b>${(db.logs || []).length}</b> 条 · 自定搭配 <b>${db.looks.filter(l => l.custom).length}</b> 套`;
+}
+function resetSampleArm() {
+  if (setSampleArmEl) { setSampleArmEl.hidden = true; setSampleArmEl.innerHTML = ''; }
+  if (setSampleActsEl) setSampleActsEl.hidden = false;
+}
+function renderSampleBox() {
+  if (!setSampleBoxEl || !db) return;
+  const list = sampleItems();
+  if (!list.length) { setSampleBoxEl.hidden = true; resetSampleArm(); return; }
+  setSampleBoxEl.hidden = false;
+  if (setSampleNoteEl) setSampleNoteEl.innerHTML = `这 <b>${list.length}</b> 件是首次启动预置的示例藏品，会参与健康度、闲置、年报与单次成本统计。清空只移除示例，你自己录入的藏品不受影响。`;
+}
+function renderSampleArm() {
+  if (!setSampleArmEl) return;
+  const n = sampleItems().length;
+  if (!n) { resetSampleArm(); return; }
+  if (setSampleActsEl) setSampleActsEl.hidden = true;
+  setSampleArmEl.hidden = false;
+  setSampleArmEl.innerHTML = `<span>将移除这 <b>${n}</b> 件示例藏品，以及只属于它们的搭配、穿着记录与计划引用；你自己录入的藏品和记录原样保留。此操作不能撤销（建议先「备份一份 wardrobe.json」）。</span>
+    <span class="import-arm-acts"><button type="button" class="btn-line danger armed" id="sampleConfirm">确认清空示例</button><button type="button" class="btn-line" id="sampleCancel">取消</button></span>`;
+}
+function confirmClearSample() {
+  const n = clearSampleWardrobe();
+  if (!n) { resetSampleArm(); renderSampleBox(); return; }
+  // 清空后回到全部馆藏，避免停在只属于示例的筛选上
+  state.cat = CAT_FULL; state.room = ROOM_FULL; state.quick = null; state.q = '';
+  if (searchEl) searchEl.value = '';
+  if (clearSearchEl) clearSearchEl.hidden = true;
+  saveDb();
+  renderAll();
+  resetSampleArm();
+  renderSampleBox();
+  updateDataCounts();
+  if (typeof showFirstRunNote === 'function') showFirstRunNote();
+  toast(`已清空 <b>${n}</b> 件示例藏品 · 你的衣橱从空白开始：点右上角「＋ 入藏一件」，或在「档案馆 → 清单导出」导入 CSV 草稿`);
+}
 function resetImport() {
   importPending = null;
   if (setImportArmEl) { setImportArmEl.hidden = true; setImportArmEl.innerHTML = ''; }
@@ -1129,7 +1304,7 @@ function renderAuditBox() {
   auditBoxEl.innerHTML = `<span><b>发现数据问题</b> · ${parts.join(' · ')}（媒体引用 ${present}/${refs} 可用）</span>
     ${missing.length ? `<ul class="audit-list">${rows}${more}</ul>` : ''}
     ${orphans.length ? `<p class="audit-note">孤儿文件：${esc(orphanNames)}${orphans.length > 3 ? ' 等' : ''}，不被任何藏品引用。</p>` : ''}
-    ${missing.some(m => m.field === 'img') ? '<p class="audit-note">成片缺失不自动清除引用，请到存档室补图或重新入藏；原片与细节图的失效引用可一键移除。</p>' : ''}
+    ${missing.some(m => m.field === 'img') ? '<p class="audit-note">成片缺失不自动清除引用，请到入藏室补图或重新入藏；原片与细节图的失效引用可一键移除。</p>' : ''}
     <div class="audit-acts">
       ${orphans.length ? btn('orphans', `清理孤儿文件（${orphans.length}）`) : ''}
       ${fixable ? btn('refs', `移除失效引用（${fixable}）`) : ''}
@@ -1184,7 +1359,8 @@ async function runAuditRepair(act) {
   }
 }
 
-$('#openSettings').addEventListener('click', openSettings);
+$('#openSettings').addEventListener('click', () => openSettings());
+if ($('#openAppearance')) $('#openAppearance').addEventListener('click', () => openSettings('setLookSec'));
 [setCityEl, setCondEl, setTempEl, setFeelsEl].forEach(el => {
   el.addEventListener('input', updateSetPreview);
   el.addEventListener('change', updateSetPreview);
@@ -1258,6 +1434,11 @@ setImportFileEl.addEventListener('change', () => {
 setImportArmEl.addEventListener('click', e => {
   if (e.target.closest('#importConfirm')) { confirmImport(); return; }
   if (e.target.closest('#importCancel')) resetImport();
+});
+if (setSampleBoxEl) setSampleBoxEl.addEventListener('click', e => {
+  if (e.target.closest('#setSampleClear')) { renderSampleArm(); return; }
+  if (e.target.closest('#sampleCancel')) { resetSampleArm(); return; }
+  if (e.target.closest('#sampleConfirm')) confirmClearSample();
 });
 if (setArchiveExportEl) setArchiveExportEl.addEventListener('click', exportArchiveNow);
 if (setAuditEl) setAuditEl.addEventListener('click', auditDataNow);
@@ -1353,12 +1534,57 @@ if (setAiProfileEl) setAiProfileEl.addEventListener('click', e => {
   chipSet(setAiProfileEl, 'data-aiprofile', setDraft.aiUseProfile ? 'on' : 'off');
   syncAiProfileHint();
 });
+if (setGenAllowEl) setGenAllowEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-genallow]'); if (!b) return;
+  setDraft.genAllowPhotos = b.dataset.genallow === 'on';
+  chipSet(setGenAllowEl, 'data-genallow', setDraft.genAllowPhotos ? 'on' : 'off');
+  syncGenHint();
+});
+if (setGenBaseEl) setGenBaseEl.addEventListener('input', syncGenHint);
+if (setGenModelEl) setGenModelEl.addEventListener('input', syncGenHint);
+if (setGenClearEl) setGenClearEl.addEventListener('click', async () => {
+  if (!setGenClearEl.dataset.arm) {
+    setGenClearEl.dataset.arm = '1';
+    setGenClearEl.textContent = '再点一次确认';
+    clearTimeout(setGenClearEl._armTimer);
+    setGenClearEl._armTimer = setTimeout(() => {
+      delete setGenClearEl.dataset.arm;
+      setGenClearEl.textContent = '清空缓存';
+    }, 3600);
+    return;
+  }
+  clearTimeout(setGenClearEl._armTimer);
+  delete setGenClearEl.dataset.arm;
+  setGenClearEl.textContent = '清空缓存';
+  try {
+    const removed = await api.clearGeneratedImages();
+    db.generated = [];
+    saveDb();
+    renderGenCache();
+    renderHero(false);
+    toast(`已清空 ${Number(removed) || 0} 张生成图`);
+  } catch (err) { toast('清空缓存失败：' + String(err && err.message ? err.message : err)); }
+});
 
-/* 外观主题选择（v0.9.0 P2-3）：保存后由 saveSettings 应用并持久化 */
+/* 外观主题选择（v0.9.0 P2-3；UXA-2026 P3 U-11）：点选即实时预览，保存后才写入设置并持久化 */
 if (setThemeEl) setThemeEl.addEventListener('click', e => {
   const b = e.target.closest('[data-theme-mode]');
   if (!b) return;
   setDraft.theme = ['light', 'night', 'auto'].includes(b.dataset.themeMode) ? b.dataset.themeMode : 'light';
   chipSet(setThemeEl, 'data-theme-mode', setDraft.theme);
   syncThemeHint();
+  previewThemeDraft();
+});
+/* UXA-2026 P3（U-09）：重新查看新手引导——清掉 guideDone 并让首页引导条重新出现 */
+const setReplayGuideEl = $('#setReplayGuide');
+if (setReplayGuideEl) setReplayGuideEl.addEventListener('click', () => {
+  if (db && db.settings) { db.settings.guideDone = false; saveDb(); }
+  closeModal(setModal);
+  // 若设置是叠在别的弹窗（入藏室 / 档案馆 / 计划等）之上打开的，把它们也收起，引导条才真的露在首页
+  let guard = 0;
+  while (typeof topModal === 'function' && topModal() && guard++ < 8) closeModal(topModal(), { force: true });
+  if (typeof setGuide === 'function') setGuide(true);
+  if (typeof setNavActive === 'function') setNavActive();
+  try { window.scrollTo({ top: 0, behavior: (typeof reduceMotion !== 'undefined' && reduceMotion) ? 'auto' : 'smooth' }); } catch (_) {}
+  toast('新手引导已回到首页 · 指向问衣橱 / 行囊 / 扫码传图');
 });

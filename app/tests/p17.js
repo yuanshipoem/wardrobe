@@ -10,7 +10,7 @@
  *   openCinema 定位、空数据 toast、出藏搭配排除、跟随筛选与空筛选回退、全程不写库、prefers-reduced-motion 不自动播放。
  * 运行：node tests/p17.js（或 npm test 全量）
  */
-const { open } = require('./harness');
+const { open, clickHero, clickCol } = require('./harness');
 
 (async () => {
   // v0.9.0 动效第一批起 harness 默认 reduce 作门禁基线；本套件要验证放映「默认自动播放」，
@@ -78,10 +78,10 @@ const { open } = require('./harness');
       };
     });
     const monthsAsc = unitA.monthKeys.every((k, i) => i === 0 || k > unitA.monthKeys[i - 1]);
-    check('履历卡统计：驼色大衣 22 天 / 24 次，近 12 月 12 柱且月份升序，近期日期降序', unitA.wornDays === 22 && unitA.totalWears === 24 && unitA.recentExpected[0] === '2026-12-16' && unitA.recent.length === 6 && unitA.recent.join('|') === unitA.recentExpected.join('|') && unitA.monthsLen === 12 && monthsAsc && unitA.monthKeys[11] === unitA.todayKey && unitA.monthSum <= 22 && unitA.monthSum > 0 && unitA.monthMax >= 1 && unitA.monthLabels.join('|').split('|').length === 12, unitA);
-    check('履历卡统计：出现过的搭配（4 件 · 未入图录）、单次成本含洗护 ¥290.83、入馆天数非负', unitA.looks.length === 1 && unitA.looks[0].idx === 0 && unitA.looks[0].count === 4 && unitA.looks[0].kept === false && unitA.careCount === 0 && unitA.careTotal === 0 && unitA.cpwText === '¥290.83' && Number.isInteger(unitA.addedDays) && unitA.addedDays >= 0 && unitA.addedIso === '2023-11-01', unitA);
+    check('履历卡统计：驼色大衣 22 天 / 22 次，近 12 月 12 柱且月份升序，近期日期降序', unitA.wornDays === 22 && unitA.totalWears === 22 && unitA.recentExpected[0] === '2026-12-16' && unitA.recent.length === 6 && unitA.recent.join('|') === unitA.recentExpected.join('|') && unitA.monthsLen === 12 && monthsAsc && unitA.monthKeys[11] === unitA.todayKey && unitA.monthSum <= 22 && unitA.monthSum > 0 && unitA.monthMax >= 1 && unitA.monthLabels.join('|').split('|').length === 12, unitA);
+    check('履历卡统计：出现过的搭配（4 件 · 未入图录）、单次成本含洗护 ¥317.27、入馆天数非负', unitA.looks.length === 1 && unitA.looks[0].idx === 0 && unitA.looks[0].count === 4 && unitA.looks[0].kept === false && unitA.careCount === 0 && unitA.careTotal === 0 && unitA.cpwText === '¥317.27' && Number.isInteger(unitA.addedDays) && unitA.addedDays >= 0 && unitA.addedIso === '2023-11-01', unitA);
     check('履历卡模板：6 格统计 / 12 根柱（有记录高亮）/ 轴标签 / 空洗护文案 / 资料头', unitA.htmlStatCount === 6 && unitA.barCount === 12 && unitA.hasHasBar && unitA.htmlAxis === 1 && unitA.htmlHasCareEmpty && unitA.htmlHasLookBtn && unitA.htmlHead && /4 件/.test(unitA.lookHtmlText) && !/已入图录/.test(unitA.lookHtmlText), unitA);
-    check('履历卡洗护档案：最近记录倒序、金额展示、计入单次成本（295.83）', unitA.care.count === 2 && unitA.care.total === 120 && unitA.care.order === '干洗|手洗' && unitA.care.hasList && unitA.care.has120 && unitA.care.hasNote && unitA.care.cpwText === '¥295.83', unitA.care);
+    check('履历卡洗护档案：最近记录倒序、金额展示、计入单次成本（322.73）', unitA.care.count === 2 && unitA.care.total === 120 && unitA.care.order === '干洗|手洗' && unitA.care.hasList && unitA.care.has120 && unitA.care.hasNote && unitA.care.cpwText === '¥322.73', unitA.care);
     check('履历卡空态与非法入参：无记录提示（12 根空柱）、不抛错返回空值', unitA.empty.hasEmpty && unitA.empty.care && unitA.empty.looks && unitA.empty.dates && unitA.empty.wornDays === 0 && unitA.empty.cpw === null && unitA.empty.addedDays === null && unitA.empty.monthsLen === 12 && unitA.empty.monthSum === 0 && unitA.bad, unitA.empty);
 
     // ============================================================
@@ -111,7 +111,7 @@ const { open } = require('./harness');
       note: $('#cardNote')?.textContent.replace(/\s+/g, ' ').trim() || '',
       facts: document.querySelectorAll('#cardBody .ac-facts > div').length
     }));
-    check('点「履历」打开藏品履历卡：标题 / 6 格统计 / 12 柱 / 近期日期 / 搭配入口 / 打印键', cardUi.open && cardUi.sheet && cardUi.head === 'N° 01 · 驼色羊毛长大衣' && cardUi.labels.join('|') === '累计着装|穿着天数|最近上身|在馆|单次成本|累计洗护' && cardUi.stats[0] === '累计着装24次' && cardUi.stats[1] === '穿着天数22天' && cardUi.stats[2] === '最近上身12.16最近' && cardUi.stats[4] === '单次成本¥290.83含洗护' && cardUi.stats[5] === '累计洗护—无记录' && cardUi.bars === 12 && cardUi.hasBars >= 1 && cardUi.dates === 6 && cardUi.looks.length === 1 && cardUi.looks[0].look === '0' && /4 件/.test(cardUi.looks[0].text) && cardUi.careEmpty && cardUi.facts === 6 && cardUi.printBtn === '打印 / 存 PDF →' && /不含任何推测/.test(cardUi.note) && /不含任何推测/.test(cardUi.foot), cardUi);
+    check('点「履历」打开藏品履历卡：标题 / 6 格统计 / 12 柱 / 近期日期 / 搭配入口 / 打印键', cardUi.open && cardUi.sheet && cardUi.head === 'N° 01 · 驼色羊毛长大衣' && cardUi.labels.join('|') === '累计着装|穿着天数|最近上身|在馆|单次成本|累计洗护' && cardUi.stats[0] === '累计着装22次' && cardUi.stats[1] === '穿着天数22天' && cardUi.stats[2] === '最近上身12.16最近' && cardUi.stats[4] === '单次成本¥317.27含洗护' && cardUi.stats[5] === '累计洗护—无记录' && cardUi.bars === 12 && cardUi.hasBars >= 1 && cardUi.dates === 6 && cardUi.looks.length === 1 && cardUi.looks[0].look === '0' && /4 件/.test(cardUi.looks[0].text) && cardUi.careEmpty && cardUi.facts === 6 && cardUi.printBtn === '打印 / 存 PDF →' && /不含任何推测/.test(cardUi.note) && /不含任何推测/.test(cardUi.foot), cardUi);
 
     // 打印：body.printing-card 仅包裹打印期间，afterprint 后移除
     await page.evaluate(() => {
@@ -141,7 +141,7 @@ const { open } = require('./harness');
     // ============================================================
     // 3. 图录空态与搭配管理「收入图录」
     // ============================================================
-    await page.locator('#openLookbook').click();
+    await clickHero(page, '#openLookbook');
     await page.waitForTimeout(420);
     const lbEmpty = await page.evaluate(() => ({
       open: $('#lookbookModal').classList.contains('is-open'),
@@ -152,7 +152,7 @@ const { open } = require('./harness');
       cinemaDisabled: $('#lookbookCinema').disabled,
       act: document.querySelector('#lookbookSpread [data-lb-act="open-looks"]')?.textContent.trim() || ''
     }));
-    check('图录空态：提示文案、禁用分享卡 / 放映、提供「打开搭配管理」入口', lbEmpty.open && lbEmpty.count === '还没有收入搭配' && /图录还空着/.test(lbEmpty.empty) && lbEmpty.plates === 0 && lbEmpty.shareDisabled && lbEmpty.cinemaDisabled && lbEmpty.act === '打开搭配管理 ↗', lbEmpty);
+    check('图录空态：提示文案、禁用分享卡 / 放映、提供「打开图录管理」入口', lbEmpty.open && lbEmpty.count === '还没有收入搭配' && /图录还空着/.test(lbEmpty.empty) && lbEmpty.plates === 0 && lbEmpty.shareDisabled && lbEmpty.cinemaDisabled && lbEmpty.act === '打开图录管理 ↗', lbEmpty);
 
     await page.locator('#lookbookSpread [data-lb-act="open-looks"]').click();
     await page.waitForTimeout(440);
@@ -163,7 +163,7 @@ const { open } = require('./harness');
       presets: [...document.querySelectorAll('#looksList .look-preset')].map(x => x.textContent.trim()),
       keeps: [...document.querySelectorAll('#looksList [data-look-keep]')].map(b => b.textContent.trim())
     }));
-    check('空态按钮关闭图录并打开搭配管理；4 套预设均可「收入图录」', !looksUi.lbOpen && looksUi.looksOpen && looksUi.rows === 4 && looksUi.presets.length === 4 && looksUi.presets.every(t => t === '预设 · 只读') && looksUi.keeps.length === 4 && looksUi.keeps.every(t => t === '收入图录'), looksUi);
+    check('空态按钮关闭图录并打开图录管理；4 套预设均可「收入图录」', !looksUi.lbOpen && looksUi.looksOpen && looksUi.rows === 4 && looksUi.presets.length === 4 && looksUi.presets.every(t => t === '预设 · 只读') && looksUi.keeps.length === 4 && looksUi.keeps.every(t => t === '收入图录'), looksUi);
 
     // 收入第 1 套（keptAt 是 TODAY_ISO，用页面内值断言）
     await page.locator('#looksList [data-look-keep="0"]').click();
@@ -194,7 +194,7 @@ const { open } = require('./harness');
     // ============================================================
     // 4. 造型集 · 搭配册：双页翻看与写小记
     // ============================================================
-    await page.locator('#openLookbook').click();
+    await clickHero(page, '#openLookbook');
     await page.waitForTimeout(440);
     const lbUi0 = await page.evaluate(() => ({
       open: $('#lookbookModal').classList.contains('is-open'),
@@ -310,7 +310,7 @@ const { open } = require('./harness');
     }));
     check('「着这一套」只切换今日搭配，不写入穿着志与次数', wearBefore.btn === '着这一套 →' && !wearBefore.disabled && wearBefore.outfit === 0 && wearAfter.outfit === 1 && !wearAfter.lbOpen && /已切到今日搭配/.test(wearAfter.toast) && wearAfter.logs === wearBefore.logs && wearAfter.wears === wearBefore.wears, { wearBefore, wearAfter });
 
-    await page.locator('#openLookbook').click();
+    await clickHero(page, '#openLookbook');
     await page.waitForTimeout(440);
     const lbCurrent = await page.evaluate(() => ({
       count: $('#lookbookCount').textContent,
@@ -437,7 +437,7 @@ const { open } = require('./harness');
     // 5. 展厅放映模式
     // ============================================================
     const cinemaBefore = await page.evaluate(() => JSON.stringify(db));
-    await page.locator('#openCinema').click();
+    await clickCol(page, '#openCinema');
     await page.waitForTimeout(460);
     const cineUi0 = await page.evaluate(() => ({
       open: $('#cinemaModal').classList.contains('is-open'),
@@ -664,7 +664,7 @@ const { open } = require('./harness');
     await page.keyboard.press('Escape');
     await page.waitForTimeout(140);
     const moreClosed = await page.evaluate(() => ({ open: $('#headTools').classList.contains('is-open'), expanded: $('#headMoreBtn').getAttribute('aria-expanded') }));
-    check('P0 窄屏「更多」菜单：四个低频工具收纳其中、44px 行高、Esc 收起', moreOpen.open && moreOpen.expanded === 'true' && moreOpen.right <= 390 && moreOpen.items.length === 4 && moreOpen.items.every(x => x.h >= 44) && moreOpen.items.map(x => x.id).join(',') === 'openAdvisor,openTrip,openAnnual,openScan' && !moreClosed.open && moreClosed.expanded === 'false', { moreOpen, moreClosed });
+    check('P0 窄屏「更多」菜单：五个低频工具收纳其中、44px 行高、Esc 收起', moreOpen.open && moreOpen.expanded === 'true' && moreOpen.right <= 390 && moreOpen.items.length === 5 && moreOpen.items.every(x => x.h >= 44) && moreOpen.items.map(x => x.id).join(',') === 'openAdvisor,openTrip,openAnnual,openScan,openAppearance' && !moreClosed.open && moreClosed.expanded === 'false', { moreOpen, moreClosed });
     check('P0 窄屏「更多」菜单对齐按钮：左缘贴齐按钮左缘、顶边距按钮底 8px、不超出视口左右缘', Math.abs(moreOpen.left - moreOpen.btnLeft) <= 1 && moreOpen.right <= 390 && Math.abs(moreOpen.top - moreOpen.btnBottom - 8) <= 1.5 && moreOpen.left >= 0, moreOpen);
 
     // 履历卡：390px 全屏面板 + 固定底部主操作
@@ -698,7 +698,7 @@ const { open } = require('./harness');
     // 图录：390px 翻页器在书上方、页签两列且无横向滚动
     await page.evaluate(() => { state.outfit = 0; renderHero(false); });
     await page.waitForTimeout(150);
-    await page.locator('#openLookbook').click();
+    await clickHero(page, '#openLookbook');
     await page.waitForTimeout(480);
     const lbP0 = await page.evaluate(() => {
       const r = s => { const e = document.querySelector(s); const b = e.getBoundingClientRect(); return { y: Math.round(b.top), b: Math.round(b.bottom), h: Math.round(b.height), w: Math.round(b.width) }; };
@@ -714,7 +714,7 @@ const { open } = require('./harness');
     await page.waitForTimeout(380);
 
     // 放映：390px 顶栏单行 ≤56px
-    await page.locator('#openCinema').click();
+    await clickCol(page, '#openCinema');
     await page.waitForTimeout(460);
     const cine390 = await page.evaluate(() => {
       const top = document.querySelector('.cinema-top').getBoundingClientRect();
@@ -752,7 +752,7 @@ const { open } = require('./harness');
     await page.waitForTimeout(360);
     await page.evaluate(() => { state.outfit = 0; renderHero(false); });
     await page.waitForTimeout(150);
-    await page.locator('#openLookbook').click();
+    await clickHero(page, '#openLookbook');
     await page.waitForTimeout(480);
     const lbP0d = await page.evaluate(() => {
       const sp = $('#lookbookSpread');
@@ -768,7 +768,7 @@ const { open } = require('./harness');
     // 1366×768：图录首屏完整（无需滚动即可看完双页与翻页器）
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.waitForTimeout(420);
-    await page.locator('#openLookbook').click();
+    await clickHero(page, '#openLookbook');
     await page.waitForTimeout(460);
     const lb1366 = await page.evaluate(() => {
       const sp = $('#lookbookSpread'), sr = sp.getBoundingClientRect();
@@ -783,7 +783,7 @@ const { open } = require('./harness');
     // 1440×900 放映：浅色画布收拢到作品比例、搭配格成片居中
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.waitForTimeout(380);
-    await page.locator('#openCinema').click();
+    await clickCol(page, '#openCinema');
     await page.waitForTimeout(460);
     const cineP0 = await page.evaluate(() => {
       const st = document.querySelector('.cinema-stage').getBoundingClientRect();
@@ -828,13 +828,13 @@ const { open } = require('./harness');
         iconCircles: icon ? icon.querySelectorAll('circle').length : 0,
         navHall: document.querySelector('.nav-btn[data-nav="hall"]')?.textContent.trim(),
         navCount: document.querySelectorAll('.nav-btn').length,
-        brandAria: document.querySelector('#brandHome')?.getAttribute('aria-label') || '',
+        brandStatic: (() => { const b = document.querySelector('#brandHome'); return !!b && b.tagName === 'DIV' && !b.closest('a,button'); })(),
         toolsDisplay: getComputedStyle(document.querySelector('#headTools')).display,
         moreShown: getComputedStyle(document.querySelector('#headMoreBtn')).display !== 'none'
       };
     });
     check('P1-1 字阶：可见文字全部 ≥12px 且字阶 / 动效 / 状态令牌齐备', p1Type.small.length === 0 && p1Type.fsBody === '14px' && p1Type.dur1 === '120ms' && p1Type.dur2 === '200ms' && p1Type.focusW === '2px' && !!p1Type.ctrlBorder && !!p1Type.disabledOp, p1Type);
-    check('P1-2 / P1-6 / P1-5 / v0.10 单入口：「入藏一件」为唯一实心墨主按钮、设置改滑杆图标、导航合并为「衣橱」单入口、工具默认收进「更多」', p1Type.addBg === 'rgb(25, 21, 16)' && p1Type.addColor === 'rgb(248, 246, 241)' && p1Type.addH >= 36 && p1Type.iconCircles === 3 && p1Type.navHall === '衣橱' && p1Type.navCount === 3 && p1Type.brandAria.includes('回到顶部') && p1Type.toolsDisplay === 'none' && p1Type.moreShown, p1Type);
+    check('P1-2 / P1-6 / P1-5 / v0.10 单入口：「入藏一件」为唯一实心墨主按钮、设置改滑杆图标、导航合并为「衣橱」单入口、工具默认收进「更多」', p1Type.addBg === 'rgb(25, 21, 16)' && p1Type.addColor === 'rgb(248, 246, 241)' && p1Type.addH >= 36 && p1Type.iconCircles === 3 && p1Type.navHall === '衣橱' && p1Type.navCount === 3 && p1Type.brandStatic && p1Type.toolsDisplay === 'none' && p1Type.moreShown, p1Type);
 
     // P1-4 / P2-3 / P2-5：设置页盒式表单、外观主题、快捷键一览
     await page.locator('#openSettings').click();

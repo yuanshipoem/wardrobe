@@ -123,7 +123,7 @@ function buildArchiveCardHtml(it) {
       <div class="ac-portrait tone-${esc(it.tone || 'paper')}">
         <span class="ac-ghost" aria-hidden="true">${esc(pad(it.no || 0))}</span>
         <span class="ac-badge">${esc(badge)}</span>
-        <img class="${fx.cls}" src="${mediaUrl(it.img)}" alt="${esc(it.name)}" draggable="false">
+        ${isDraftItem(it) ? '<span class="ac-draft">待补图</span>' : `<img class="${fx.cls}" src="${mediaUrl(it.img)}" alt="${esc(it.name)}" draggable="false">`}
       </div>
       <div class="ac-id">
         <p class="ac-brand">${esc(it.brand || '品牌未录')}</p>

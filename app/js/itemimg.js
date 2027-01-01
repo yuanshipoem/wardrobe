@@ -11,7 +11,7 @@
 function refreshEditPreview(it) {
   if (!it) return;
   const thumb = $('#edThumb');
-  if (thumb) thumb.innerHTML = `<img class="${fxCls(it)}" src="${mediaUrl(it.img)}" alt="">`;
+  if (thumb) thumb.innerHTML = isDraftItem(it) ? '<span class="ed-thumb-draft">待补图</span>' : `<img class="${fxCls(it)}" src="${mediaUrl(it.img)}" alt="">`;
   const meta = $('#edPreviewMeta');
   if (meta) {
     const pp = pricePairOf(it);
@@ -23,12 +23,22 @@ function refreshEditPreview(it) {
 }
 
 function updateEditImageTools(it) {
-  const recut = $('#edRecut'), adjust = $('#edAdjust');
+  const recut = $('#edRecut'), adjust = $('#edAdjust'), fill = $('#edFillPhoto'), scan = $('#edScanPhoto'), hint = $('#edImgHint');
+  const draft = isDraftItem(it);
+  if (fill) fill.hidden = !draft;
+  if (scan) scan.hidden = !draft;
   if (recut) {
+    recut.hidden = draft;
     recut.disabled = !it || !it.orig;
     recut.title = it && it.orig ? '用原片按当前引擎与档位重新抠图' : '这件藏品没有保存原片，无法重新抠图';
   }
-  if (adjust) adjust.disabled = !it || !it.img;
+  if (adjust) {
+    adjust.hidden = draft;
+    adjust.disabled = !it || !it.img;
+  }
+  if (hint && it) hint.textContent = draft
+    ? '这是一件草稿藏品：补一张照片（本地选图或手机扫码）后自动抠图转正，之后才能重新抠图或调整图像。'
+    : '重新抠图会覆盖当前成片并保留自动结果备份；调整图像只改透明底成片，不动原片。';
 }
 
 async function recutSingleItem(it) {
@@ -229,6 +239,12 @@ async function adjustSave() {
     mediaMap[it.img] = newUrl;
     if (saved && saved.colorHex) it.hex = saved.colorHex;
     if (saved && saved.colorName) it.color = saved.colorName;
+    // 审计第二批（A-12）：调整图像改写了成片文件，刷新版本戳让生图缓存 key 失效
+    it.cutoutMeta = Object.assign(
+      { engine: '', mode: '', quality: '' },
+      (it.cutoutMeta && typeof it.cutoutMeta === 'object') ? it.cutoutMeta : {},
+      { at: new Date().toISOString() }
+    );
     saveDb();
     renderAll();
     refreshEditPreview(it);
@@ -247,7 +263,13 @@ async function adjustSave() {
 }
 
 /* ================= 3. 事件绑定 ================= */
-const editRecutBtn = $('#edRecut'), editAdjustBtn = $('#edAdjust');
+const editRecutBtn = $('#edRecut'), editAdjustBtn = $('#edAdjust'), editFillBtn = $('#edFillPhoto'), editScanBtn = $('#edScanPhoto');
+if (editFillBtn) editFillBtn.addEventListener('click', () => {
+  if (typeof pickDraftPhoto === 'function') pickDraftPhoto(edit.id);
+});
+if (editScanBtn) editScanBtn.addEventListener('click', () => {
+  if (typeof openScanForDraft === 'function') openScanForDraft(edit.id);
+});
 if (editRecutBtn) editRecutBtn.addEventListener('click', () => {
   const it = getItem(edit.id);
   if (it) recutSingleItem(it);

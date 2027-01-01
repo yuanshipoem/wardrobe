@@ -133,7 +133,7 @@ const { open, clickTool } = require('./harness');
       foot: document.querySelector('.an-foot')?.textContent
     }));
     check('年报弹窗默认当年，含年份切换与打印入口', an.open && an.years.includes('2026') && an.years.includes('2024') && an.activeYear === '2026' && an.sheetYear === '2026' && an.printBtn, an);
-    check('年报封面 KPI 与月度节奏完整', an.title === '2026衣橱年报' && an.kpis.join(',') === '130,368,0,0' && an.months === 12, an);
+    check('年报封面 KPI 与月度节奏完整', an.title === '2026衣橱年报' && an.kpis.join(',') === '130,337,0,0' && an.months === 12, an);
     check('常穿清单 / 关键词 / 构成 / 衣橱经济 / 长期未穿渲染', an.top === 5 && an.keys >= 2 && an.bars >= 8 && an.econ === 4 && an.idle === 1 && /本机穿着志/.test(an.foot), an);
 
     await page.evaluate(() => {

@@ -15,8 +15,65 @@ function renderAll() {
   renderReminderBadge();
 }
 
+/* ================= 16b. 移动端布局（UXA-2026 P1） =================
+ * U-01：≤820px 点选墙砖后展签以底部抽屉打开（带遮罩、收起键、Esc / 遮罩关闭），
+ *       不再把 4,000px 之外的展签留给用户自己找；桌面端右栏展签不受影响。
+ * U-02：≤820px 类别条从 hero 之前移到「馆藏」标题下并 sticky，筛选与它作用的墙贴在一起。 */
+const labelBackdropEl = $('#labelBackdrop');
+const colHeadEl = $('.col-head');
+const mqMobile = window.matchMedia('(max-width: 820px)');
+let labelSheetReturn = null;
+
+function openLabelSheet() {
+  if (!mqMobile.matches || !labelPanelEl || !state.selected || !getItem(state.selected)) return false;
+  if (labelPanelEl.classList.contains('is-open')) return true;
+  const active = document.activeElement;
+  labelSheetReturn = active && labelPanelEl.contains(active) ? null : active;
+  labelPanelEl.classList.add('is-open');
+  labelPanelEl.setAttribute('role', 'dialog');
+  labelPanelEl.setAttribute('aria-modal', 'true');
+  document.body.classList.add('label-sheet-open');
+  if (labelBackdropEl) labelBackdropEl.hidden = false;
+  const x = labelPanelEl.querySelector('.label-sheet-x');
+  if (x) setTimeout(() => { try { x.focus({ preventScroll: true }); } catch (_) {} }, 30);
+  return true;
+}
+
+function closeLabelSheet(opts = {}) {
+  if (!labelPanelEl || !labelPanelEl.classList.contains('is-open')) return false;
+  labelPanelEl.classList.remove('is-open');
+  labelPanelEl.removeAttribute('role');
+  labelPanelEl.removeAttribute('aria-modal');
+  document.body.classList.remove('label-sheet-open');
+  if (labelBackdropEl) labelBackdropEl.hidden = true;
+  const back = labelSheetReturn;
+  labelSheetReturn = null;
+  if (!opts.keepFocus && back && back.isConnected) { try { back.focus({ preventScroll: true }); } catch (_) {} }
+  return true;
+}
+
+function placeCatbar() {
+  if (!catbarEl) return;
+  if (mqMobile.matches) {
+    if (colHeadEl && catbarEl.previousElementSibling !== colHeadEl) colHeadEl.after(catbarEl);
+    catbarEl.setAttribute('aria-label', '筛选藏品');
+  } else {
+    if (stageEl && stageEl.firstElementChild !== catbarEl) stageEl.prepend(catbarEl);
+    catbarEl.setAttribute('aria-label', '类别筛选');
+    closeLabelSheet({ keepFocus: true });
+  }
+}
+
 /* ================= 17. 事件绑定 ================= */
 railEl.addEventListener('click', e => {
+  // UXA P2（U-05）：待办摘要行——展开 / 收起四个待办筛选；重渲染后把焦点还给摘要键
+  if (e.target.closest('#railTodoToggle')) {
+    railTodoOpen = !railTodoOpen;
+    renderRail();
+    const t = $('#railTodoToggle');
+    if (t) { try { t.focus({ preventScroll: true }); } catch (_) {} }
+    return;
+  }
   const c = e.target.closest('[data-cat]');
   const r = e.target.closest('[data-room]');
   const q = e.target.closest('[data-quick]');
@@ -57,13 +114,18 @@ catbarEl.addEventListener('click', e => {
 wallEl.addEventListener('click', e => {
   if (e.target.closest('[data-empty-add]')) { openLab(); return; }
   const tile = e.target.closest('.tile');
-  if (tile) selectItem(tile.dataset.id);
+  if (!tile) return;
+  // 审计第三批（A-08）：Ctrl / Shift 多选与批量模式优先，普通点击仍只切换展签
+  if (handleTileClick(tile, e)) return;
+  selectItem(tile.dataset.id);
+  openLabelSheet();
 });
 labelPanelEl.addEventListener('click', e => {
   const btn = e.target.closest('[data-act]');
   if (!btn) return;
   const act = btn.dataset.act;
   if (act === 'clear-filters') { clearFilters(); return; }
+  if (act === 'close-label') { closeLabelSheet(); return; }
   const it = getItem(state.selected);
   if (!it) return;
   if (act === 'wear') recordSingle(it);
@@ -73,6 +135,8 @@ labelPanelEl.addEventListener('click', e => {
   else if (act === 'extra') openLightbox(it, Number(btn.dataset.extraIdx) || 0);
   else if (act === 'filter') cycleFilter(it);
   else if (act === 'edit') openEdit(it);
+  else if (act === 'fill-photo') { if (typeof pickDraftPhoto === 'function') pickDraftPhoto(it.id); }
+  else if (act === 'scan-photo') { if (typeof openScanForDraft === 'function') openScanForDraft(it.id); }
 });
 filterNoteEl.addEventListener('click', e => {
   if (e.target.closest('#clearFilters')) clearFilters();
@@ -90,15 +154,104 @@ clearSearchEl.addEventListener('click', () => {
 sortBtnEl.addEventListener('click', () => {
   const i = SORT_ORDER.indexOf(state.sort);
   state.sort = SORT_ORDER[(i + 1) % SORT_ORDER.length];
-  sortBtnEl.textContent = SORT_LABEL[state.sort];
+  // 切到另一档排序时回到该档默认方向（策展升序 / 穿着与价格降序）
+  state.sortDir = defaultSortDir(state.sort);
+  updateSortUI();
+  renderWall();
+});
+if (sortDirBtn) sortDirBtn.addEventListener('click', () => {
+  state.sortDir = state.sortDir === 'asc' ? 'desc' : 'asc';
+  updateSortUI();
   renderWall();
 });
 
 btnRecordEl.addEventListener('click', recordLook);
 btnShuffleEl.addEventListener('click', shuffleLook);
-$('#brandHome').addEventListener('click', e => { e.preventDefault(); scrollStageTop(); setNavActive('hall'); });
 $('#heroToCollection').addEventListener('click', () => { scrollToCollection(); setNavActive('hall'); });
 $('#openLabTop').addEventListener('click', () => openLab());
+
+/* UXA P2（U-05）：首屏次级入口收成两个弹出菜单——hero「更多」与馆藏「工具」。
+ * 菜单项保留原有 id，各模块的点击绑定不变；点任一项即收起并把焦点还给触发键，
+ * 这样随后打开的弹窗关闭时，焦点会回到仍然可见的触发键（而不是菜单里的隐藏项）。 */
+const popMenus = [];
+function bindPopMenu(btnId, menuId) {
+  const btn = $('#' + btnId), menu = $('#' + menuId);
+  if (!btn || !menu) return;
+  const close = focusBack => {
+    if (!menu.classList.contains('is-open')) return false;
+    menu.classList.remove('is-open');
+    btn.setAttribute('aria-expanded', 'false');
+    if (focusBack) { try { btn.focus({ preventScroll: true }); } catch (_) {} }
+    return true;
+  };
+  const open = () => {
+    popMenus.forEach(p => { if (p.menu !== menu) p.close(false); });
+    menu.classList.add('is-open');
+    btn.setAttribute('aria-expanded', 'true');
+  };
+  btn.addEventListener('click', e => {
+    e.stopPropagation();
+    if (menu.classList.contains('is-open')) close(); else open();
+  });
+  // 捕获阶段：在菜单项自己的点击逻辑（可能打开弹窗）之前收起菜单并交还焦点
+  menu.addEventListener('click', e => {
+    const item = e.target.closest('button');
+    if (!item || item.disabled) return;
+    close(true);
+  }, true);
+  document.addEventListener('click', e => {
+    if (menu.classList.contains('is-open') && !e.target.closest('#' + menuId) && !e.target.closest('#' + btnId)) close();
+  });
+  popMenus.push({ btn, menu, close });
+}
+bindPopMenu('heroMoreBtn', 'heroMoreMenu');
+bindPopMenu('colMoreBtn', 'colMoreMenu');
+function closePopMenus() {
+  let closed = false;
+  popMenus.forEach(p => { if (p.menu.classList.contains('is-open')) { p.close(true); closed = true; } });
+  return closed;
+}
+
+/* A-14 首启引导条：占位 hero 说明段落；UXA P3（U-09）改为指向顶栏「更多」里不显眼的三个入口（问衣橱 / 行囊 / 扫码传图）；「知道了」或点任一入口后收起并记住 */
+const guideBarEl = $('#guideBar');
+const heroFirstRunEl = $('#heroFirstRun');
+function showFirstRunNote() {
+  if (!heroFirstRunEl || !db) return;
+  // U-10：内联一句（放在首启引导条这一行里，不占额外高度、不盖主按钮），点它直达「设置 → 数据备份」清空示例。
+  // 只在「还有示例藏品 且 引导条未确认关闭」时出现——非首启、示例已清空或重看引导时都不该看到假的示例入口
+  const n = typeof sampleItems === 'function' ? sampleItems().length : 0;
+  const show = n > 0 && !(db.settings && db.settings.guideDone === true);
+  heroFirstRunEl.hidden = !show;
+  if (!show) return;
+  heroFirstRunEl.innerHTML = `示例衣橱 <b>${n}</b> 件 · 清空 →`;
+  heroFirstRunEl.title = `首次启动的示例衣橱 · ${n} 件示例藏品；点击打开「设置 → 数据备份」一键清空示例`;
+  heroFirstRunEl.setAttribute('aria-label', `示例衣橱 ${n} 件 · 点击打开设置一键清空示例`);
+}
+function setGuide(on) {
+  if (!guideBarEl) return;
+  guideBarEl.hidden = !on;
+  document.documentElement.classList.toggle('guide-on', !!on);
+  showFirstRunNote();
+}
+function dismissGuide() {
+  if (db && db.settings && db.settings.guideDone === true) { setGuide(false); return; }
+  if (db && db.settings) { db.settings.guideDone = true; saveDb(); }
+  setGuide(false);
+}
+if (guideBarEl) {
+  guideBarEl.addEventListener('click', e => {
+    if (e.target.closest('#heroFirstRun')) {
+      if (typeof openSettings === 'function') openSettings('setDataSec');
+      return;
+    }
+    if (e.target.closest('#guideClose')) { dismissGuide(); return; }
+    const g = e.target.closest('[data-guide]');
+    if (!g) return;
+    const target = $('#' + g.dataset.guide);
+    dismissGuide();
+    if (target) target.click();
+  });
+}
 
 /* 窄屏页头「更多」工具菜单（≤600px 显示；桌面端 .head-tools 直接平铺） */
 const headMoreBtn = $('#headMoreBtn'), headToolsEl = $('#headTools');
@@ -174,9 +327,14 @@ document.addEventListener('keydown', e => {
   const anyModal = topModal();
   if (e.key === 'Escape') {
     if (anyModal) { closeModal(anyModal); return; }
+    if (closePopMenus()) return;
+    if (closeLabelSheet()) return;
     if (document.activeElement === searchEl && state.q) {
       searchEl.value = ''; state.q = ''; clearSearchEl.hidden = true; renderRail(); renderWall();
+      return;
     }
+    // 审计第三批（A-08）：Esc 优先退出批量选择（只在 Escape 分支里触发，避免 Ctrl 等按键误清已选）
+    if (typeof batchUi !== 'undefined' && (batchUi.on || batchUi.ids.size)) { exitBatchMode(); return; }
     return;
   }
   if (anyModal) return;
@@ -219,7 +377,8 @@ function applyBoot(boot) {
   state.sort = SORT_ORDER.includes(bootPrefs.sort) ? bootPrefs.sort : 'curated';
   state.cat = CAT_FULL; state.room = ROOM_FULL; state.quick = null; state.q = '';
   searchEl.value = ''; clearSearchEl.hidden = true;
-  sortBtnEl.textContent = SORT_LABEL[state.sort];
+  state.sortDir = defaultSortDir(state.sort);
+  updateSortUI();
   const recIdx = db.settings.recorded[TODAY_ISO];
   state.outfit = 0;
   if (typeof recIdx === 'number' && db.looks[recIdx] && lookPieces(db.looks[recIdx]).length) state.outfit = recIdx;
@@ -288,13 +447,18 @@ async function init() {
   fillSelect(labRoomEl, ROOMS[0]);
   fillSelect($('#edRoom'), ROOMS[0]);
   bindStatic();
+  placeCatbar();
+  if (mqMobile.addEventListener) mqMobile.addEventListener('change', placeCatbar);
+  else if (mqMobile.addListener) mqMobile.addListener(placeCatbar);
+  if (labelBackdropEl) labelBackdropEl.addEventListener('click', () => closeLabelSheet());
   try {
     const boot = await api.bootstrap();
     applyBoot(boot);
     renderAll();
+    setGuide(db.settings.guideDone !== true);
     syncNavSpy();
     // 版本号（Tauri 读 Cargo.toml，浏览器用常量）
-    try { state.appVersion = await api.appVersion(); } catch (_) { state.appVersion = '0.13.0'; }
+    try { state.appVersion = await api.appVersion(); } catch (_) { state.appVersion = '0.14.0'; }
     applyVersion();
     // 天气自动获取：静默拉取，失败则保留手填值，不打扰启动
     if (db.settings.weatherAuto !== false) {
@@ -303,9 +467,8 @@ async function init() {
     startDayClock();
     await maybeAutoBackup();
     if (IS_TAURI) setTimeout(() => { maybeAutoArchive(); }, 1500);
-    if (boot.firstRun) {
-      toast(`已为你布置好一间示例衣橱 · <b>${db.items.length}</b> 件藏品，点任意一件翻开展签`, 3800);
-    }
+    // UXA-2026 P3（U-10）：首启示例说明改为 hero 内联一段，不再用会压在首屏行动区上的浮层 toast
+    if (boot.firstRun) showFirstRunNote();
   } catch (err) {
     showFatal(err);
   }

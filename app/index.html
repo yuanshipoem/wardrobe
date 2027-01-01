@@ -24,11 +24,13 @@
 <script src="js/planner.js" defer></script>
 <script src="js/sharecard.js" defer></script>
 <script src="js/inventory.js" defer></script>
+<script src="js/importer.js" defer></script>
 <script src="js/recut.js" defer></script>
 <script src="js/itemimg.js" defer></script>
 <script src="js/assistant.js" defer></script>
 <script src="js/advisor.js" defer></script>
 <script src="js/settings.js" defer></script>
+<script src="js/gen.js" defer></script>
 <script src="js/lightbox.js" defer></script>
 <script src="js/reminders.js" defer></script>
 <script src="js/report.js" defer></script>
@@ -45,7 +47,7 @@
 
 <header class="masthead" data-tauri-drag-region>
   <div class="head-left">
-    <a class="brand" href="#" id="brandHome" aria-label="衣橱 · 回到顶部">
+    <div class="brand" id="brandHome">
       <svg class="brand-mark" viewBox="0 0 48 48" fill="none" aria-hidden="true">
         <circle cx="24" cy="4.6" r="1" fill="currentColor"/>
         <path d="M10 42.5V22.3C10 14.1 16.2 7.8 24 7.8s14 6.3 14 14.5v20.2" stroke="currentColor" stroke-width="1.1"/>
@@ -57,23 +59,26 @@
         <span class="brand-cn">衣橱</span>
         <span class="brand-en">MAISON WARDROBE</span>
       </span>
-    </a>
+    </div>
     <span class="brand-sub" aria-hidden="true">私人衣帽间</span>
   </div>
   <nav class="nav" aria-label="主导航">
     <button class="nav-btn is-active" data-nav="hall" aria-current="location">衣橱</button>
-    <button class="nav-btn" data-nav="lab">存档室</button>
+    <button class="nav-btn" data-nav="lab">入藏室</button>
     <button class="nav-btn" data-nav="archive">档案馆</button>
   </nav>
   <div class="head-right">
     <span class="head-weather" id="headWeather">上海 <b>8°</b> 阴</span>
     <div class="head-more-wrap">
-      <button class="btn-quiet head-more" id="headMoreBtn" type="button" aria-expanded="false" aria-controls="headTools" aria-haspopup="true" aria-label="更多工具" title="更多工具 · 问衣橱 / 行囊 / 年报 / 扫码传图">更多 <span aria-hidden="true">▾</span></button>
+      <button class="btn-quiet head-more" id="headMoreBtn" type="button" aria-expanded="false" aria-controls="headTools" aria-haspopup="true" aria-label="更多工具" title="更多工具 · 问衣橱 / 行囊 / 年报 / 扫码传图 / 外观">
+        <span>更多 <span aria-hidden="true">▾</span></span>
+      </button>
       <div class="head-tools" id="headTools">
-        <button class="btn-quiet" id="openAdvisor" type="button" aria-label="衣橱顾问" title="衣橱顾问 · 买前评估与本周搭配建议">问衣橱</button>
-        <button class="btn-quiet" id="openTrip" type="button" aria-label="旅行打包清单" title="旅行打包清单 · 按天数与气温从衣橱生成行囊">行囊</button>
-        <button class="btn-quiet" id="openAnnual" type="button" aria-label="年度衣橱报告" title="年度衣橱报告 · 可打印或存为 PDF">年报</button>
-        <button class="btn-quiet" id="openScan" type="button" aria-label="手机扫码传图" title="手机扫码传图 · 用手机拍照直接送入存档室">扫码传图</button>
+        <button class="btn-quiet" id="openAdvisor" type="button" aria-label="问衣橱 · 买前评估 · 本周搭配建议" title="问衣橱 · 买前评估与本周搭配建议"><span class="tool-lbl">问衣橱</span><small class="tool-sub">买前评估 · 本周搭配建议</small></button>
+        <button class="btn-quiet" id="openTrip" type="button" aria-label="行囊 · 按天数与气温生成打包清单" title="旅行行囊 · 按天数与气温从衣橱生成打包清单"><span class="tool-lbl">行囊</span><small class="tool-sub">按天数与气温生成打包清单</small></button>
+        <button class="btn-quiet" id="openAnnual" type="button" aria-label="年报 · 年度统计，可打印存 PDF" title="年度衣橱报告 · 年度统计，可打印或存为 PDF"><span class="tool-lbl">年报</span><small class="tool-sub">年度统计 · 可打印存 PDF</small></button>
+        <button class="btn-quiet" id="openScan" type="button" aria-label="扫码传图 · 手机拍照直接送入入藏室" title="手机扫码传图 · 用手机拍照直接送入入藏室"><span class="tool-lbl">扫码传图</span><small class="tool-sub">手机拍照 · 直接送入入藏室</small></button>
+        <button class="btn-quiet" id="openAppearance" type="button" aria-label="外观 · 象牙 / 夜览 / 跟随系统" title="外观主题 · 象牙 / 夜览 / 跟随系统"><span class="tool-lbl">外观</span><small class="tool-sub">象牙 / 夜览 / 跟随系统</small></button>
       </div>
     </div>
     <button class="icon-btn rem-bell" id="openReminders" type="button" aria-label="提醒" title="提醒">
@@ -101,7 +106,7 @@
     <section class="hero" id="hero" aria-label="今日着装">
       <div class="hero-meta">
         <span class="hm-left">SALON I — 今日着装 <em>Today's Edit</em></span>
-        <span class="hero-meta-right"><button type="button" class="link-journal" id="openPlanner" title="一周穿搭计划 · 安排未来七天的搭配">本周计划 ↗</button><button type="button" class="link-journal" id="openLookbook" title="造型集 · 搭配册 · 翻看已收入图录的搭配">图录 ↗</button><button type="button" class="link-journal" id="openLooksHero" title="搭配管理 · 收入图录 / 改名 / 删除 / 放映">搭配管理 ↗</button><button type="button" class="link-journal" id="openJournalHero" title="穿着志 · 每日穿着记录">穿着志 ↗</button><span id="heroDate">—</span></span>
+        <span id="heroDate">—</span>
       </div>
       <div class="hero-grid">
         <div class="hero-copy" id="heroCopy">
@@ -116,22 +121,58 @@
           <h1 class="hero-title" id="heroTitle"></h1>
           <div class="hero-strip" id="heroStrip" aria-hidden="true"></div>
           <p class="hero-note" id="heroNote"></p>
+          <div class="guide-bar" id="guideBar" role="region" aria-label="新手引导" hidden>
+            <span class="guide-kicker">新手引导</span>
+            <button type="button" class="guide-link" data-guide="openAdvisor">问衣橱</button>
+            <button type="button" class="guide-link" data-guide="openTrip">行囊</button>
+            <button type="button" class="guide-link" data-guide="openScan">扫码传图</button>
+            <button type="button" class="guide-sample" id="heroFirstRun" hidden title="首次启动的示例衣橱 · 点击打开「设置 → 数据备份」一键清空示例">示例衣橱 · 清空 →</button>
+            <button type="button" class="guide-close" id="guideClose" aria-label="知道了，关闭新手引导">知道了</button>
+          </div>
           <div class="hero-pieces" id="heroPieces"></div>
           <div class="hero-actions">
             <button class="btn-main" id="btnRecord">今日着此套 <span>→</span></button>
             <button class="btn-ghost" id="btnShuffle">更替一套 <span aria-hidden="true">↻</span></button>
-            <button class="btn-ghost btn-own" id="btnCustom" type="button">自定搭配 <span aria-hidden="true">✎</span></button>
-            <button class="btn-ghost btn-share" id="btnShare" type="button">分享卡 <span aria-hidden="true">↗</span></button>
+            <span class="pop-wrap hero-more-wrap">
+              <button class="btn-ghost hero-more-btn" id="heroMoreBtn" type="button" aria-expanded="false" aria-controls="heroMoreMenu" aria-haspopup="true" aria-label="更多动作：本周计划 / 穿着志 / 图录 / 图录管理 / 自定搭配 / 分享卡" title="更多动作 · 本周计划 / 穿着志 / 图录 / 自定搭配 / 分享卡">更多 <span aria-hidden="true">▾</span></button>
+              <div class="pop-menu hero-more-menu" id="heroMoreMenu" aria-label="更多动作">
+                <span class="pop-lbl" id="hmLbl1">这一周</span>
+                <div class="pop-group" role="group" aria-labelledby="hmLbl1">
+                  <button type="button" class="pop-item" id="openPlanner" title="一周穿搭计划 · 安排未来七天的搭配"><span class="pop-it">本周计划</span><small class="pop-sub">安排未来七天的搭配</small></button>
+                  <button type="button" class="pop-item" id="openJournalHero" title="穿着志 · 每日穿着记录"><span class="pop-it">穿着志</span><small class="pop-sub">每日穿着记录</small></button>
+                </div>
+                <span class="pop-lbl" id="hmLbl2">图录</span>
+                <div class="pop-group" role="group" aria-labelledby="hmLbl2">
+                  <button type="button" class="pop-item" id="openLookbook" title="图录 · 翻看已收入图录的搭配"><span class="pop-it">图录</span><small class="pop-sub">翻看已收入图录的搭配</small></button>
+                  <button type="button" class="pop-item" id="openLooksHero" title="图录管理 · 收入图录 / 改名 / 删除 / 放映"><span class="pop-it">图录管理</span><small class="pop-sub">收入图录 / 改名 / 删除 / 放映</small></button>
+                </div>
+                <span class="pop-lbl" id="hmLbl3">这一套</span>
+                <div class="pop-group" role="group" aria-labelledby="hmLbl3">
+                  <button type="button" class="pop-item" id="btnCustom" title="自定搭配 · 从馆藏里挑几件自己搭"><span class="pop-it">自定搭配 ✎</span><small class="pop-sub">从馆藏里挑几件自己搭</small></button>
+                  <button type="button" class="pop-item" id="btnShare" title="分享卡 · 把这套搭配存成分享图"><span class="pop-it">分享卡 ↗</span><small class="pop-sub">把这套搭配存成分享图</small></button>
+                </div>
+              </div>
+            </span>
           </div>
+          <p class="hero-rec-note" id="heroRecNote" role="status" hidden></p>
         </div>
         <div class="hero-art" id="heroArt" aria-label="今日搭配">
           <span class="ha-arch" aria-hidden="true"></span>
           <span class="ha-vert" id="heroVert">LOOK 01 — WARDROBE 2026</span>
+          <button type="button" class="ha-ai-entry" id="btnAiWear">AI 上身图 <span aria-hidden="true">↗</span></button>
           <div class="ha ha-card slot-0"><span class="ha-tag">N° 01</span><img alt=""></div>
           <div class="ha ha-card slot-1"><span class="ha-tag">N° 02</span><img alt=""></div>
           <div class="ha ha-card slot-2"><span class="ha-tag">N° 03</span><img alt=""></div>
           <div class="ha ha-card slot-3"><span class="ha-tag">N° 04</span><img alt=""></div>
           <span class="stamp" id="heroStamp">已着 · 12.19</span>
+          <div class="ha-ai" id="heroAi" hidden>
+            <img id="heroAiImg" alt="AI 穿搭预览" draggable="false">
+            <div class="ha-ai-bar">
+              <span>AI 预览 · 以实物为准</span>
+              <button type="button" id="heroAiRegen">重生成</button>
+              <button type="button" id="heroAiBack">看对照</button>
+            </div>
+          </div>
         </div>
       </div>
       <button type="button" class="hero-down" id="heroToCollection">下看馆藏 <span id="heroColN">0</span> 件 <span aria-hidden="true">↓</span></button>
@@ -147,14 +188,22 @@
         <div class="col-tools">
           <label class="search" for="search">
             <svg class="s-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg>
-            <input id="search" type="search" placeholder="搜名称 · 品牌 · 材质 · 颜色" autocomplete="off" aria-label="搜索藏品">
+            <input id="search" type="search" placeholder="搜名称 · 品牌 · 材质 · 季节" autocomplete="off" aria-label="搜索藏品">
             <kbd class="search-kbd" aria-hidden="true">/</kbd>
             <button type="button" id="clearSearch" aria-label="清空搜索" hidden>×</button>
           </label>
-          <button class="sortbtn" id="sortBtn" type="button">策展顺序 ↓</button>
-          <button class="sortbtn" id="openCinema" type="button" title="展厅放映 · 全屏轮播藏品或搭配">放映 ↗</button>
+          <button class="sortbtn" id="sortBtn" type="button" aria-label="排序方式">策展顺序</button>
+          <span class="pop-wrap col-more-wrap">
+            <button class="sortbtn col-more-btn" id="colMoreBtn" type="button" aria-expanded="false" aria-controls="colMoreMenu" aria-haspopup="true" aria-label="馆藏工具：排序方向 / 批量选择 / 放映" title="馆藏工具 · 排序方向 / 批量选择 / 放映">工具 <span aria-hidden="true">▾</span></button>
+            <div class="pop-menu col-more-menu" id="colMoreMenu" aria-label="馆藏工具">
+              <button type="button" class="pop-item pop-item-row" id="sortDirBtn" aria-pressed="true" aria-label="排序方向：当前升序；点击切换"><span class="pop-it">排序方向</span><b class="pop-val" id="sortDirVal">升序 ↑</b></button>
+              <button type="button" class="pop-item" id="multiBtn" aria-pressed="false" title="多选藏品 · 批量改展区 / 换季 / 待洗 / 影调"><span class="pop-it" id="multiBtnLbl">批量选择</span><small class="pop-sub">批量改展区 / 换季 / 待洗 / 影调</small></button>
+              <button type="button" class="pop-item" id="openCinema" title="展厅放映 · 全屏轮播藏品或搭配"><span class="pop-it">放映 ↗</span><small class="pop-sub">全屏轮播藏品或搭配</small></button>
+            </div>
+          </span>
         </div>
       </div>
+      <div class="batch-bar" id="batchBar" role="region" aria-label="批量操作" hidden></div>
       <div class="filter-note" id="filterNote"></div>
       <div class="room-banner" id="roomBanner" hidden></div>
       <div class="wall" id="wall"></div>
@@ -167,16 +216,18 @@
 
   <aside class="labelpanel" id="labelPanel" aria-label="展签" aria-live="polite"></aside>
 </main>
+<!-- U-01：≤820px 展签以底部抽屉打开时的遮罩 -->
+<div class="label-backdrop" id="labelBackdrop" hidden></div>
 
-<!-- ============ LAB MODAL · 存档室 ============ -->
+<!-- ============ LAB MODAL · 入藏室 ============ -->
 <div class="modal" id="labModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="labTitle">
   <div class="modal-panel lab-panel">
     <div class="modal-bar">
-      <div class="modal-title" id="labTitle">存档室 <em>Intake Studio</em></div>
+      <div class="modal-title" id="labTitle">入藏室 <em>Intake Studio</em></div>
       <div class="steps" aria-hidden="true">
         <b>01 原片</b><i>—</i><b class="hot">02 自动抠图 &amp; 影调</b><i>—</i><b>03 入藏编目</b>
       </div>
-      <button class="modal-x" type="button" data-close aria-label="关闭存档室">×</button>
+      <button class="modal-x" type="button" data-close aria-label="关闭入藏室">×</button>
     </div>
     <div class="batch-strip" id="labBatchStrip" hidden role="status" aria-live="polite">
       <span class="batch-strip-text" id="labBatchText"></span>
@@ -419,37 +470,40 @@
       <div class="steps" aria-hidden="true"><b id="editNo">NO. 01</b></div>
       <button class="modal-x" type="button" data-close aria-label="关闭编目">×</button>
     </div>
-    <div class="edit-body">
+    <nav class="modal-nav edit-nav" id="editNav" aria-label="编目分区"></nav>
+    <div class="edit-body" id="editBody">
       <form id="editForm" autocomplete="off" novalidate>
         <div class="edit-grid">
           <div class="edit-preview">
             <span class="th" id="edThumb"></span>
             <p><b id="edPreviewName">—</b><span id="edPreviewMeta">—</span></p>
           </div>
-          <div class="edit-sec">成片图像 / Cutout Image</div>
+          <div class="edit-sec" id="edSecImg">成片图像 / Cutout Image</div>
           <div class="edit-imgtools" id="edImgTools">
+            <button type="button" class="btn-line" id="edFillPhoto" title="为草稿藏品补一张照片，自动抠图后转正" hidden>＋ 补图</button>
+            <button type="button" class="btn-line" id="edScanPhoto" title="用手机扫码拍照，直接作为这件草稿的成片并转正" hidden>手机扫码补图</button>
             <button type="button" class="btn-line" id="edRecut" title="用原片按当前引擎与档位重新抠图">↻ 重新抠图</button>
             <button type="button" class="btn-line" id="edAdjust" title="调整成片的缩放、位置、旋转与留白">⤢ 调整图像</button>
             <span class="edit-imgtools-hint" id="edImgHint">重新抠图会覆盖当前成片并保留自动结果备份；调整图像只改透明底成片，不动原片。</span>
           </div>
-          <div class="edit-sec">基本信息 / Identity</div>
+          <div class="edit-sec" id="edSecBasic">基本信息 / Identity</div>
           <label class="fld"><span>名称 NAME *</span><input id="edName" maxlength="18" spellcheck="false"></label>
           <label class="fld"><span>英文名 LATIN NAME</span><input id="edEn" maxlength="48" spellcheck="false"></label>
           <label class="fld"><span>品牌 BRAND</span><input id="edBrand" maxlength="24" spellcheck="false"></label>
           <div class="fld"><span>类别 CATEGORY</span><div class="chips" id="edCats"></div></div>
-          <div class="edit-sec">材质与价值 / Material &amp; Value</div>
+          <div class="edit-sec" id="edSecValue">材质与价值 / Material &amp; Value</div>
           <label class="fld"><span>材质 MATERIAL（短）</span><input id="edMaterial" maxlength="24" spellcheck="false"></label>
           <label class="fld"><span>购入价 PAID (¥)</span><input id="edPrice" type="number" min="0" step="1" inputmode="decimal"></label>
           <label class="fld"><span>标价 LIST PRICE (¥)</span><input id="edListPrice" type="number" min="0" step="1" inputmode="decimal"></label>
           <label class="fld full"><span>详细材质 COMPOSITION</span><textarea id="edDetail" rows="2" maxlength="160" spellcheck="false"></textarea></label>
           <label class="fld"><span>入藏时间 ACQUIRED</span><input id="edAcquired" maxlength="7" placeholder="2023.11" spellcheck="false"></label>
           <label class="fld"><span>购买渠道 BOUGHT AT</span><input id="edBought" maxlength="32" placeholder="如：上海 iapm 专柜" spellcheck="false"></label>
-          <div class="edit-sec">陈列与状态 / Placement</div>
+          <div class="edit-sec" id="edSecPlace">陈列与状态 / Placement</div>
           <div class="fld"><span>季节 SEASON</span><div class="chips" id="edSeasons"></div></div>
           <label class="fld"><span>位置 PLACEMENT</span><div class="selwrap"><select id="edRoom"></select></div></label>
           <label class="fld"><span>洗护 CARE</span><input id="edCare" maxlength="32" spellcheck="false"></label>
           <label class="fld"><span>备注 NOTE</span><input id="edNote" maxlength="240" spellcheck="false"></label>
-          <div class="edit-sec">洗护流程 / Care</div>
+          <div class="edit-sec" id="edSecCare">洗护流程 / Care</div>
           <div class="edit-care" id="edCareBox">
             <div class="fld"><span>洗护状态 STATE</span><div class="chips" id="edWashStates"></div></div>
             <div class="fld-row" id="edWashDates" hidden>
@@ -464,22 +518,28 @@
             <p class="care-cost-preview" id="edCareCostPreview" aria-live="polite"></p>
             <button type="button" class="care-cost-toggle" id="edCareCostToggle" hidden aria-expanded="false" aria-controls="edCareCostDetail"></button>
             <div class="care-cost-detail" id="edCareCostDetail" hidden></div>
-            <div class="care-log" id="edCareLog"></div>
+            <details class="edit-fold" id="edFoldCareLog" open>
+              <summary><span>护理记录</span><i id="edFoldCareLogN">暂无</i></summary>
+              <div class="care-log" id="edCareLog"></div>
+            </details>
           </div>
-          <div class="edit-sec">细节档案 / Details</div>
+          <div class="edit-sec" id="edSecExtra">细节档案 / Details</div>
           <div class="edit-extras">
             <div class="fld"><span>细节图类型 KIND · 可补面料细节 / 洗标 / 小票</span><div class="chips" id="edExtraKind"></div></div>
-            <div class="extra-strip" id="edExtras"></div>
+            <details class="edit-fold" id="edFoldExtras" open>
+              <summary><span>已存细节图</span><i id="edFoldExtrasN">暂无</i></summary>
+              <div class="extra-strip" id="edExtras"></div>
+            </details>
             <div class="extra-actions">
               <button type="button" class="btn-line" id="edExtraAdd">＋ 添加细节图</button>
               <input type="file" id="edExtraFile" accept="image/*" multiple hidden>
               <span class="extra-hint">照片只存在本机 media/ 目录，随档案一起保存</span>
             </div>
           </div>
-          <div class="edit-sec">流转与出藏 / Provenance</div>
+          <div class="edit-sec" id="edSecFlow">流转与出藏 / Provenance</div>
           <div class="edit-flow" id="edFlow">
             <div class="flow-in" id="edFlowIn">
-              <p class="flow-hint">出藏不是删除：档案、原片与穿着日志都会保留，只是从展厅与推荐中隐藏，并归档到「档案馆 → 流转」。之后可随时重新入藏。</p>
+              <p class="flow-hint">出藏不是删除：档案、原片与穿着日志都会保留，只是从展厅与推荐中隐藏，并归档到「档案馆 → 流转」。之后可随时重新入藏。填好日期与原因后，点页脚固定在底部的「出藏这件藏品」（需二次确认）。</p>
               <div class="fld-row">
                 <label class="fld"><span>出藏日期 LEFT ON</span><input id="edOutDate" type="date"></label>
                 <div class="fld"><span>原因 REASON</span><div class="chips" id="edOutReasons"></div></div>
@@ -489,16 +549,21 @@
                 <label class="fld"><span>回血金额 RECOVERED (¥)</span><input id="edOutPrice" type="number" min="0" step="1" inputmode="decimal" placeholder="0"></label>
               </div>
               <label class="fld"><span>出藏备注 NOTE</span><input id="edOutNote" type="text" maxlength="40" placeholder="如：折价转手 / 送给表妹" spellcheck="false"></label>
-              <div class="flow-actions"><button type="button" class="btn-line danger" id="edArchive">出藏这件藏品</button></div>
             </div>
             <div class="flow-out" id="edFlowOut" hidden>
               <p class="flow-out-note" id="edOutSummary">—</p>
-              <div class="flow-actions"><button type="button" class="btn-line" id="edReinstate">重新入藏 · 回到展厅</button></div>
             </div>
           </div>
         </div>
         <div class="edit-foot">
-          <div class="left"><button type="button" class="btn-line danger" id="edDelete">删除这件藏品</button></div>
+          <p class="ed-del-impact" id="edDeleteImpact" role="status" hidden></p>
+          <div class="left">
+            <button type="button" class="btn-line danger" id="edDelete">永久删除</button>
+            <span class="flow-actions ed-foot-flow">
+              <button type="button" class="btn-line" id="edArchive">出藏这件藏品</button>
+              <button type="button" class="btn-line" id="edReinstate" hidden>重新入藏 · 回到展厅</button>
+            </span>
+          </div>
           <div class="right">
             <button type="button" class="btn-line" data-close>取消</button>
             <button type="submit" class="btn-ink">保存档案 <span>→</span></button>
@@ -522,7 +587,7 @@
         <canvas id="adjustCv" aria-label="成片调整预览"></canvas>
       </div>
       <div class="adjust-side">
-        <p class="adjust-hint" id="adjustHint">拖动画面或滑杆调整成片：缩放、位置、旋转与留白都只作用于透明底成片，不改原片。保存后可在存档室修边中继续微调。</p>
+        <p class="adjust-hint" id="adjustHint">拖动画面或滑杆调整成片：缩放、位置、旋转与留白都只作用于透明底成片，不改原片。保存后可在入藏室修边中继续微调。</p>
         <div class="adj-row"><label for="adjScale">缩放</label><input type="range" id="adjScale" min="50" max="200" step="1" value="100"><b id="adjScaleVal">100%</b></div>
         <div class="adj-row"><label for="adjX">水平</label><input type="range" id="adjX" min="-50" max="50" step="1" value="0"><b id="adjXVal">0%</b></div>
         <div class="adj-row"><label for="adjY">垂直</label><input type="range" id="adjY" min="-50" max="50" step="1" value="0"><b id="adjYVal">0%</b></div>
@@ -607,6 +672,46 @@
   </div>
 </div>
 
+<!-- ============ AI STYLING MODAL · 穿搭生图发送清单 ============ -->
+<div class="modal" id="genModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="genTitle">
+  <div class="modal-panel gen-panel">
+    <div class="modal-bar">
+      <div class="modal-title" id="genTitle">AI 穿搭预览 <em>Styling Preview</em></div>
+      <div class="steps" aria-hidden="true"><b>发送清单 · 确认后才上传</b></div>
+      <button class="modal-x" type="button" data-close aria-label="关闭穿搭生图">×</button>
+    </div>
+    <div class="gen-body">
+      <p class="gen-lead">仅当你点击「确认生成」时，以下衣物照片才会发送给你在设置中填写的生图接口。<b>身体档案不随本次请求发送</b>；生成图保存在本机数据目录。</p>
+      <div class="gen-items" id="genItems"></div>
+      <dl class="gen-meta" id="genMeta"></dl>
+      <p class="gen-note">AI 生成图仅作搭配预览，可能与实物存在细节差异，以实物为准。可随时在「设置 → 穿搭生图」关闭照片授权或清空缓存。</p>
+    </div>
+    <div class="modal-foot">
+      <div class="left" id="genFootNote">未点击确认前不会发送任何照片</div>
+      <div class="right"><button type="button" class="btn-line" id="genCancelWait" hidden>取消等待</button><button type="button" class="btn-line" data-close>取消</button><button type="button" class="btn-ink" id="genConfirm">确认生成 <span>→</span></button></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ RECORD CHOICE MODAL · 同日第二套：替换 / 追加（A-06） ============ -->
+<div class="modal modal-sub" id="recChoiceModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="recChoiceTitle">
+  <div class="modal-panel rec-choice-panel">
+    <div class="modal-bar">
+      <div class="modal-title" id="recChoiceTitle">今天已有一套记录 <em>Already Recorded</em></div>
+      <button type="button" class="modal-x" data-close aria-label="关闭同日记录提示">×</button>
+    </div>
+    <div class="rec-choice-body" id="recChoiceBody"></div>
+    <div class="modal-foot">
+      <div class="left" id="recChoiceNote">替换会重算单品的穿着次数；追加会让今天同时保留两套</div>
+      <div class="right">
+        <button type="button" class="btn-line" data-close>取消</button>
+        <button type="button" class="btn-line" id="recChoiceAppend">追加记录</button>
+        <button type="button" class="btn-ink" id="recChoiceReplace">改为这一套 <span>→</span></button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- ============ ADVISOR MODAL · 衣橱顾问 ============ -->
 <div class="modal" id="advisorModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="advisorTitle">
   <div class="modal-panel advisor-panel">
@@ -670,9 +775,9 @@
 <div class="modal" id="styleModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="styleTitle">
   <div class="modal-panel style-panel">
     <div class="modal-bar">
-      <div class="modal-title" id="styleTitle">自定着装 <em>Your Own Edit</em></div>
+      <div class="modal-title" id="styleTitle">自定搭配 <em>Your Own Edit</em></div>
       <div class="steps" aria-hidden="true"><b id="styleSteps">馆藏任选 1–4 件 · 组成今天的着装</b></div>
-      <button class="modal-x" type="button" data-close aria-label="关闭自定着装">×</button>
+      <button class="modal-x" type="button" data-close aria-label="关闭自定搭配">×</button>
     </div>
     <div class="style-body">
       <div class="style-stage">
@@ -699,13 +804,13 @@
   </div>
 </div>
 
-<!-- ============ LOOKS MODAL · 搭配管理 ============ -->
+<!-- ============ LOOKS MODAL · 图录管理 ============ -->
 <div class="modal" id="looksModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="looksTitle">
   <div class="modal-panel looks-panel">
     <div class="modal-bar">
-      <div class="modal-title" id="looksTitle">搭配管理 <em>Look Manager</em></div>
+      <div class="modal-title" id="looksTitle">图录管理 <em>Look Manager</em></div>
       <div class="steps" aria-hidden="true"><b>预设只读 · 自定与 AI 可改名或移除</b></div>
-      <button class="modal-x" type="button" data-close aria-label="关闭搭配管理">×</button>
+      <button class="modal-x" type="button" data-close aria-label="关闭图录管理">×</button>
     </div>
     <div class="looks-body" id="looksList"></div>
     <div class="modal-foot">
@@ -723,11 +828,12 @@
       <div class="steps" aria-hidden="true"><b>偏好只写入本机 wardrobe.json</b></div>
       <button class="modal-x" type="button" data-close aria-label="关闭设置">×</button>
     </div>
-    <div class="set-body">
+    <nav class="modal-nav set-nav" id="setNav" aria-label="设置分区"></nav>
+    <div class="set-body" id="setBody">
       <section class="set-sec" id="setProfileSec">
         <div class="set-sec-head">
           <h3>个人档案 <em>Profile</em></h3>
-          <p>称呼、体型与常用尺码，全部选填、只保存在本机 wardrobe.json。用于入藏时对照尺码、行囊厚度微调，以及让衣橱顾问在搭配时参考身高与冷暖偏好；不计算 BMI，不做身材评分，也不设目标。</p>
+          <p>称呼、体型与常用尺码，全部选填、只保存在本机 wardrobe.json。<b>目前仅衣橱顾问在搭配时参考</b>身高、体型、冷暖偏好与风格自述（开启「顾问参考档案」后才会随提问发送）；入藏对照尺码与行囊微调尚未接入这些字段。不计算 BMI，不做身材评分，也不设目标。</p>
         </div>
         <div class="set-controls">
           <div class="set-fields profile-fields">
@@ -773,7 +879,7 @@
           </div>
         </div>
       </section>
-      <section class="set-sec">
+      <section class="set-sec" id="setClimateSec">
         <div class="set-sec-head">
           <h3>环境手记 <em>Climate</em></h3>
           <p>显示在「今日着装」顶部的天气与穿衣提示。开启自动获取后由 Open-Meteo 联网拉取，也可随时手动改写。</p>
@@ -797,17 +903,17 @@
           <p class="set-src" id="setWeatherSrc">—</p>
         </div>
       </section>
-      <section class="set-sec">
+      <section class="set-sec" id="setDefaultsSec">
         <div class="set-sec-head">
           <h3>入藏默认 <em>Intake Defaults</em></h3>
-          <p>存档室每次打开时预选的影调，以及展厅的默认排序。</p>
+          <p>入藏室每次打开时预选的影调，以及展厅的默认排序。</p>
         </div>
         <div class="set-controls">
           <div class="set-row"><span class="set-lbl">默认影调</span><div class="chips" id="setTones"></div></div>
           <div class="set-row"><span class="set-lbl">馆藏排序</span><div class="chips" id="setSorts"></div></div>
         </div>
       </section>
-      <section class="set-sec">
+      <section class="set-sec" id="setBudgetSec">
         <div class="set-sec-head">
           <h3>入藏预算 <em>Budget</em></h3>
           <p>按入藏时间（如 2026.12 这类年月）统计本月与本年已入藏的藏品价格；愿望清单、预算进度与缺口分析在「档案馆 → 入藏」。留空表示暂不设预算。</p>
@@ -820,10 +926,10 @@
           <p class="set-preview" id="setBudgetHint">—</p>
         </div>
       </section>
-      <section class="set-sec">
+      <section class="set-sec" id="setAiSec">
         <div class="set-sec-head">
           <h3>智能造型 <em>Intelligence</em></h3>
-          <p>接入任意 OpenAI 兼容的第三方接口，或使用 OpenCode Go 订阅。启用后「今日着装」会读取衣橱与天气给出搭配提案，存档室的 AI 编目与顶栏的「衣橱顾问」复用同一套配置；留空或关闭时使用内置离线推荐，顾问只做本地核查。</p>
+          <p>接入任意 OpenAI 兼容的第三方接口，或使用 OpenCode Go 订阅。启用后「今日着装」会读取衣橱与天气给出搭配提案，入藏室的 AI 编目与顶栏的「衣橱顾问」复用同一套配置；留空或关闭时使用内置离线推荐，顾问只做本地核查。</p>
         </div>
         <div class="set-controls">
           <div class="set-row">
@@ -864,6 +970,38 @@
           <p class="ai-key-note" id="setAiKeyHint">密钥只保存在本机 wardrobe.json，仅在请求时发送给你填写的接口，备份文件不含密钥。</p>
         </div>
       </section>
+      <section class="set-sec" id="setGenSec">
+        <div class="set-sec-head">
+          <h3>穿搭生图 <em>AI Styling Preview</em></h3>
+          <p>用衣橱里的真实成片生成穿着效果图。照片授权与「智能造型」完全独立且默认关闭；开启后每次生成仍会列出本次发送的衣物清单并等待确认。生成图缓存在本机数据目录，不上传至本项目服务器。</p>
+        </div>
+        <div class="set-controls">
+          <div class="set-row">
+            <span class="set-lbl">允许发送照片</span>
+            <div class="chips" id="setGenAllow" role="group" aria-label="是否允许 AI 生图发送衣物照片">
+              <button type="button" class="chip" data-genallow="on" aria-pressed="false">允许 <em>ON</em></button>
+              <button type="button" class="chip" data-genallow="off" aria-pressed="true">关闭 <em>OFF</em></button>
+            </div>
+          </div>
+          <div class="set-fields set-fields-ai">
+            <label class="fld fld-wide"><span>生图接口地址（留空沿用智能造型）</span><input id="setGenBase" type="text" placeholder="https://api.openai.com/v1" spellcheck="false" autocomplete="off"></label>
+            <label class="fld fld-wide"><span>生图模型 MODEL</span><input id="setGenModel" type="text" placeholder="如 gpt-image-1" spellcheck="false" autocomplete="off"></label>
+          </div>
+          <p class="set-preview" id="setGenHint">—</p>
+          <div class="set-row">
+            <span class="set-lbl">缓存图片</span>
+            <span class="set-preview" id="setGenCache">—</span>
+            <button type="button" class="btn-line" id="setGenClear">清空缓存</button>
+          </div>
+          <p class="ai-key-note">仅支持 OpenAI 兼容的 <code>/images/edits</code> 多图编辑接口。可用：OpenAI 官方（如 <code>gpt-image-1</code>），或自建 / 中转网关（需完整透传 multipart 多图编辑请求）。内置预设里的通义、智谱、Kimi、DeepSeek 等以对话为主，多数不提供该端点，可在这里另填独立接口地址。</p>
+          <ul class="gen-compat" id="setGenCompat" aria-label="生图接口兼容清单">
+            <li><b>已验证</b>OpenAI 官方 · <code>gpt-image-1</code>（/images/edits，multipart 多图）</li>
+            <li><b>可用</b>自建 / 中转网关 · 只要兼容 OpenAI 的 /images/edits 与 b64_json / url 返回</li>
+            <li><b>不支持</b>OpenAI 风格仅 /chat/completions 的服务商（通义 DashScope、智谱 GLM、Kimi、DeepSeek、Ollama / LM Studio 本地模型等）</li>
+          </ul>
+          <p class="ai-key-note">密钥与「智能造型」共用、仅存本机。生成的穿着图仅供搭配预览，可能与实物存在细节差异，以实物为准。重新抠图或调整图像后，同一套搭配的缓存 key 会失效并需要重新生成。</p>
+        </div>
+      </section>
       <section class="set-sec" id="setMemorySec">
         <div class="set-sec-head">
           <h3>AI 记忆 <em>Assistant Memory</em></h3>
@@ -881,7 +1019,7 @@
       <section class="set-sec" id="setCutoutSec">
         <div class="set-sec-head">
           <h3>抠图精度 <em>Cutout</em></h3>
-          <p>存档室默认用端侧 AI 模型分离背景（ISNet，完全离线、不上传照片）；模型缺失或损坏时会自动从安装资源修复，仍不可用则回退基础引擎并说明原因。下载高清模型（fp32，176 MB）后「端侧 AI」会优先使用它：实测比 int8 更快也更准；选了高清档但未安装时自动退回内置 int8。精细档会对原图与水平翻转图各推理一次取平均，边缘更干净、背景残留更少，耗时约 2 倍。标准档默认只跑一遍；若成片边界熵偏高（边缘不确定，例如挂杆/同色残留），会自动补一次翻转推理再精修，结果与精细档一致，仅对这类难图多花一遍时间。成片下方会给出「成片体检」分与提示，分数偏低时建议进入修边，用相似区擦除清掉同色残留。</p>
+          <p>入藏室默认用端侧 AI 模型分离背景（ISNet，完全离线、不上传照片）；模型缺失或损坏时会自动从安装资源修复，仍不可用则回退基础引擎并说明原因。下载高清模型（fp32，176 MB）后「端侧 AI」会优先使用它：实测比 int8 更快也更准；选了高清档但未安装时自动退回内置 int8。精细档会对原图与水平翻转图各推理一次取平均，边缘更干净、背景残留更少，耗时约 2 倍。标准档默认只跑一遍；若成片边界熵偏高（边缘不确定，例如挂杆/同色残留），会自动补一次翻转推理再精修，结果与精细档一致，仅对这类难图多花一遍时间。成片下方会给出「成片体检」分与提示，分数偏低时建议进入修边，用相似区擦除清掉同色残留。</p>
         </div>
         <div class="set-controls">
           <div class="set-row">
@@ -918,19 +1056,29 @@
                 <button type="button" class="btn-line" id="recutPause">暂停</button>
                 <button type="button" class="btn-line" id="recutStop">停止</button>
               </div>
-              <p class="recut-note" id="recutNote">逐件用原片按当前精度重抠并覆盖成片；覆盖前旧成片保留为 -auto.png 备份，可在存档室修边里「恢复自动」找回。单件失败会跳过，不中断队列。</p>
+              <p class="recut-note" id="recutNote">逐件用原片按当前精度重抠并覆盖成片；覆盖前旧成片保留为 -auto.png 备份，可在入藏室修边里「恢复自动」找回。单件失败会跳过，不中断队列。</p>
             </div>
           </div>
           <p class="set-preview" id="setCutoutHint">—</p>
           <p class="ai-key-note">ISNet-general-use © Xuebin Qin 等，Apache-2.0。模型仅用于本机推理，不上传照片。批量重抠会把每件藏品的原片交回本机引擎重新分离背景，不上传云端。</p>
         </div>
       </section>
-      <section class="set-sec">
+      <section class="set-sec" id="setDataSec">
         <div class="set-sec-head">
           <h3>数据与备份 <em>Data</em></h3>
           <p>照片与档案只保存在这台电脑。<b>完整归档</b>把 wardrobe.json 与 media/ 里的全部照片打成一个 zip（不含 AI 密钥），换电脑或重装后可一次性恢复；<b>每日备份</b>是一份轻量的 wardrobe.json 副本，<b>不含照片</b>（只管档案与设置），用来自动回滚误改。恢复任何数据前都会先为当前状态留一份安全备份。</p>
         </div>
         <div class="set-controls">
+          <div class="sample-box" id="setSampleBox" hidden>
+            <div class="sample-txt">
+              <b>示例衣橱 · SAMPLE WARDROBE</b>
+              <p id="setSampleNote"></p>
+            </div>
+            <div class="sample-acts" id="setSampleActs">
+              <button type="button" class="btn-line" id="setSampleClear" title="只移除首启预置的示例藏品，不影响你自己录入的藏品">清空示例衣橱，从空白开始</button>
+            </div>
+            <div class="import-arm sample-arm" id="sampleArm" role="status" hidden></div>
+          </div>
           <span class="set-lbl">数据目录 / DATA FOLDER</span>
           <code class="set-dir" id="setDataDir">—</code>
           <p class="set-counts" id="setDataCounts">—</p>
@@ -995,9 +1143,13 @@
             <div><dt><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>Enter</kbd></dt><dd>保存图录小记 · 顾问提问发送</dd></div>
             <div><dt><kbd>Tab</kbd></dt><dd>弹窗内循环焦点，不跑出当前弹窗</dd></div>
           </dl>
+          <div class="keys-replay">
+            <button type="button" class="btn-line" id="setReplayGuide">重新查看新手引导 ↻</button>
+            <span class="keys-replay-note">首启的引导条只看一次；点这里让它回到首页，指向问衣橱、行囊与扫码传图。</span>
+          </div>
         </div>
       </section>
-      <section class="set-sec set-about">
+      <section class="set-sec set-about" id="setAboutSec">
         <div class="set-sec-head">
           <h3>关于 <em>Colophon</em></h3>
         </div>
@@ -1046,6 +1198,24 @@
     </div>
     <div class="arch-tabs" id="archTabs" role="tablist" aria-label="档案馆分区"></div>
     <div class="arch-body" id="archBody" role="tabpanel"></div>
+  </div>
+</div>
+
+<!-- ============ CSV IMPORT MODAL · CSV 导入草稿藏品（A-15） ============ -->
+<div class="modal" id="csvModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="csvTitle">
+  <div class="modal-panel csv-panel">
+    <div class="modal-bar">
+      <div class="modal-title" id="csvTitle">CSV 导入 <em>Draft Intake</em></div>
+      <button class="modal-x" type="button" data-close aria-label="关闭 CSV 导入">×</button>
+    </div>
+    <div class="modal-body csv-body" id="csvBody"></div>
+    <div class="modal-foot">
+      <div class="left" id="csvFootLeft"></div>
+      <div class="right">
+        <button type="button" class="btn-line" data-close>取消</button>
+        <button type="button" class="btn-ink" id="csvConfirm" disabled>导入为草稿</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -1143,9 +1313,17 @@
       <div class="journal-head">
         <div>
           <h3>穿过什么，<span class="mark">一目了然</span>。</h3>
-          <p>每一天穿过的单品都记在这里。可补记、改日期、增删单品，统计会同步更新。</p>
+          <p>每一天穿过的单品都记在这里，按月份折叠；点某一行即可编辑。可补记、改日期、增删单品，统计会同步更新。</p>
         </div>
-        <button type="button" class="btn-line" id="journalAdd">＋ 补记一天</button>
+        <div class="journal-tools">
+          <label class="journal-jump-wrap" for="journalJump">
+            <span>跳到月份</span>
+            <select id="journalJump" class="journal-jump" aria-label="跳到月份"></select>
+          </label>
+          <button type="button" class="btn-line" id="journalToggleAll">展开全部</button>
+          <button type="button" class="btn-line" id="journalAdd">＋ 补记一天</button>
+          <button type="button" class="btn-line" id="journalToCal" title="到档案馆的编年日历，按月看每一天穿过什么">编年日历 ↗</button>
+        </div>
       </div>
       <div class="journal-list" id="journalList"></div>
     </div>
@@ -1217,13 +1395,13 @@
   </div>
 </div>
 
-<!-- ============ LOOKBOOK MODAL · 造型集（v0.9.0） ============ -->
+<!-- ============ LOOKBOOK MODAL · 图录（v0.9.0） ============ -->
 <div class="modal" id="lookbookModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="lookbookTitle">
   <div class="modal-panel lookbook-panel">
     <div class="modal-bar">
-      <div class="modal-title" id="lookbookTitle">造型集 <em>Lookbook</em></div>
+      <div class="modal-title" id="lookbookTitle">图录 <em>Lookbook</em></div>
       <div class="steps" aria-hidden="true"><b id="lookbookCount">—</b></div>
-      <button class="modal-x" type="button" data-close aria-label="关闭造型集">×</button>
+      <button class="modal-x" type="button" data-close aria-label="关闭图录">×</button>
     </div>
     <div class="lookbook-body">
       <div class="lb-bar">
@@ -1295,6 +1473,7 @@
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<input type="file" id="draftPhotoFile" accept="image/*" hidden>
 
 <div class="fatal" id="fatal" role="alert">
   <div>

@@ -145,35 +145,57 @@ function renderArchOverview() {
     <div class="arch-export">
       <div class="arch-h">清单导出 <em>Take it with you</em></div>
       <div class="arch-export-row">
-        <p>把馆藏导出为 CSV 表格（Excel 可直接打开），或生成 A4 打印清单用于盘点、投保与转卖。CSV 列含编号、名称、品牌、材质、价格、入藏年月、洗护状态、穿着次数与单次成本。</p>
+        <p>把馆藏导出为 CSV 表格（Excel 可直接打开），或生成 A4 打印清单用于盘点、投保与转卖。也可以用「导入 CSV 为草稿」把旧表格里的衣物先搬进来：先落成无图草稿，再逐件补图、自动抠图后转正。</p>
         <div class="arch-export-acts">
           <label class="arch-check"><input type="checkbox" id="archIncludeOut" ${archState.includeOut ? 'checked' : ''}> 含已出藏（${outCount} 件）</label>
           <button type="button" class="btn-line" data-arch-export="csv">导出清单 CSV</button>
           <button type="button" class="btn-line" data-arch-export="print">查看打印清单</button>
+          <button type="button" class="btn-line" data-arch-export="import-csv" title="把 CSV 清单导入为草稿藏品（无图），再逐件补图">导入 CSV 为草稿</button>
+          <input type="file" id="archCsvFile" accept=".csv,text/csv" hidden>
         </div>
       </div>
     </div>`;
 }
 // v0.8 P2-2：衣橱健康度四张指标卡（数据来自 health.js 的 wardrobeHealth；口径只算在藏）
-function healthCardHtml(label, en, pct, advice, note) {
+// 审计第三批（A-08）：有可下钻的藏品时，卡片变成按钮——点击关闭档案馆并跳到带筛选的展墙
+function healthCardHtml(label, en, pct, advice, note, act) {
   const p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
-  return `<div class="hcard">
-    <div class="hcard-top"><span class="hcard-lbl">${esc(label)} <em>${esc(en)}</em></span><b class="hcard-val">${p}<small>%</small></b></div>
+  const inner = `<div class="hcard-top"><span class="hcard-lbl">${esc(label)} <em>${esc(en)}</em></span><b class="hcard-val">${p}<small>%</small></b></div>
     <span class="hcard-bar" aria-hidden="true"><i style="width:${p}%"></i></span>
     ${note ? `<span class="hcard-note">${esc(note)}</span>` : ''}
-    <p class="hcard-adv">${esc(advice)}</p>
-  </div>`;
+    <p class="hcard-adv">${esc(advice)}</p>`;
+  if (act && act.quick) {
+    return `<button type="button" class="hcard hcard-act" data-health-quick="${esc(act.quick)}" title="${esc(act.title || '点击在展墙上查看')}">${inner}<span class="hcard-go">${esc(act.hint || '查看 →')}<i aria-hidden="true">→</i></span></button>`;
+  }
+  return `<div class="hcard">${inner}</div>`;
 }
 function healthCardsHtml(h) {
   if (!h || !h.total) {
     return healthCardHtml('衣橱健康度', 'Wardrobe Health', 0, '暂无在藏藏品，入藏第一件后这里会开始记录利用率、闲置率、重复度与洗护及时率。', '');
   }
   return [
-    healthCardHtml('衣橱利用率', 'Utilisation', h.util.pct, h.util.advice, `近 90 天穿过 ${h.util.recent} / ${h.total} 件`),
-    healthCardHtml('闲置率', 'Idle', h.idle.pct, h.idle.advice, `${h.idle.count} 件超 90 天未穿 · 不含${seasonalRoomName()}`),
-    healthCardHtml('重复度', 'Overlap', h.dup.pct, h.dup.advice, `${h.dup.count} 件落在同类别同色系 3 件以上的组里`),
-    healthCardHtml('洗护及时率', 'Care on time', h.care.pct, h.care.advice, `${h.care.delayed} 件待洗超 7 天或逾期未取`)
+    healthCardHtml('衣橱利用率', 'Utilisation', h.util.pct, h.util.advice, `近 90 天穿过 ${h.util.recent} / ${h.total} 件`,
+      h.util.count ? { quick: 'stale', hint: `查看近 90 天未穿的 ${h.util.count} 件`, title: '在展墙上只看近 90 天未穿过的藏品' } : null),
+    healthCardHtml('闲置率', 'Idle', h.idle.pct, h.idle.advice, `${h.idle.count} 件超 90 天未穿 · 不含${seasonalRoomName()}`,
+      h.idle.count ? { quick: 'idle', hint: `查看这 ${h.idle.count} 件闲置`, title: '在展墙上只看闲置超 90 天的藏品' } : null),
+    healthCardHtml('重复度', 'Overlap', h.dup.pct, h.dup.advice, `${h.dup.count} 件落在同类别同色系 3 件以上的组里`,
+      h.dup.count ? { quick: 'dup', hint: `查看这 ${h.dup.count} 件重复组`, title: '在展墙上只看重复组里的藏品' } : null),
+    healthCardHtml('洗护及时率', 'Care on time', h.care.pct, h.care.advice, `${h.care.delayed} 件待洗超 7 天或逾期未取`,
+      h.care.delayed ? { quick: 'care', hint: `查看这 ${h.care.delayed} 件洗护拖延`, title: '在展墙上只看洗护拖延的藏品' } : null)
   ].join('');
+}
+// 从健康度卡片跳到展墙：关闭档案馆 → 写入快速筛选 → 滚到馆藏
+function jumpToHealthQuick(kind) {
+  if (!QUICK_LABELS[kind]) return;
+  closeModal(archModal);
+  state.cat = CAT_FULL; state.room = ROOM_FULL; state.q = ''; state.quick = kind;
+  if (searchEl) searchEl.value = '';
+  if (clearSearchEl) clearSearchEl.hidden = true;
+  if (typeof exitBatchMode === 'function') exitBatchMode();
+  renderRail(); renderWall();
+  renderLabel(getItem(state.selected));
+  scrollToCollection();
+  toast(`已跳到展墙 · 只看「<b>${esc(QUICK_LABELS[kind])}</b>」的藏品 <span class="toast-hint">· 左侧「清除筛选」可还原</span>`);
 }
 function bestValue(list) {
   const cand = list.filter(i => i.wears > 0 && Number(i.price) > 0).map(i => ({ i, cpw: costPerWearOf(i) })).filter(x => x.cpw != null);
@@ -504,7 +526,7 @@ function renderArchIntake() {
     </section>
     <section class="wish-sec">
       <div class="arch-h">愿望清单 <em>Wishlist</em></div>
-      <p class="flow-hint">记下想买而尚未入藏的单品与预算；买下后点「买下 · 转入藏」会把名称、品牌、类别与价格带入存档室，入藏成功后自动从清单移出。缺口分析只按现有类别与颜色名做本地规则，不调用 AI。</p>
+      <p class="flow-hint">记下想买而尚未入藏的单品与预算；买下后点「买下 · 转入藏」会把名称、品牌、类别与价格带入入藏室，入藏成功后自动从清单移出。缺口分析只按现有类别与颜色名做本地规则，不调用 AI。</p>
       <form class="wish-form" id="wishForm" autocomplete="off">
         <div class="fld-row">
           <label class="fld"><span>想买的单品 NAME *</span><input id="wishName" type="text" maxlength="18" placeholder="如：黑色羊毛围巾" spellcheck="false"></label>
@@ -577,6 +599,9 @@ archTabsEl.addEventListener('keydown', e => {
   if (el) el.focus();
 });
 archBodyEl.addEventListener('click', e => {
+  // 审计第三批（A-08）：健康度卡片下钻到带筛选的展墙
+  const hq = e.target.closest('[data-health-quick]');
+  if (hq) { jumpToHealthQuick(hq.dataset.healthQuick); return; }
   const day = e.target.closest('[data-cal-day]');
   if (day && !day.disabled) {
     const date = day.dataset.calDay;
@@ -615,12 +640,23 @@ archBodyEl.addEventListener('click', e => {
   }
   const wd = e.target.closest('[data-wish-del]');
   if (wd) {
-    const w = (db.wishlist || []).find(x => x.id === wd.dataset.wishDel);
-    if (!w) return;
-    db.wishlist = db.wishlist.filter(x => x.id !== w.id);
+    const list = db.wishlist || [];
+    const wi = list.findIndex(x => x.id === wd.dataset.wishDel);
+    if (wi < 0) return;
+    const w = list[wi];
+    db.wishlist = list.filter(x => x.id !== w.id);
     saveDb();
     renderArchive();
-    toast(`已从愿望清单移除 · <b>${esc(w.name)}</b>`);
+    toast(`已从愿望清单移除 · <b>${esc(w.name)}</b> <button type="button" class="toast-undo" id="toastUndoWish" aria-label="撤销移除，恢复这条愿望">撤销</button>`, 6000);
+    const undo = $('#toastUndoWish');
+    if (undo) undo.addEventListener('click', () => {
+      if (!Array.isArray(db.wishlist)) db.wishlist = [];
+      if (db.wishlist.some(x => x.id === w.id)) return;
+      db.wishlist.splice(Math.min(wi, db.wishlist.length), 0, w);
+      saveDb();
+      renderArchive();
+      toast(`已撤销 · <b>${esc(w.name)}</b> 已回到愿望清单`);
+    });
     return;
   }
   const wb = e.target.closest('[data-wish-buy]');

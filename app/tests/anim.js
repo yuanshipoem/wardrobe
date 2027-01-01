@@ -251,10 +251,11 @@ const { open } = require('./harness');
         })
       };
     });
-    check('⑤ 「更多」菜单：外框 menuPanelIn 180ms，4 项 menuItemIn 180ms 延迟 0 / 20 / 40 / 60ms',
-      menu.open && menu.boxAnim === 'menuPanelIn' && menu.boxDur === '0.18s' && menu.items.length === 4 &&
+    // 审计第二批 A-07：更多菜单新增「外观」，共 5 项，末项延迟 80ms
+    check('⑤ 「更多」菜单：外框 menuPanelIn 180ms，5 项 menuItemIn 180ms 延迟 0 / 20 / 40 / 60 / 80ms',
+      menu.open && menu.boxAnim === 'menuPanelIn' && menu.boxDur === '0.18s' && menu.items.length === 5 &&
       menu.items.every(it => it.name === 'menuItemIn' && it.dur === '0.18s') &&
-      menu.items.map(it => it.delay).join('|') === '0s|0.02s|0.04s|0.06s', menu);
+      menu.items.map(it => it.delay).join('|') === '0s|0.02s|0.04s|0.06s|0.08s', menu);
     await page.keyboard.press('Escape');
     await page.waitForTimeout(120);
 

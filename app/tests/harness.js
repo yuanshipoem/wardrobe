@@ -115,4 +115,21 @@ async function clickTool(page, sel) {
   await page.waitForTimeout(160);
 }
 
-module.exports = { open, clickTool, URL, ROOT, PORT };
+/**
+ * UXA P2（U-05）起，hero 的「本周计划 / 穿着志 / 图录 / 图录管理 / 自定搭配 / 分享卡」
+ * 与馆藏工具的「排序方向 / 批量选择 / 放映」收进弹出菜单（#heroMoreBtn / #colMoreBtn）。
+ * 真实用户先点开菜单再点条目；测试沿用同一路径，目标已可见时直接点击。
+ */
+async function clickInMenu(page, menuBtn, sel) {
+  const target = page.locator(sel).first();
+  if (!(await target.isVisible().catch(() => false))) {
+    await page.locator(menuBtn).click();
+    await page.waitForTimeout(160);
+  }
+  await target.click();
+  await page.waitForTimeout(160);
+}
+const clickHero = (page, sel) => clickInMenu(page, '#heroMoreBtn', sel);
+const clickCol = (page, sel) => clickInMenu(page, '#colMoreBtn', sel);
+
+module.exports = { open, clickTool, clickInMenu, clickHero, clickCol, URL, ROOT, PORT };

@@ -116,7 +116,8 @@ const FILTERS = {
 };
 const FX_ORDER = ['none', 'warm', 'cool', 'mono'];
 const TONE_BY_BG = { '#F2EEE4': 'paper', '#D9DEE2': 'blue', '#E7DBC1': 'butter', '#E5D2CA': 'blush' };
-const SORT_LABEL = { curated: '策展顺序 ↓', wears: '按穿着排序 ↓', price: '按价格排序 ↓' };
+// 审计第三批（A-08）：基础名称不含箭头，方向由 sortLabel() 按 state.sortDir 拼接
+const SORT_LABEL = { curated: '策展顺序', wears: '按穿着排序', price: '按价格排序' };
 const SORT_ORDER = ['curated', 'wears', 'price'];
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 const MAX_UPLOAD = 40 * 1024 * 1024;

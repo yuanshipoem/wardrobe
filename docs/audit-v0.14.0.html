@@ -1,0 +1,1035 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>衣橱 · MAISON WARDROBE — 功能与顺手度审计报告（v0.14.0）</title>
+<style>
+/* ============ 字体：沿用随包离线字体，失败时退回系统衬线 / 无衬线 ============ */
+@font-face{font-family:'Noto Serif SC';font-style:normal;font-weight:300;font-display:swap;src:url('../app/fonts/noto-serif-sc-chinese-simplified-300-normal.woff2') format('woff2');}
+@font-face{font-family:'Noto Serif SC';font-style:normal;font-weight:400;font-display:swap;src:url('../app/fonts/noto-serif-sc-chinese-simplified-400-normal.woff2') format('woff2');}
+@font-face{font-family:'Noto Serif SC';font-style:normal;font-weight:600;font-display:swap;src:url('../app/fonts/noto-serif-sc-chinese-simplified-600-normal.woff2') format('woff2');}
+@font-face{font-family:'Noto Sans SC';font-style:normal;font-weight:500;font-display:swap;src:url('../app/fonts/noto-sans-sc-chinese-simplified-500-normal.woff2') format('woff2');}
+@font-face{font-family:'Archivo';font-style:normal;font-weight:100 900;font-display:swap;src:url('../app/fonts/archivo-latin-wght-normal.woff2') format('woff2');}
+@font-face{font-family:'Cormorant Garamond';font-style:italic;font-weight:400;font-display:swap;src:url('../app/fonts/cormorant-garamond-latin-400-italic.woff2') format('woff2');}
+
+/* ============ 设计令牌 ============ */
+:root{
+  --paper:#F2EFE8;
+  --paper-2:#E8E3D8;
+  --card:#FAF8F3;
+  --ink:#17140F;
+  --ink-2:#4F483E;
+  --ink-3:#7A7264;
+  --rule:#D3CBBB;
+  --rule-2:#B9AF9C;
+  --red:#9B2A21;
+  --red-bg:#F4E5E1;
+  --amber:#875716;
+  --amber-bg:#F3E8D4;
+  --green:#2E5946;
+  --green-bg:#E2EBE4;
+  --blue:#2B4A65;
+  --blue-bg:#E2E9EF;
+  --bronze:#8B693E;
+  --serif:'Noto Serif SC','Songti SC','Source Han Serif SC','STSong',serif;
+  --sans:'Noto Sans SC','PingFang SC','Microsoft YaHei','Hiragino Sans GB',sans-serif;
+  --mono:'Archivo','Cascadia Mono','Consolas','SFMono-Regular',monospace;
+  --edit:'Cormorant Garamond',Georgia,serif;
+  --maxw:1140px;
+  --gut:clamp(18px,4vw,56px);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important;animation:none!important}}
+body{
+  margin:0;background:var(--paper);color:var(--ink);
+  font-family:var(--sans);font-size:15px;line-height:1.78;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+  background-image:radial-gradient(rgba(23,20,15,.028) 1px,transparent 1px);
+  background-size:5px 5px;
+}
+::selection{background:var(--ink);color:var(--paper)}
+a{color:inherit;text-decoration:none}
+em{font-style:normal}
+.wrap{max-width:var(--maxw);margin:0 auto;padding-inline:var(--gut)}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.edit{font-family:var(--edit);font-style:italic;font-weight:400;letter-spacing:.02em}
+.kicker{font-family:var(--mono);font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:var(--ink-3);margin:0 0 10px;display:flex;align-items:center;gap:10px}
+.kicker::after{content:"";height:1px;flex:1;background:var(--rule)}
+
+/* ============ 报头 ============ */
+.mast{border-bottom:3px double var(--ink);padding:22px 0 16px;background:var(--paper)}
+.mast-in{max-width:var(--maxw);margin:0 auto;padding-inline:var(--gut);display:flex;justify-content:space-between;gap:24px;align-items:flex-end;flex-wrap:wrap}
+.brand b{display:block;font-family:var(--serif);font-weight:600;font-size:21px;letter-spacing:.06em}
+.brand span{display:block;margin-top:4px;font-family:var(--mono);font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--ink-3)}
+.mast dl{display:flex;gap:clamp(14px,2.4vw,34px);margin:0;flex-wrap:wrap}
+.mast dt{font-size:10.5px;letter-spacing:.14em;color:var(--ink-3);font-family:var(--mono);text-transform:uppercase}
+.mast dd{margin:2px 0 0;font-size:12.5px;color:var(--ink-2)}
+
+/* ============ 粘性目录 ============ */
+.toc{position:sticky;top:0;z-index:20;background:rgba(242,239,232,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--rule)}
+.toc-in{max-width:var(--maxw);margin:0 auto;padding:0 var(--gut);display:flex;gap:clamp(14px,3vw,34px);overflow-x:auto;scrollbar-width:none}
+.toc-in::-webkit-scrollbar{display:none}
+.toc a{flex:none;padding:13px 0 11px;font-size:12px;letter-spacing:.12em;color:var(--ink-2);border-bottom:2px solid transparent;transition:color .15s,border-color .15s}
+.toc a:hover,.toc a:focus-visible{color:var(--ink);border-color:var(--ink)}
+.toc a b{font-family:var(--mono);font-weight:500;font-size:10.5px;color:var(--ink-3);margin-right:6px}
+
+section{scroll-margin-top:64px}
+.sec{padding:clamp(46px,6vw,84px) 0 0}
+
+/* ============ 总评 ============ */
+.hero{padding-top:clamp(36px,5vw,64px);display:grid;grid-template-columns:1.2fr .8fr;gap:clamp(26px,3.4vw,50px);align-items:start}
+.hero h1{font-family:var(--serif);font-weight:400;font-size:clamp(36px,4.5vw,59px);line-height:1.17;letter-spacing:.02em;margin:0 0 24px}
+.hero h1 em{color:var(--red);font-weight:400}
+.hero .lede{font-size:16px;line-height:1.95;color:var(--ink-2);max-width:36em;margin:0 0 22px}
+.hero .sig{display:flex;gap:26px;flex-wrap:wrap;font-size:12px;color:var(--ink-3);border-top:1px solid var(--rule);padding-top:14px;max-width:36em}
+.hero .sig b{display:block;font-family:var(--mono);font-size:21px;font-weight:500;color:var(--ink);letter-spacing:-.01em}
+.hero .sig i{font-style:normal;font-size:11px;letter-spacing:.08em}
+
+.score{position:relative;background:var(--card);border:1px solid var(--ink);padding:26px 28px 22px;box-shadow:7px 7px 0 var(--paper-2)}
+.score .tag-row{display:flex;justify-content:space-between;align-items:baseline}
+.score .big{font-family:var(--serif);font-weight:600;font-size:clamp(84px,8.8vw,124px);line-height:.95;letter-spacing:-.03em;margin:8px 0 2px;display:flex;align-items:baseline;gap:8px;flex-wrap:nowrap;white-space:nowrap}
+.score .big small{font-family:var(--mono);font-size:16px;font-weight:500;color:var(--ink-3);letter-spacing:0;white-space:nowrap;flex:none}
+.score .grade{display:inline-flex;align-items:center;gap:9px;font-size:13px;letter-spacing:.06em;margin:6px 0 18px}
+.score .grade b{font-family:var(--mono);background:var(--ink);color:var(--paper);padding:3px 9px;font-size:12.5px;letter-spacing:.06em}
+.ruler{position:relative;height:30px;border-top:1px solid var(--rule-2);margin:6px 0 6px;background:
+  repeating-linear-gradient(90deg,var(--rule-2) 0 1px,transparent 1px 10%) top/100% 9px no-repeat,
+  repeating-linear-gradient(90deg,var(--rule-2) 0 1px,transparent 1px 2%) top/100% 5px no-repeat}
+.ruler .fill{position:absolute;left:0;top:-1px;height:3px;width:80.5%;background:var(--red)}
+.ruler .pin{position:absolute;left:80.5%;top:-8px;width:1px;height:22px;background:var(--red)}
+.ruler .scale{position:absolute;left:0;right:0;top:12px;display:flex;justify-content:space-between;font-family:var(--mono);font-size:10px;color:var(--ink-3)}
+.score .foot{border-top:1px solid var(--rule);margin-top:12px;padding-top:11px;font-size:11.5px;color:var(--ink-3);line-height:1.7;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.seal{position:absolute;right:-22px;top:-30px;width:108px;height:108px;border-radius:50%;border:2px solid var(--red);color:var(--red);display:grid;place-items:center;text-align:center;transform:rotate(9deg);opacity:.86;mix-blend-mode:multiply;font-family:var(--serif);pointer-events:none}
+.seal::before{content:"";position:absolute;inset:5px;border-radius:50%;border:1px solid var(--red)}
+.seal b{display:block;font-size:20px;letter-spacing:.16em;line-height:1.15;font-weight:600}
+.seal span{display:block;font-family:var(--mono);font-size:8.5px;letter-spacing:.14em;margin-top:4px}
+
+/* ============ 四条结论 ============ */
+.takes{display:grid;grid-template-columns:repeat(4,1fr);gap:0;border-top:1px solid var(--ink);border-bottom:1px solid var(--ink);margin-top:clamp(36px,5vw,60px)}
+.take{padding:22px 22px 24px;border-right:1px solid var(--rule)}
+.take:last-child{border-right:0}
+.take .k{font-family:var(--mono);font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--ink-3);display:block;margin-bottom:10px}
+.take h3{font-family:var(--serif);font-weight:600;font-size:19px;line-height:1.35;margin:0 0 9px;letter-spacing:.02em}
+.take p{margin:0;font-size:13px;line-height:1.8;color:var(--ink-2)}
+.take.t-red h3{color:var(--red)}
+.take.t-green h3{color:var(--green)}
+
+/* ============ 通用节标题 ============ */
+.sec-head{display:flex;align-items:baseline;justify-content:space-between;gap:20px;border-bottom:1px solid var(--ink);padding-bottom:12px;margin-bottom:26px;flex-wrap:wrap}
+.sec-head h2{font-family:var(--serif);font-weight:600;font-size:clamp(25px,3vw,34px);letter-spacing:.03em;margin:0}
+.sec-head h2 em{font-family:var(--edit);color:var(--ink-3);font-size:.62em;margin-left:12px;letter-spacing:.04em}
+.sec-head p{margin:0;font-size:12.5px;color:var(--ink-3);max-width:34em}
+
+/* ============ 评分表 ============ */
+.sc{border-top:1px solid var(--rule)}
+.sc-row{display:grid;grid-template-columns:minmax(150px,1.05fr) 54px minmax(160px,1.5fr) 62px minmax(200px,2fr);gap:16px;align-items:center;padding:15px 4px;border-bottom:1px solid var(--rule)}
+.sc-row.head{padding:9px 4px;font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;color:var(--ink-3);text-transform:uppercase}
+.sc-d{font-family:var(--serif);font-weight:600;font-size:16.5px;letter-spacing:.02em}
+.sc-d small{display:block;font-family:var(--mono);font-weight:400;font-size:10px;letter-spacing:.12em;color:var(--ink-3);margin-top:2px;text-transform:uppercase}
+.sc-w,.sc-s{font-family:var(--mono);font-size:13px;font-variant-numeric:tabular-nums}
+.sc-s{font-size:19px;font-weight:500;text-align:right}
+.sc-s.low{color:var(--red)}
+.sc-s.mid{color:var(--amber)}
+.bar{position:relative;height:12px;border-bottom:1px solid var(--rule-2);
+  background:repeating-linear-gradient(90deg,var(--rule) 0 1px,transparent 1px 10%)}
+.bar i{position:absolute;left:0;bottom:0;height:7px;background:var(--ink)}
+.bar.low i{background:var(--red)}
+.bar.mid i{background:var(--amber)}
+.sc-n{font-size:12.5px;color:var(--ink-2);line-height:1.65}
+.sc-note{margin-top:18px;font-size:13px;color:var(--ink-2);line-height:1.85;max-width:54em}
+.sc-note b{color:var(--ink)}
+
+/* ============ 功能矩阵 ============ */
+.mx-group{margin-top:34px}
+.mx-group:first-of-type{margin-top:6px}
+.mx-h{display:flex;align-items:baseline;gap:14px;margin:0 0 10px}
+.mx-h h3{font-family:var(--serif);font-weight:600;font-size:19px;margin:0;letter-spacing:.03em}
+.mx-h span{font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;color:var(--ink-3);text-transform:uppercase}
+.mx{width:100%;border-collapse:collapse}
+.mx th{font-family:var(--mono);font-weight:400;font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3);text-align:left;padding:8px 10px 8px 0;border-bottom:1px solid var(--ink)}
+.mx td{padding:13px 14px 13px 0;border-bottom:1px solid var(--rule);vertical-align:top;font-size:13px;line-height:1.72;color:var(--ink-2)}
+.mx td.m-name{width:19%;color:var(--ink)}
+.mx td.m-name b{font-family:var(--serif);font-weight:600;font-size:15px;display:block;letter-spacing:.02em;line-height:1.4}
+.mx td.m-name span{font-family:var(--mono);font-size:10px;letter-spacing:.1em;color:var(--ink-3);display:block;margin-top:3px}
+.mx td.m-st{width:94px;white-space:nowrap}
+.mx td.m-do{width:39%}
+.mx td.m-gap{width:auto}
+.mx td.m-gap.has-gap{border-left:2px solid var(--amber);padding-left:12px}
+.st{display:inline-flex;align-items:center;gap:6px;font-size:12px;letter-spacing:.04em;white-space:nowrap}
+.st i{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}
+.st.ok{color:var(--green)} .st.ok i{background:var(--green)}
+.st.warn{color:var(--amber)} .st.warn i{background:transparent;border:1.5px solid var(--amber);box-sizing:border-box;background:linear-gradient(90deg,var(--amber) 50%,transparent 50%)}
+.st.na{color:var(--ink-3)} .st.na i{background:transparent;border:1.5px solid var(--ink-3);box-sizing:border-box}
+.legend{display:flex;gap:22px;flex-wrap:wrap;font-size:12px;color:var(--ink-3);margin:0 0 4px}
+.arena{display:flex;gap:26px;flex-wrap:wrap;margin-bottom:6px}
+.arena b{font-family:var(--mono);font-size:22px;font-weight:500;color:var(--ink);margin-right:5px}
+
+/* ============ 检验发现 ============ */
+.find{display:grid;grid-template-columns:96px 1fr;gap:0 22px;padding:24px 0 26px;border-top:1px solid var(--rule);position:relative}
+.find:first-of-type{border-top:1px solid var(--ink)}
+.find .rail{display:flex;flex-direction:column;align-items:flex-start;gap:12px}
+.find .code{font-family:var(--mono);font-size:12.5px;letter-spacing:.1em;color:var(--ink-3)}
+.stamp{display:inline-flex;align-items:center;justify-content:center;min-width:54px;padding:3px 9px;border:2px solid currentColor;font-family:var(--mono);font-weight:600;font-size:12px;letter-spacing:.1em;transform:rotate(-3deg);border-radius:2px}
+.stamp.p1{color:var(--red);background:var(--red-bg)}
+.stamp.p2{color:var(--amber);background:var(--amber-bg)}
+.stamp.ok{color:var(--green);background:var(--green-bg)}
+.find h3{font-family:var(--serif);font-weight:600;font-size:20px;line-height:1.42;letter-spacing:.02em;margin:0 0 9px}
+.find .loc{font-family:var(--mono);font-size:11.5px;color:var(--ink-3);letter-spacing:.02em;margin:0 0 12px;word-break:break-word}
+.find .loc b{color:var(--blue);font-weight:500}
+.find p{margin:0 0 10px;font-size:13.5px;line-height:1.85;color:var(--ink-2);max-width:58em}
+.ev{position:relative;margin:12px 0 13px;padding:11px 14px 11px 16px;background:var(--blue-bg);border-left:2px solid var(--blue);font-size:12.5px;line-height:1.75;color:var(--ink-2);max-width:58em}
+.ev b{font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--blue);display:block;margin-bottom:3px;font-weight:600}
+.ev code,.loc code,.inline-code{font-family:var(--mono);font-size:12px;background:rgba(23,20,15,.055);padding:1px 5px;border-radius:2px}
+.sug{font-size:13.5px;line-height:1.8;color:var(--ink);max-width:58em;margin:0}
+.sug b{font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;color:var(--red);margin-right:8px;text-transform:uppercase;font-weight:600}
+.p2 .sug b{color:var(--amber)}
+
+/* ============ 做得好的 ============ */
+.passes{display:grid;grid-template-columns:1fr 1fr;gap:0 44px;border-top:1px solid var(--ink)}
+.pass{display:grid;grid-template-columns:30px 1fr;gap:12px;padding:18px 0 19px;border-bottom:1px solid var(--rule)}
+.pass .tick{width:22px;height:22px;border:1.5px solid var(--green);color:var(--green);display:grid;place-items:center;font-size:12px;font-family:var(--mono);margin-top:2px}
+.pass h4{font-family:var(--serif);font-weight:600;font-size:16px;line-height:1.4;margin:0 0 5px;letter-spacing:.02em}
+.pass p{margin:0;font-size:13px;line-height:1.78;color:var(--ink-2)}
+
+/* ============ 路线图 ============ */
+.road{display:grid;grid-template-columns:repeat(3,1fr);gap:22px}
+.leg{background:var(--card);border:1px solid var(--rule);border-top:3px solid var(--ink);padding:20px 20px 22px;display:flex;flex-direction:column}
+.leg:nth-child(1){border-top-color:var(--red)}
+.leg:nth-child(2){border-top-color:var(--amber)}
+.leg:nth-child(3){border-top-color:var(--green)}
+.leg .when{font-family:var(--mono);font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--ink-3)}
+.leg h3{font-family:var(--serif);font-weight:600;font-size:20px;margin:6px 0 3px;letter-spacing:.02em}
+.leg .cost{font-size:12px;color:var(--ink-3);margin-bottom:14px}
+.leg ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.leg li{font-size:13px;line-height:1.68;color:var(--ink-2);display:grid;grid-template-columns:46px 1fr;gap:9px}
+.leg li b{font-family:var(--mono);font-size:11px;font-weight:500;letter-spacing:.04em;color:var(--ink);padding-top:2px}
+.leg li span b{display:inline;padding:0;font-family:inherit;font-weight:600;color:var(--ink)}
+
+/* ============ 方法 ============ */
+.method{display:grid;grid-template-columns:1.05fr .95fr;gap:clamp(24px,4vw,56px)}
+.method h3{font-family:var(--serif);font-weight:600;font-size:18px;margin:22px 0 8px;letter-spacing:.02em}
+.method h3:first-child{margin-top:0}
+.method p{font-size:13.5px;line-height:1.86;color:var(--ink-2);margin:0 0 10px;max-width:40em}
+.method ul{margin:6px 0 0;padding:0;list-style:none}
+.method li{font-size:13px;line-height:1.8;color:var(--ink-2);padding-left:16px;position:relative}
+.method li::before{content:"—";position:absolute;left:0;color:var(--ink-3)}
+.factbox{border:1px solid var(--rule);background:var(--card);padding:6px 20px 14px}
+.factbox dl{margin:0}
+.factbox div{display:grid;grid-template-columns:104px 1fr;gap:12px;padding:9px 0;border-bottom:1px solid var(--rule);font-size:12.5px;line-height:1.65}
+.factbox div:last-child{border-bottom:0}
+.factbox dt{font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3);padding-top:2px}
+.factbox dd{margin:0;color:var(--ink-2)}
+.factbox dd b{color:var(--ink);font-weight:600}
+.limits{margin-top:12px;font-size:12px;color:var(--ink-3);line-height:1.75}
+
+/* ============ 页脚 ============ */
+footer{margin-top:clamp(56px,7vw,96px);border-top:3px double var(--ink);padding:20px 0 40px}
+footer .wrap{display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap;font-size:11.5px;color:var(--ink-3);letter-spacing:.04em}
+footer b{font-family:var(--serif);color:var(--ink);font-weight:600;letter-spacing:.06em}
+
+/* ============ 响应式 ============ */
+@media (max-width:960px){
+  .hero{grid-template-columns:1fr}
+  .score{max-width:520px}
+  .takes{grid-template-columns:1fr 1fr}
+  .take:nth-child(2){border-right:0}
+  .take:nth-child(-n+2){border-bottom:1px solid var(--rule)}
+  .road{grid-template-columns:1fr}
+  .method{grid-template-columns:1fr}
+  .passes{grid-template-columns:1fr;gap:0}
+  .sc-row{grid-template-columns:1fr 46px 1fr 46px;gap:8px 12px}
+  .sc-row .sc-n{grid-column:1/-1}
+  .sc-row.head{display:none}
+}
+@media (max-width:760px){
+  body{font-size:14px}
+  .takes{grid-template-columns:1fr}
+  .take{border-right:0;border-bottom:1px solid var(--rule)}
+  .take:last-child{border-bottom:0}
+  .find{grid-template-columns:1fr;gap:12px}
+  .find .rail{flex-direction:row;align-items:center}
+  /* 矩阵表改为堆叠卡片 */
+  .mx,.mx tbody,.mx tr,.mx td{display:block;width:auto}
+  .mx thead{display:none}
+  .mx tr{border-bottom:1px solid var(--rule);padding:14px 0 12px}
+  .mx td{border:0;padding:0 0 8px}
+  .mx td.m-name,.mx td.m-st,.mx td.m-do,.mx td.m-gap{width:auto}
+  .mx td.m-st{margin:2px 0 8px}
+  .mx td.m-gap.has-gap{border-left:0;padding-left:0}
+  .mx td::before{content:attr(data-l);display:block;font-family:var(--mono);font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-3);margin-bottom:2px}
+  .mx td.m-name::before,.mx td.m-st::before{display:none}
+  .score .big{font-size:96px}
+  .seal{width:88px;height:88px;right:-8px;top:-26px}
+  .seal b{font-size:16px}
+  .mast dl{gap:12px 22px}
+}
+@media print{
+  .toc{display:none}
+  body{background:#fff;font-size:11px}
+  .find,.pass,.take,.leg,.score,.mx tr{break-inside:avoid}
+  .sec{padding-top:28px}
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+</style>
+</head>
+<body>
+
+<header class="mast">
+  <div class="mast-in">
+    <div class="brand">
+      <b>衣橱 · MAISON WARDROBE</b>
+      <span>功能检验报告 · Condition Report</span>
+    </div>
+    <dl>
+      <div><dt>报告编号</dt><dd>AUD-2026-12-31</dd></div>
+      <div><dt>审计对象</dt><dd>v0.14.0 工作区（未提交）</dd></div>
+      <div><dt>审计日期</dt><dd>2026.12.31</dd></div>
+      <div><dt>报告性质</dt><dd>只读审计 · 未改产品代码</dd></div>
+    </dl>
+  </div>
+</header>
+
+<nav class="toc" aria-label="报告目录">
+  <div class="toc-in">
+    <a href="#verdict"><b>01</b>总评</a>
+    <a href="#score"><b>02</b>记分卡</a>
+    <a href="#matrix"><b>03</b>功能矩阵</a>
+    <a href="#findings"><b>04</b>检验发现</a>
+    <a href="#passes"><b>05</b>做得好的</a>
+    <a href="#road"><b>06</b>路线图</a>
+    <a href="#method"><b>07</b>方法与局限</a>
+  </div>
+</nav>
+
+<main class="wrap">
+
+  <!-- ================= 01 总评 ================= -->
+  <section id="verdict" class="hero">
+    <div>
+      <p class="kicker">总体判定 · Overall</p>
+      <h1>功能很满，<br>路有点长，<br><em>有几扇门只能单向。</em></h1>
+      <p class="lede">这是一份只读审计：把 36 个功能逐个点开、量一遍、再翻回代码对一遍。它在「完整度」上明显超出个人项目的水准；扣分几乎全部来自「用起来」的三件事——长表单、深入口，以及四条删掉就回不来的路。</p>
+      <div class="sig">
+        <div><b>36</b><i>项功能审核</i></div>
+        <div><b>25</b><i>完善</i></div>
+        <div><b>9</b><i>可用有缺口</i></div>
+        <div><b>2</b><i>仅审阅未实测</i></div>
+        <div><b>0</b><i>阻断级缺陷</i></div>
+      </div>
+    </div>
+    <aside class="score" aria-label="综合得分 80.5 分，等级 B+">
+      <div class="seal" aria-hidden="true"><div><b>已检</b><span>2026.12.31 · AUD</span></div></div>
+      <div class="tag-row">
+        <span class="kicker" style="margin:0">综合得分 · Composite</span>
+      </div>
+      <div class="big"><span class="num" style="font-family:var(--serif);font-variant-numeric:normal">80.5</span><small>/ 100</small></div>
+      <div class="grade"><b>B+</b>成熟可用，细节待磨</div>
+      <div class="ruler" aria-hidden="true">
+        <span class="fill"></span><span class="pin"></span>
+        <span class="scale"><i>0</i><i>20</i><i>40</i><i>60</i><i>80</i><i>100</i></span>
+      </div>
+      <div class="foot">
+        <span>八个维度加权·满分 100·不含两项未实测能力</span>
+        <span class="num">2026-12-31</span>
+      </div>
+    </aside>
+  </section>
+
+  <div class="takes">
+    <article class="take t-green">
+      <span class="k">功能面 · 少见地完整</span>
+      <h3>从一张照片到年报，闭环已经走通。</h3>
+      <p>入藏、抠图、编目、陈列、搭配、计划、记录、洗护、回看、备份、体检、更新——36 项里 25 项判定「完善」，空态、失败路径、旧数据清洗大多写到了，测试与文档也对得上。</p>
+    </article>
+    <article class="take">
+      <span class="k">顺手度 · 主路顺，支路长</span>
+      <h3>功能不是找不到，是要多走几步。</h3>
+      <p>入藏三步与首页一键记录很顺；但设置 12 个分区 6.6 屏、编目弹窗 2.74 屏、出藏按钮在 2151px 处、穿着志 130 天一条单列——每天都会碰到的界面，恰好都不短。</p>
+    </article>
+    <article class="take t-red">
+      <span class="k">可逆性 · 好的很好，险的很险</span>
+      <h3>四条路删了就回不来。</h3>
+      <p>出藏能重新入藏、移出图录有撤销、顾问动作先确认后执行；但「删除藏品」「删除整天记录」「愿望移除」「单件今日着此件」都没有回头路，第一条还会连带删掉日志与搭配引用。</p>
+    </article>
+    <article class="take">
+      <span class="k">先修 · 七件小事</span>
+      <h3>都不大，但每天都会遇到。</h3>
+      <p>搜索认季节、档案文案别过度承诺、四扇单向门加撤销、记忆 ID 换不碰撞的写法、390px 露出「穿着志」、设置加分区条、编目别再让人滚两屏找「出藏」。</p>
+    </article>
+  </div>
+
+  <!-- ================= 02 记分卡 ================= -->
+  <section id="score" class="sec">
+    <div class="sec-head">
+      <h2>记分卡 <em>Scorecard</em></h2>
+      <p>权重按「对日常使用的实际影响」分配：功能面最重，但顺手度、效率、可逆性与信息架构合计 56%。</p>
+    </div>
+
+    <div class="sc" role="table" aria-label="八维度评分">
+      <div class="sc-row head" role="row"><span>维度</span><span>权重</span><span>相对水位</span><span style="text-align:right">得分</span><span>依据</span></div>
+
+      <div class="sc-row" role="row">
+        <div class="sc-d">功能覆盖与完整度<small>Coverage</small></div>
+        <div class="sc-w">25%</div>
+        <div class="bar"><i style="width:90%"></i></div>
+        <div class="sc-s">9.0</div>
+        <div class="sc-n">36 项审核 25 项完善；仅「身体档案用途」「生图协议兼容」两处低于文案承诺。</div>
+      </div>
+      <div class="sc-row" role="row">
+        <div class="sc-d">核心流程顺手度<small>Flow</small></div>
+        <div class="sc-w">20%</div>
+        <div class="bar"><i style="width:82%"></i></div>
+        <div class="sc-s">8.2</div>
+        <div class="sc-n">入藏、记录、排计划很顺；设置、编目、穿着志三类长界面稳定拖慢。</div>
+      </div>
+      <div class="sc-row" role="row">
+        <div class="sc-d">效率与批量<small>Leverage</small></div>
+        <div class="sc-w">12%</div>
+        <div class="bar mid"><i style="width:68%"></i></div>
+        <div class="sc-s mid">6.8</div>
+        <div class="sc-n">无多选批量；筛选 4 维、排序 3 档循环；批量重抠与扫码批量入藏是亮点。</div>
+      </div>
+      <div class="sc-row" role="row">
+        <div class="sc-d">信息架构与可发现性<small>Findability</small></div>
+        <div class="sc-w">12%</div>
+        <div class="bar mid"><i style="width:76%"></i></div>
+        <div class="sc-s mid">7.6</div>
+        <div class="sc-n">三入口清楚；四个关键入口挤在 hero 的 12px 文本行，设置没有分区导航。</div>
+      </div>
+      <div class="sc-row" role="row">
+        <div class="sc-d">容错与可逆性<small>Reversibility</small></div>
+        <div class="sc-w">12%</div>
+        <div class="bar mid"><i style="width:70%"></i></div>
+        <div class="sc-s mid">7.0</div>
+        <div class="sc-n">4 处不可逆删除 / 记录；记忆 ID 同毫秒碰撞会误删两条；同一份日志两处件次口径不一致（337 vs 368）。</div>
+      </div>
+      <div class="sc-row" role="row">
+        <div class="sc-d">一致性与文案<small>Language</small></div>
+        <div class="sc-w">8%</div>
+        <div class="bar"><i style="width:80%"></i></div>
+        <div class="sc-s">8.0</div>
+        <div class="sc-n">口吻统一、具体；同功能两名（自定搭配 / 自定着装）、删除提示与出藏混淆。</div>
+      </div>
+      <div class="sc-row" role="row">
+        <div class="sc-d">适配与可访问<small>Access</small></div>
+        <div class="sc-w">6%</div>
+        <div class="bar"><i style="width:80%"></i></div>
+        <div class="sc-s">8.0</div>
+        <div class="sc-n">44px 触控、夜览、减动效、a11y 门禁；390px 一处裁切，桌面小目标偏多。</div>
+      </div>
+      <div class="sc-row" role="row">
+        <div class="sc-d">可信与隐私<small>Trust</small></div>
+        <div class="sc-w">5%</div>
+        <div class="bar"><i style="width:94%"></i></div>
+        <div class="sc-s">9.4</div>
+        <div class="sc-n">本地优先、发送清单、独立照片授权默认关闭、归档校验与体检、密钥不进备份。</div>
+      </div>
+    </div>
+
+    <p class="sc-note"><b>怎么读这个分：</b>80.5 不是「勉强能用」。功能完整度 9.0 与可信度 9.4 放在个人向本地软件里都属上游；分数被拉下来的是三处「用起来才知道」的地方——批量效率 6.8、可逆性 7.0、信息架构 7.6。这三项恰好都不需要重新设计架构，多是加导航、加撤销、加字段就能改善的工作。</p>
+  </section>
+
+  <!-- ================= 03 功能矩阵 ================= -->
+  <section id="matrix" class="sec">
+    <div class="sec-head">
+      <h2>功能矩阵 <em>Module Register</em></h2>
+      <p>36 个审核项按「入藏 → 陈列 → 穿搭 → 记录 → 回看 → 打理 → 系统」分组。判定口径见下。</p>
+    </div>
+    <div class="legend" aria-label="判定图例">
+      <span class="st ok"><i></i>完善：主路径、边界、空态、失败路径齐全</span>
+      <span class="st warn"><i></i>可用，但有明确缺口</span>
+      <span class="st na"><i></i>仅审阅代码，未在审计环境实测</span>
+    </div>
+
+    <!-- A 入藏与成片 -->
+    <div class="mx-group">
+      <div class="mx-h"><h3>入藏与成片</h3><span>Intake &amp; Cutout</span></div>
+      <table class="mx">
+        <thead><tr><th>模块</th><th>判定</th><th>做了什么（审计所见）</th><th>顺手度与缺口</th></tr></thead>
+        <tbody>
+          <tr>
+            <td class="m-name"><b>存档室 · 照片入藏</b><span>INTAKE STUDIO</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">三步流程（原片 → 自动抠图 / 统一影调 → 编目填档），前后对比滑杆、影调与衬底预设；AI 配置后一键识别并回填；名称未填会拦下并聚焦。未配置 AI 也可完整手动完成。</td>
+            <td class="m-gap" data-l="顺手与缺口">表单十几个字段略多，但「入藏默认」与 AI 回填能省大半；真机抠图引擎见方法节。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>成片维护</b><span>RECUT · ADJUST · RETOUCH</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">重新抠图（首次覆盖自动留备份）、调整图像（50–200% 缩放、平移、留白、90° 旋转、翻转、居中）、修边支持从原片补回误抠区域并自动适应画布。</td>
+            <td class="m-gap" data-l="顺手与缺口">入口分布在编目弹窗顶部与存档室左侧，逻辑清楚；依赖原片存在，无原片时明确禁用并说明。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>AI 辅助编目与凭证</b><span>VISION CATALOGUE</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">主图 + 洗标 / 购买页 / 小票三类凭证槽交叉核对；字段级来源徽章、低置信标黄、手改字段保护；购入价与标价双口径，预览显示折扣。</td>
+            <td class="m-gap" data-l="顺手与缺口">「凭证事实优先于原片猜测」的规则在界面上说得很清楚；不足是配置门槛（需自备视觉模型）。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>历史藏品批量重抠</b><span>BATCH RECUT</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">按当前引擎 / 细节档列出落后藏品，逐件「读原片 → 重抠 → 覆盖」，支持暂停 / 继续 / 停止，失败跳过并汇总，每件之间让出事件循环。</td>
+            <td class="m-gap" data-l="顺手与缺口">体验好；入口藏在「设置 → 抠图精度」，属于设置页没有分区导航的连带问题。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- B 陈列与检索 -->
+    <div class="mx-group">
+      <div class="mx-h"><h3>陈列与检索</h3><span>Collection</span></div>
+      <table class="mx">
+        <thead><tr><th>模块</th><th>判定</th><th>做了什么（审计所见）</th><th>顺手度与缺口</th></tr></thead>
+        <tbody>
+          <tr>
+            <td class="m-name"><b>馆藏墙与展签</b><span>WALL &amp; LABEL</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">首件大图 + 展签（编号、在藏状态、主色、位置、双价格与折扣、单次着装成本含洗护、备注、材质详解、面料养护卡、细节图条、近 9 周柱图）；筛选时保留当前展签并说明「不在结果中」。</td>
+            <td class="m-gap" data-l="顺手与缺口">信息密度高但层级清楚，是全站最成熟的一屏。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>检索</b><span>SEARCH</span></td>
+            <td class="m-st"><span class="st warn"><i></i>有缺口</span></td>
+            <td class="m-do" data-l="做了什么">支持名称、简称、英文名、类别、颜色、品牌、材质、详材、展区、备注、洗护、购买地、入藏年月、价格的多词 AND 检索；<code>/</code> 聚焦，<code>Esc</code> 清空。</td>
+            <td class="m-gap has-gap" data-l="顺手与缺口">不认「季节」：种子 18 件里多件标着「秋冬」，搜「秋冬」得 0 条；搜「主卧」却能命中 10 件（展区在索引里）。见 A-04。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>筛选与排序</b><span>FILTER · SORT</span></td>
+            <td class="m-st"><span class="st warn"><i></i>有缺口</span></td>
+            <td class="m-do" data-l="做了什么">类别、展区、洗护中、换季箱四个维度可叠加，顶部显示「正在看」与一键清除；三种排序。</td>
+            <td class="m-gap has-gap" data-l="顺手与缺口">没有季节 / 颜色 / 材质 / 久未穿维度；排序只有策展、穿着、价格三档循环，无升降序切换。见 A-08。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>展区横幅</b><span>ROOM BANNER</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">选中具体展区时在展墙上方展示封面、名称、备注、介绍文案、在藏件数与「编辑展区」；无文案时有空态指引。</td>
+            <td class="m-gap" data-l="顺手与缺口">把「陈列」讲成了一个空间，而非文件夹。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>陈列管理</b><span>TAXONOMY</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">类别（≤12）与展区（≤12）可改名、上下排序、新增、移除；改名同步藏品 / 愿望 / 行囊；删除前先弹迁移确认；换季箱唯一且不可删。</td>
+            <td class="m-gap" data-l="顺手与缺口">保留词与重名拦截、上限提示都有，边界处理扎实。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>展厅放映</b><span>CINEMA</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">藏品 / 搭配双来源全屏放映，方向键、空格、按钮、滑动切换，约 5.2 秒自动轮播，关闭即停计时器；减动效下不自动播。</td>
+            <td class="m-gap" data-l="顺手与缺口">沉浸感和细节都在线（开场幕布、换片推轨）。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>多选与批量</b><span>MULTI-SELECT</span></td>
+            <td class="m-st"><span class="st na"><i></i>不存在</span></td>
+            <td class="m-do" data-l="做了什么">—（全站仅「批量重抠」与「扫码批量入藏」两处批量能力，均在展墙之外）</td>
+            <td class="m-gap has-gap" data-l="顺手与缺口">不能多选后批量改展区、换季、标记待洗、改季节或影调。衣柜过 100 件后这是最明显的效率缺口。见 A-08。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- C 今日穿搭 -->
+    <div class="mx-group">
+      <div class="mx-h"><h3>今日穿搭</h3><span>Getting Dressed</span></div>
+      <table class="mx">
+        <thead><tr><th>模块</th><th>判定</th><th>做了什么（审计所见）</th><th>顺手度与缺口</th></tr></thead>
+        <tbody>
+          <tr>
+            <td class="m-name"><b>今日着装</b><span>TODAY'S EDIT</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">hero 展示当前 LOOK（单品编号、说明、成片拼贴、天气与穿着建议、印章）；一键「今日着此套」，可「更替一套」、自定、分享；展签也可单件「今日着此件」。</td>
+            <td class="m-gap has-gap" data-l="顺手与缺口">单件记录误点无撤销；同日换一套再记录会把两套共 8 件都写进当天日志。见 A-02、A-06。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>自定着装</b><span>LOOK BOARD</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">1–4 件 Look Board，右侧按类别点选，可移除、命名（选填），保存为自定搭配或直接今日着此套。</td>
+            <td class="m-gap" data-l="顺手与缺口">按钮写「自定搭配」、弹窗写「自定着装」，同功能两名。见 A-11。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>一周穿搭计划</b><span>WEEKLY PLAN</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">周一到周日 7 天条（天气、均温、缩略图、状态），详情可排一套 / 调整 / 清空某天；「按天气排一周」按温度带选品类并避开洗护中与相邻日重复；手填气温兜底；只有当天「今日着此套」才写日志。</td>
+            <td class="m-gap" data-l="顺手与缺口">规则透明、提示清楚；入口在 hero 顶部文本行，略低调。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>穿搭生图</b><span>AI STYLING PREVIEW · v0.14</span></td>
+            <td class="m-st"><span class="st warn"><i></i>有缺口</span></td>
+            <td class="m-do" data-l="做了什么">独立照片授权（默认关闭、与智能造型解耦）；发送清单逐件列缩略图、压缩规格（≤768px 浅纸底 PNG）、目标 <code>/images/edits</code>、模型，并写明「身体档案不发送」；确认后才发；结果本机缓存、标注「以实物为准」、可重生成或看对照；缓存张数可见、可二次确认清空。</td>
+            <td class="m-gap has-gap" data-l="顺手与缺口">只支持 OpenAI 兼容的多图编辑端点，内置预设里多数国内厂商不适用；缓存 key 只看单品 ID；生成中不能取消。见 A-12。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>搭配分享卡</b><span>LOOK CARD</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">Canvas 生成 1080×1440 竖卡：拱形壁龛、1–4 件等比成片、编号名称品牌、印章落款；只含当前搭配，不含价格与备注；等离线字体就绪再画。</td>
+            <td class="m-gap" data-l="顺手与缺口">成品感强；无挑选卡片样式，属「够用就好」。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>衣橱顾问</b><span>WARDROBE ADVISOR</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">买前评估 / 本周搭配 / 自由提问三模式；未配 AI 时只做本地确定性核查（同类别、同色、同材质、愿望重复、单次成本、预算），不发送任何内容；配 AI 后带摘要、卡片、动作确认与撤销、追问、会话持久化与滚动摘要、长期记忆、有用 / 没用反馈、多图与视觉模型。</td>
+            <td class="m-gap" data-l="顺手与缺口">全站复杂度最高的模块，三栏仍读得懂，发送清单把「发了什么」说清了；真实回答质量取决于用户自配的模型（未实测）。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- D 记录与回看 -->
+    <div class="mx-group">
+      <div class="mx-h"><h3>记录与回看</h3><span>Record &amp; Revisit</span></div>
+      <table class="mx">
+        <thead><tr><th>模块</th><th>判定</th><th>做了什么（审计所见）</th><th>顺手度与缺口</th></tr></thead>
+        <tbody>
+          <tr>
+            <td class="m-name"><b>穿着志</b><span>WEAR JOURNAL</span></td>
+            <td class="m-st"><span class="st warn"><i></i>有缺口</span></td>
+            <td class="m-do" data-l="做了什么">130 天 · 337 件次（同日同件去重后），按日期倒序；补记一天、编辑（改日期并合并、增删单品、删除整天），保存后重建全部穿着统计与今日印章。</td>
+            <td class="m-gap has-gap" data-l="顺手与缺口">单列长表无月份分组 / 搜索 / 跳转，首屏只见 4 天；「删除这一天」一键即删；件次与概览口径不一致（337 vs 368）。见 A-02、A-09、A-16。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>编年日历</b><span>CALENDAR</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">月历格内显示单品缩略图与件数，点有记录的日期直接编辑，点空白日期补记，底部给当月天数 / 件次 / 最常穿；上月、下月、回到本月。</td>
+            <td class="m-gap" data-l="顺手与缺口">比穿着志列表更快找到「某一天」；两处应互相跳转但目前要手动切换。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>编目弹窗</b><span>CATALOGUE</span></td>
+            <td class="m-st"><span class="st warn"><i></i>有缺口</span></td>
+            <td class="m-do" data-l="做了什么">七个分区：成片图像、基本信息、材质与价值、陈列与状态、洗护流程（状态 / 日期 / 记一笔费用 / 护理记录与撤销）、细节档案、流转与出藏；固定页脚「删除 / 取消 / 保存档案」。</td>
+            <td class="m-gap has-gap" data-l="顺手与缺口">内容 2.74 屏（2180px / 795px），「出藏这件藏品」在 2151px 处，要滚两屏多；分区之间没有锚点或 tab。见 A-10。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>流转档案</b><span>PROVENANCE</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">出藏藏品列表：出藏日期、原因（出售 / 转赠 / 捐赠 / 淘汰 / 其他）、去向、回血金额、备注；累计回血与数量；可一键重新入藏。</td>
+            <td class="m-gap" data-l="顺手与缺口">出藏与删除的语义在流转页讲得很清楚，但入口在编目弹窗最底部（见 A-10）。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>洗护分区</b><span>CARE</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">待洗 / 送洗中 / 应取回 / 护理记录四格计数，列出待办及下一步动作（标记送洗中）；费用计入单次着装成本，录入前实时预告变化。</td>
+            <td class="m-gap" data-l="顺手与缺口">状态机清楚、可回退；费用与备注的录入仍在编目弹窗里，洗护分区只能推进状态。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>入藏档案（预算 · 愿望 · 缺口）</b><span>INTAKE</span></td>
+            <td class="m-st"><span class="st warn"><i></i>有缺口</span></td>
+            <td class="m-do" data-l="做了什么">本月 / 年度预算进度条与超支提示；类别缺口与色系缺口；愿望清单（名称、品牌、类别、预算、场合、理由）可「买下 · 转入藏」，自动带入存档室并在入藏后移出。</td>
+            <td class="m-gap has-gap" data-l="顺手与缺口">愿望「移除」一键即删无撤销（A-02）；预算只有月 / 年两个总盘子，不能按类别设限。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>藏品履历卡</b><span>PROVENANCE CARD</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">六格统计（累计着装、穿着天数、最近上身、在馆天数、单次成本含洗护、累计洗护），近 12 月轨迹柱图、洗护档案、出现过的搭配（可跳图录页）、馆藏注记；A4 打印带页脚与页码。</td>
+            <td class="m-gap" data-l="顺手与缺口">把「一件衣服的一生」收在一页里，是产品最有记忆点的功能之一。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>造型集 · 图录</b><span>LOOKBOOK</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">搭配管理每行「收入图录」可逆；图录双页画册（左页单品、右页标题 / 小记 / 件清单），页码片、按钮、键盘、滑动翻页；小记 ≤60 字 + 场合 / 季节；可「着这一套」「分享卡」「移出图录（撤销）」。空态直达搭配管理。</td>
+            <td class="m-gap" data-l="顺手与缺口">细节完整（编辑态不再响应方向键、保持 keptAt、移出可撤销）。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>年度报告</b><span>ANNUAL REPORT</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">年度 KPI、12 月节奏柱图、常穿 Top5、年度关键词、类别与色系构成、衣橱经济（在藏总值 / 均价 / 本年添置 / 最低单次成本）、长期未穿与当年出藏；多年份切换与专属打印版式。</td>
+            <td class="m-gap" data-l="顺手与缺口">版面像一本真的年报；数据全部来自本地日志。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>馆藏清单导出</b><span>INVENTORY</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">CSV（UTF-8 BOM、RFC 4180 转义、14 列）与打印版清单，可选含已出藏；已出藏行弱化显示。</td>
+            <td class="m-gap" data-l="顺手与缺口">只出不进：没有任何导入入口。见 A-15。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- E 打理与提醒 -->
+    <div class="mx-group">
+      <div class="mx-h"><h3>打理与提醒</h3><span>Upkeep</span></div>
+      <table class="mx">
+        <thead><tr><th>模块</th><th>判定</th><th>做了什么（审计所见）</th><th>顺手度与缺口</th></tr></thead>
+        <tbody>
+          <tr>
+            <td class="m-name"><b>衣橱备忘（提醒中心）</b><span>REMINDERS</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">闲置 ≥90 天、送洗临期 / 逾期、待洗未送、换季整理四类；每条带「去洗护 / 去送洗 / 看看这件」直达动作；忽略后条件变化会重新出现；铃铛角标实时计数。</td>
+            <td class="m-gap" data-l="顺手与缺口">文案说人话（「已 94 天未穿 · 上次穿着 09-28」），动作指向明确，是顺手度最高的小模块。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>衣橱健康度四卡</b><span>WARDROBE HEALTH</span></td>
+            <td class="m-st"><span class="st warn"><i></i>有缺口</span></td>
+            <td class="m-do" data-l="做了什么">利用率（近 90 天穿过占比）、闲置率（≥90 天未穿、不含换季箱）、重复度（同类别 + 同色系 ≥3 件占比）、洗护及时率；每张卡附一句可执行建议；空库有兜底。</td>
+            <td class="m-gap has-gap" data-l="顺手与缺口">只读展示：点卡不能跳到「久未穿」「重复组」对应的展墙筛选（见 A-08）。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>面料养护卡</b><span>FABRIC CARE</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">按材质关键字匹配羊绒、羊毛、真丝、皮革、羽绒、亚麻、牛仔七类，在展签材质区块下显示特性、洗护要点与「避免」；无匹配静默不显示。</td>
+            <td class="m-gap" data-l="顺手与缺口">不打扰，位置对；纯本地规则。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- F 系统与信任 -->
+    <div class="mx-group">
+      <div class="mx-h"><h3>系统与信任</h3><span>System &amp; Trust</span></div>
+      <table class="mx">
+        <thead><tr><th>模块</th><th>判定</th><th>做了什么（审计所见）</th><th>顺手度与缺口</th></tr></thead>
+        <tbody>
+          <tr>
+            <td class="m-name"><b>设置</b><span>PREFERENCES</span></td>
+            <td class="m-st"><span class="st warn"><i></i>有缺口</span></td>
+            <td class="m-do" data-l="做了什么">12 个分区：个人档案、环境手记、入藏默认、入藏预算、智能造型、穿搭生图、AI 记忆、抠图精度、数据与备份、外观、快捷键、关于；底部固定「保存设置」。</td>
+            <td class="m-gap has-gap" data-l="顺手与缺口">4789px 高、6.6 屏，无分区导航；「外观」排第 10；每次打开都回到顶部。见 A-07。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>备份与归档</b><span>BACKUP · ARCHIVE</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">JSON 备份（手动 / 每日自动、保留 7 份、恢复前先备份）；完整归档 zip（wardrobe.json + media + 逐文件 SHA-256 manifest，自动每周留 2 份，恢复前先留当前档，坏包 / 篡改 / 路径穿越拒绝）。</td>
+            <td class="m-gap" data-l="顺手与缺口">浏览器预览对不支持的归档能力有明确降级说明，不装死。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>数据体检与修复</b><span>AUDIT DATA</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">扫描每件藏品的成片 / 原片 / 细节图引用与 media 实际文件，列出缺失引用与孤儿文件；「清理孤儿」「移除失效引用」二次确认，修复前自动留 JSON 备份；已引用的 AI 生成图不算孤儿。</td>
+            <td class="m-gap" data-l="顺手与缺口">在浏览器预览下也能跑（数据在 localStorage），是可信度的重要一环。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>检查更新</b><span>UPDATES</span></td>
+            <td class="m-st"><span class="st ok"><i></i>完善</span></td>
+            <td class="m-do" data-l="做了什么">手动检查 GitHub 最新 Release，8 秒超时，比较语义版本；有新版本显示当前 / 最新版本与发布页入口，不自动下载、不后台轮询。</td>
+            <td class="m-gap" data-l="顺手与缺口">克制且透明；失败给可读提示。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>扫码传图</b><span>PHONE SCAN</span></td>
+            <td class="m-st"><span class="st na"><i></i>未实测</span></td>
+            <td class="m-do" data-l="做了什么">桌面端局域网临时 HTTP 端点（24 位随机令牌、错令牌 404）、离线生成二维码、手机直传 JPG / PNG / WebP 与批量入藏队列、暂停 / 继续 / 清空 / 停止；浏览器预览用内存收件箱演示并标注预览态。</td>
+            <td class="m-gap" data-l="顺手与缺口">只审阅了代码与降级路径，未在真机局域网验证。</td>
+          </tr>
+          <tr>
+            <td class="m-name"><b>主题与可访问</b><span>THEME · A11Y</span></td>
+            <td class="m-st"><span class="st warn"><i></i>有缺口</span></td>
+            <td class="m-do" data-l="做了什么">象牙 / 夜览 / 跟随系统三态并持久化；a11y 门禁覆盖对比度、字号、裁切与夜览；触屏 44px、焦点环、弹窗焦点循环、aria-live、reduced-motion；<code>100dvh</code> 与安全区。</td>
+            <td class="m-gap has-gap" data-l="顺手与缺口">主题切换入口深；390px 下 hero 的「穿着志」被挤出视口；桌面 512 个可交互元素里 231 个高度不足 32px。见 A-03、A-13。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ================= 04 检验发现 ================= -->
+  <section id="findings" class="sec">
+    <div class="sec-head">
+      <h2>检验发现 <em>Findings</em></h2>
+      <p>P1 = 数据不可逆或功能承诺落空，建议先把关；P2 = 顺手度与效率，可排期处理。每条均附复现位置与实测证据。</p>
+    </div>
+
+    <!-- P1 -->
+    <div class="find p1">
+      <div class="rail"><span class="code">A-01</span><span class="stamp p1">P1</span></div>
+      <div>
+        <h3>删除藏品不可撤销，提示语还和「出藏」撞了词</h3>
+        <p class="loc">位置 · <b>app/js/edit.js:275–293</b>（deleteItem）· index.html:512（#edDelete）</p>
+        <p>在编目弹窗页脚，双击确认后立即执行：从 <code>db.items</code> 移除、过滤掉该件的全部穿着日志、从所有搭配里摘除，并对 <code>u-</code> 开头的成片 / 原片 / 细节图发起 <code>deleteMedia</code>。提示只写「已从馆藏移出」，没有撤销——而「出藏」才该是「移出馆藏、流转页随时找回」。</p>
+        <div class="ev"><b>实测</b>删除后 logs 中被该 id 的明细同步消失；toast 文案为 <code>「已从馆藏移出」</code>；页面其它删除路径（移除图录、移除护理记录）都有 toast 撤销按钮，这里没有。</div>
+        <p class="sug"><b>建议</b>把「出藏」设为默认的离馆动作，删除改名并降级为「永久删除」：确认前列出影响（N 条穿着记录 · M 套搭配 · 媒体文件），提供 6–10 秒撤销或回收站；至少先让媒体延迟 24 小时再清。</p>
+      </div>
+    </div>
+
+    <div class="find p1">
+      <div class="rail"><span class="code">A-02</span><span class="stamp p1">P1</span></div>
+      <div>
+        <h3>三处一键动作没有回头路</h3>
+        <p class="loc">位置 · <b>journal.js:125–134、157</b>（deleteJournalDay）· <b>archive.js:616–624</b>（data-wish-del）· <b>gallery.js:561–567</b>（recordSingle）</p>
+        <p>「删除这一天」点下即清空整天记录并 <code>rebuildWearStats()</code>；愿望清单「移除」点下即删；展签上的「今日着此件」点下即加一次着装并写当天日志——三者都没有确认或撤销。其中前两者还会改动统计与单次成本。</p>
+        <div class="ev"><b>实测</b>展签点「今日着此件」后 toast 为「今日已着 · 「炭灰高领羊绒衫」第 32 次着装」，<code>.toast-undo</code> 数量为 0；穿着志编辑页的「删除这一天」无二次确认（jeditDelete 直接绑定 deleteJournalDay）。</div>
+        <p class="sug"><b>建议</b>统一沿用已有的「立即执行 + 6 秒撤销」toast（移出图录 / 移除护理记录已是这个模式）；「删除这一天」另加确认并写明件数；「今日着此件」可撤销或用同款 toast 提供「改一下」入口。</p>
+      </div>
+    </div>
+
+    <div class="find p1">
+      <div class="rail"><span class="code">A-03</span><span class="stamp p1">P1</span></div>
+      <div>
+        <h3>390px 下「穿着志」入口被挤出屏幕</h3>
+        <p class="loc">位置 · <b>app/styles.css:2554–2557</b>（≤820 媒体查询 .hero-meta-right）· index.html:105</p>
+        <p>窄屏下 hero 顶部的四个文本入口（本周计划 / 图录 / 搭配管理 / 穿着志）与日期被排成不换行、可横向滚动、且隐藏滚动条的一行。前三者勉强可见，第四个「穿着志」默认在屏幕外，没有任何可滑动提示。</p>
+        <div class="ev"><b>实测（390×844，触屏模拟）</b>#openJournalHero 矩形 <code>x=400–457</code>（视口宽 390）；容器 <code>clientWidth 350 / scrollWidth 437</code>，<code>overflow-x:auto</code> 且 <code>scrollbar-width:none</code>。</div>
+        <p class="sug"><b>建议</b>≤820px 把这四个入口收进「更多」二级入口，或改成两行两列；日期单独一行。保留现有 44px 触控高度。</p>
+      </div>
+    </div>
+
+    <div class="find p1">
+      <div class="rail"><span class="code">A-04</span><span class="stamp p1">P1</span></div>
+      <div>
+        <h3>搜索不认「季节」</h3>
+        <p class="loc">位置 · <b>app/js/gallery.js:8–13</b>（matchQ）</p>
+        <p>搜索索引覆盖名称、简称、英文名、类别、颜色、品牌、材质、详材、展区、备注、洗护、购买地、入藏年月与价格，唯独漏了 <code>seasons</code>。而季节是展签、计划、年报、健康度都在用的核心字段，用户很自然会搜「秋冬」「四季」。</p>
+        <div class="ev"><b>实测（18 件种子）</b>搜「大衣」1 条、「羊绒」2 条、「主卧」10 条（展区在索引内）、「6980」1 条、「秋冬」<b>0 条</b>——而展签上多件写着「秋冬 · 外套」。</div>
+        <p class="sug"><b>建议</b>把 <code>seasons</code>、在藏状态与洗护状态标签纳入索引；搜索占位补上「季节」；0 结果时继续沿用现有 filterNote 的「清除筛选」。</p>
+      </div>
+    </div>
+
+    <div class="find p1">
+      <div class="rail"><span class="code">A-05</span><span class="stamp p1">P1</span></div>
+      <div>
+        <h3>身体档案有两项用途没有落地</h3>
+        <p class="loc">位置 · <b>index.html:761</b>（个人档案说明）· 唯一消费方 <b>advisor.js:135–136、776</b></p>
+        <p>设置页文案写：「用于入藏时对照尺码、行囊厚度微调，以及让衣橱顾问在搭配时参考身高与冷暖偏好」。实际上藏品数据没有尺码字段，入藏与编目都不读 <code>db.profile</code>；<code>trip.js</code> 也未引用 profile / 身高。唯一真正使用它的只有顾问请求里的 <code>context.profile</code>。</p>
+        <div class="ev"><b>核实</b>全仓 grep：<code>db.profile</code> 仅出现在 settings.js（读写）与 advisor.js（组装请求）；<code>item</code> 数据结构与 lab / edit 表单均无 size / 尺码字段。</div>
+        <p class="sug"><b>建议</b>先做成本最低的文案对齐：「仅衣橱顾问参考」；若想兑现，可给藏品加选填「尺码」，在入藏 / 编目与档案尺码并排提示，行囊按身高与衣长加权重。</p>
+      </div>
+    </div>
+
+    <div class="find p1">
+      <div class="rail"><span class="code">A-06</span><span class="stamp p1">P1</span></div>
+      <div>
+        <h3>同一天换一套再记录，两套会一起进日志</h3>
+        <p class="loc">位置 · <b>app/js/gallery.js:205–228</b>（recordLook）· :561–567（recordSingle）</p>
+        <p><code>recorded</code> 只记住「当前是哪一套」，换一套再点「今日着此套」时，<code>markWorn</code> 只挡住同一件当天重复，另一套的单品照常写入 <code>db.logs</code> 并 +1 穿着次数。按钮仍显示「今日已着 ✓」，用户无法从界面察觉当天已记了两套。</p>
+        <div class="ev"><b>实测</b>12-31 先记录 LOOK 01（4 件）→ 切 LOOK 02 再记录：当天 logs 变 8 件（camel-coat / charcoal-knit / grey-trouser / brown-boots + trench-coat / green-sweater / blue-jeans / white-sneakers），<code>settings.recorded</code> 指向 1。</div>
+        <p class="sug"><b>建议</b>同日已有记录时给一个轻选择：「改为今天这一套（替换 4 件）/ 追加记录」；替换则先移除当天旧日志并说明；或在按钮上明示「今日已记 LOOK 01」。</p>
+      </div>
+    </div>
+
+    <div class="find p1">
+      <div class="rail"><span class="code">A-07</span><span class="stamp p1">P1</span></div>
+      <div>
+        <h3>设置 12 个分区、6.6 屏，没有分区导航</h3>
+        <p class="loc">位置 · <b>index.html:757–1093</b> · settings.js:535（openSettings）</p>
+        <p>分区顺序：个人档案 → 环境手记 → 入藏默认 → 入藏预算 → 智能造型 → 穿搭生图 → AI 记忆 → 抠图精度 → 数据与备份 → 外观 → 快捷键 → 关于。每次打开都从顶部开始，想换到夜览（第 10 个）或清生图缓存（第 6 个）都得先滚过前面所有内容。</p>
+        <div class="ev"><b>实测（1480×930）</b><code>.set-body</code> scrollHeight <b>4789</b> / clientHeight <b>721</b>；第 10 个分区「外观」从 3,992px 处才开始（约 5.5 个视口高）。</div>
+        <p class="sug"><b>建议</b>顶部或左侧加粘性分区条（12 个短标签两行即可）+ 锚点滚动；把「外观 / 主题」同时放到「更多 ▾」；打开时回到上次所在分区。</p>
+      </div>
+    </div>
+
+    <!-- P2 -->
+    <div class="find p2">
+      <div class="rail"><span class="code">A-08</span><span class="stamp p2">P2</span></div>
+      <div>
+        <h3>没有多选与批量；筛选 / 排序维度少，健康度不能下钻</h3>
+        <p class="loc">位置 · <b>gallery.js:39–48、89–93</b>（visibleItems / SORT_ORDER）· archive.js:142–143（健康度只读渲染）· core.js:119–120</p>
+        <p>展墙一次只能操作一件；筛选只有类别、展区、洗护中、换季箱 + 搜索；排序在「策展顺序 / 按穿着 / 按价格」三档循环，没有升序 / 降序。健康度告诉用户「闲置 5 件、重复组 4 件」，却无法点进去看到底是哪几件。</p>
+        <div class="ev"><b>核实</b>全站批量仅出现在 recut.js（批量重抠）与 scan.js（扫码批量入藏）；<code>wardrobeHealth()</code> 结果只被拼成文案，无 data-* 跳转或筛选写入。</div>
+        <p class="sug"><b>建议</b>卡片多选（Ctrl 点选、Shift 范围）→ 批量改展区 / 换季 / 待洗 / 影调；排序加方向箭头或下拉；健康度「闲置」「重复度」卡点击跳到带筛选的展墙（增加 <code>state.quick='idle'</code> 或组合筛选）。</p>
+      </div>
+    </div>
+
+    <div class="find p2">
+      <div class="rail"><span class="code">A-09</span><span class="stamp p2">P2</span></div>
+      <div>
+        <h3>穿着志 130 天一条单列，找一天很难</h3>
+        <p class="loc">位置 · <b>journal.js:42–70</b>（renderJournal）· index.html:1205–1210</p>
+        <p>每天一块、内含缩略图、单品全名、件数与编辑按钮，留白多、行高不一。首屏只能看到约 4 天，要翻到三个月前得滚动几十屏。无月份折叠、无搜索、无「跳到日期」，补记只能在顶部。</p>
+        <div class="ev"><b>实测</b>列表头显示「130 天 · 337 件次」；1480×930 视口首屏约 4 天（约 1/33 列表）。</div>
+        <p class="sug"><b>建议</b>左侧月份条或按月折叠；顶部加日期跳转（复用编年日历的月份选择）；整行可点进入编辑；与编年日历互相提供入口。</p>
+      </div>
+    </div>
+
+    <div class="find p2">
+      <div class="rail"><span class="code">A-10</span><span class="stamp p2">P2</span></div>
+      <div>
+        <h3>编目弹窗 2.74 屏，「出藏」在 2151px 处</h3>
+        <p class="loc">位置 · <b>index.html:433–521</b>（.edit-body）· edit.js</p>
+        <p>七个分区一列滚到底，其中「洗护流程」与「细节档案」自带多层控件；「流转与出藏」放在最后，出藏按钮在 2151px 处。页脚固定了「删除 / 取消 / 保存」，但出藏不在其中。</p>
+        <div class="ev"><b>实测（1480×930）</b><code>.edit-body</code> scrollHeight <b>2180</b> / clientHeight <b>795</b>；#edArchive 顶边 <b>2151px</b>，不在首屏且需连续滚动两屏多。</div>
+        <p class="sug"><b>建议</b>分区做 tab 或侧锚（基本 / 价值 / 洗护 / 细节 / 流转）；把「出藏」提到页脚或「陈列与状态」旁；洗护记录与细节图可各自折叠，减少默认高度。</p>
+      </div>
+    </div>
+
+    <div class="find p2">
+      <div class="rail"><span class="code">A-11</span><span class="stamp p2">P2</span></div>
+      <div>
+        <h3>同功能两名，同词不同事</h3>
+        <p class="loc">位置 · <b>index.html:123</b> vs :704 · edit.js:292 vs 出藏文案 · index.html:105</p>
+        <p>首页按钮叫「自定搭配」，弹窗标题是「自定着装 Your Own Edit」；删除藏品的提示是「已从馆藏移出」，与可逆的「出藏」语义撞车；「存档室（入藏）」「档案馆（回看）」「馆藏（展墙）」三个词同屏出现，新用户需要一轮摸索才能对上。</p>
+        <div class="ev"><b>核实</b>grep 及截图对照；首页 hero 顶行 4 个 12px 文本链 + 日期共处一行，视觉权重与功能重要性倒挂。</div>
+        <p class="sug"><b>建议</b>统一动作词表（入藏 / 编目 / 出藏 / 删除 / 记录）；删除提示改为「已永久删除」；把「本周计划」「穿着志」升为按钮或收进明确的「更多」，不做四连文本链。</p>
+      </div>
+    </div>
+
+    <div class="find p2">
+      <div class="rail"><span class="code">A-12</span><span class="stamp p2">P2</span></div>
+      <div>
+        <h3>穿搭生图：协议窄、缓存粒度粗、生成中不能取消</h3>
+        <p class="loc">位置 · <b>gen.js:17–19</b>（genLookKey）· :108–111（目标接口）· :131（size 1024×1536）</p>
+        <p>功能本身做得克制、合规（授权默认关闭、发送清单、本地缓存、以实物为准），但可用面比文案暗示的窄：只支持 OpenAI 兼容的 <code>/images/edits</code> 多图编辑，内置预设里的通义、智谱、Kimi 等多数并不提供该端点，真正开箱可用的是 OpenAI <code>gpt-image-1</code> 或自建网关。缓存 key 只由单品 id 拼接，重新抠图 / 调整图像 / 换影调后仍命中旧图。生成中只禁用确认键，弹窗仍可关闭且无取消请求。</p>
+        <div class="ev"><b>核实</b><code>genLookKey(pieces) = pieces.map(p =&gt; p.id).join('|')</code>；请求地址固定 <code>base + '/images/edits'</code>；设置页仅以「如 gpt-image-1」举例，无兼容清单或前置校验。</div>
+        <p class="sug"><b>建议</b>缓存 key 加入 <code>img</code> 文件名或 <code>cutoutMeta.at</code>；设置页列出已验证服务商并提示「仅 /images/edits 多图编辑」；生成中提供「取消等待」，关闭弹窗时询问。</p>
+      </div>
+    </div>
+
+    <div class="find p2">
+      <div class="rail"><span class="code">A-13</span><span class="stamp p2">P2</span></div>
+      <div>
+        <h3>桌面端可点区域偏小</h3>
+        <p class="loc">位置 · <b>styles.css:1057–1063</b>（.link-journal 22px）· 侧栏 .rail-edit 22px · .btn-ghost 30px</p>
+        <p>触屏断点（≤820px / coarse）下确实统一到 44px，但精确指针的桌面环境里大量次级操作仍是 22–30px 高，包括每天都可能用到的「本周计划 / 穿着志」「管理」「更替一套 / 自定搭配 / 分享卡」。</p>
+        <div class="ev"><b>实测（1480×930 首屏）</b>512 个可见 button / a 元素中 231 个高度 &lt; 32px；样本：<code>openPlanner 22</code>、<code>openLookbook 22</code>、<code>rail-edit 22</code>、<code>btnShuffle 30</code>。</div>
+        <p class="sug"><b>建议</b>桌面最小 32px 命中区：给文本链加 4–6px 纵向 padding 或用伪元素扩大热区，不改视觉间距；数据类小按钮同理。</p>
+      </div>
+    </div>
+
+    <div class="find p2">
+      <div class="rail"><span class="code">A-14</span><span class="stamp p2">P2</span></div>
+      <div>
+        <h3>新功能的发现成本偏高</h3>
+        <p class="loc">位置 · <b>index.html:72–82</b>（更多菜单）· index.html:105（hero 文本链）· 首启 toast</p>
+        <p>「问衣橱 / 行囊 / 年报 / 扫码传图」收在「更多 ▾」；「图录 / 搭配管理 / 本周计划 / 穿着志」是 hero 顶部的 12px 文本链；首次启动只有一个 3.8 秒的 toast。产品功能数量已经接近「需要一张地图」的程度。</p>
+        <div class="ev"><b>核实</b>更多菜单截图仅 4 行纯文字，无副标题说明用途；全站无首次使用引导、无功能清单页。</div>
+        <p class="sug"><b>建议</b>更多菜单每项加一行短说明；首启加可关闭的引导条指向 4 个入口；「图录 / 搭配管理」与「本周计划 / 穿着志」两两合并。</p>
+      </div>
+    </div>
+
+    <div class="find p2">
+      <div class="rail"><span class="code">A-15</span><span class="stamp p2">P2</span></div>
+      <div>
+        <h3>数据只出不进</h3>
+        <p class="loc">位置 · <b>inventory.js</b>（CSV 导出）· archive.js（完整归档为 zip 备份恢复，不是业务导入）</p>
+        <p>有 CSV、打印清单、PNG 分享卡、归档 zip、履历卡 PDF；没有任何「从别处导入」的通道。换机可以用备份恢复，但想把旧表格或其他衣橱 App 的清单搬进来只能逐件手动入藏。</p>
+        <div class="ev"><b>核实</b>全站无 import 入口；<code>import_archive</code> 只接受本应用导出的归档格式。</div>
+        <p class="sug"><b>建议</b>低优先级：可加「CSV 导入为草稿藏品」（字段映射到编目表单，图片仍走补图 / 扫码传图），复用现有入藏流程即可。</p>
+      </div>
+    </div>
+
+    <div class="find p2">
+      <div class="rail"><span class="code">A-16</span><span class="stamp p2">P2</span></div>
+      <div>
+        <h3>同一份日志，两处件次对不上（337 vs 368）</h3>
+        <p class="loc">位置 · <b>journal.js:42–48</b>（groupLogs 同日同件去重）· archive.js（概览 / 年报 / 履历卡按 wears 求和）</p>
+        <p>穿着志头部按「天 × 去重后的单品」计数，档案馆概览的「累计穿着」、年报与履历卡则按每件的 <code>wears</code> 求和。种子日志里存在 31 条同日同件重复（如 12-12 白色板鞋出现两次），于是两边差了 31。</p>
+        <div class="ev"><b>实测（18 件种子）</b>穿着志头部「130 天 · <b>337</b> 件次」；档案馆概览「<b>368</b> 次 累计穿着」；<code>db.logs</code> 共 368 条，其中 31 条为同日同件重复。编辑任意一天并保存会顺带把当天重复项去重，但 <code>wears</code> 不会回退。</div>
+        <p class="sug"><b>建议</b>统一口径：要么穿着志不去重（与 wears 一致），要么在 <code>normalizeDb</code> 里清理同日重复并重建 <code>wears</code>；两边必须同一个定义。</p>
+      </div>
+    </div>
+
+    <div class="find p1">
+      <div class="rail"><span class="code">A-17</span><span class="stamp p1">P1</span></div>
+      <div>
+        <h3>记忆 ID 会同毫秒碰撞：删一条，可能消失两条</h3>
+        <p class="loc">位置 · <b>app/js/assistant.js:776</b>（assistantAddMemory 的 id 生成）· :784–788（按 id 裁剪）· :801–806（按 id 删除）</p>
+        <p>长期记忆的 id 用 <code>'mem-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 900 + 100)</code> 生成：同一毫秒内只有 900 个随机槽位。批量写入时（例如 60 条决策记录）生日碰撞几乎必然发生；而上限裁剪 <code>decs.slice(...)</code> 与删除都按 id 过滤，一条 id 重复的记忆会让两条一起被裁掉或删掉。</p>
+        <div class="ev"><b>实测</b>连续 20 轮「12 条偏好 + 90 条批量 + 60 条决策」写入：<b>20/20 轮</b>产生重复 id（80 条记忆里只有 74–79 个唯一 id）；<b>1/20 轮</b>决策上限变为 49（应为 50）。本次全量 <code>npm test</code> 中 p21「记忆上限：合计 ≤80、决策 ≤50」恰好失败一次（decMax 49），单独重跑 5/5 通过——是偶发，但不是测试问题，是真实缺陷。</div>
+        <p class="sug"><b>建议</b>改用 <code>crypto.randomUUID()</code>（或模块内单调计数 + 随机后缀）生成 id；<code>normalizeAssistant</code> 去重时保留本次实际生效的 id 并同步修掉同 id 的旧条目；补一条「批量写入后 id 全唯一」的单测。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 05 做得好的 ================= -->
+  <section id="passes" class="sec">
+    <div class="sec-head">
+      <h2>做得好的 <em>Pass Register</em></h2>
+      <p>不是客套——这些是本次审计里给到最高评价、且在同价位软件里少见的做法。</p>
+    </div>
+    <div class="passes">
+      <div class="pass"><span class="tick">✓</span><div><h4>隐私边界写在脸上，不藏在设置里</h4><p>未配 AI 时顾问只做本地核查、绝不调用接口；生图有独立照片授权且默认关闭；每次发送前列清单（含压缩规格与模型）；密钥不进备份；摘要不含备注与照片。</p></div></div>
+      <div class="pass"><span class="tick">✓</span><div><h4>关键处可逆</h4><p>出藏可重新入藏；移出图录 6 秒撤销；移除护理记录可撤销；AI 顾问的 12 种动作先确认、执行后可撤销；导入归档前先自动留一份当前档。</p></div></div>
+      <div class="pass"><span class="tick">✓</span><div><h4>空态、错态、降级都有话说</h4><p>空库三处（hero / 展墙 / 展签）互相呼应并给出下一步；浏览器预览对归档、扫码明确说明而非静默失败；错误 toast 停留 6 秒且可点关。</p></div></div>
+      <div class="pass"><span class="tick">✓</span><div><h4>提前告知，而不是事后惊讶</h4><p>记护理费时实时预告「这笔计入后单次成本约 ¥…」；标价 / 实付有来源徽章与「已手动修改 · 保留」；出藏原因用 chips；补记日期上限设为今天。</p></div></div>
+      <div class="pass"><span class="tick">✓</span><div><h4>数据韧性</h4><p>normalizeDb 全字段清洗与数量上限（记忆 80、生成图 30、线程 20×60 等）；原子写 + 180ms 防抖 + 关窗强制落盘；数据体检修复前自动备份。</p></div></div>
+      <div class="pass"><span class="tick">✓</span><div><h4>可访问性与适配是「做进门禁」的</h4><p>对比度 / 字号 / 裁切由 a11y 套件扫描（含夜览）；弹窗焦点循环；aria-live；reduced-motion 有 JS 与 CSS 双保险；≤820px 触控目标 44px。</p></div></div>
+      <div class="pass"><span class="tick">✓</span><div><h4>测试与文档对得上</h4><p>30 个前端套件 + 76 项 Rust 单测 + clippy + CI；README 功能地图、每版升级兼容与回滚说明都写清楚了。本次全量回归 29/30 通过，唯一失败断言恰好指向真实缺陷 A-17；单测对边界、上限与降级的覆盖度在个人项目里少见。</p></div></div>
+      <div class="pass"><span class="tick">✓</span><div><h4>一以贯之的视觉隐喻</h4><p>展签、印章、馆藏、履历卡、图录、放映、年报——「私人博物馆」的比喻不是皮肤，而是信息结构；空态文案有性格但不卖萌。</p></div></div>
+    </div>
+  </section>
+
+  <!-- ================= 06 路线图 ================= -->
+  <section id="road" class="sec">
+    <div class="sec-head">
+      <h2>建议路线图 <em>What to Fix First</em></h2>
+      <p>按「改动小 × 每天遇到」排序；第一批不需要新设计，只需要补几条回头的路和几个字段。</p>
+    </div>
+    <div class="road">
+      <article class="leg">
+        <span class="when">第一批 · Batch One</span>
+        <h3>把单向门补上铰链</h3>
+        <span class="cost">约 0.5–1 人日 · 7 项</span>
+        <ul>
+          <li><b>A-01</b><span>删除藏品：改名「永久删除」+ 影响清单 + 撤销或回收站</span></li>
+          <li><b>A-02</b><span>整天日志 / 愿望移除 / 单件记录：套用现成的 6 秒撤销 toast</span></li>
+          <li><b>A-04</b><span>搜索加入 seasons，占位补「季节」</span></li>
+          <li><b>A-05</b><span>档案文案改为「仅衣橱顾问参考」（先改字，后补功能）</span></li>
+          <li><b>A-03</b><span>390px hero 入口改两行或收进「更多」</span></li>
+          <li><b>A-11</b><span>删除提示改为「已永久删除」；「自定着装」两名统一</span></li>
+          <li><b>A-17</b><span>记忆 ID 改用 crypto.randomUUID()，补「批量写入 id 全唯一」单测</span></li>
+        </ul>
+      </article>
+      <article class="leg">
+        <span class="when">第二批 · Batch Two</span>
+        <h3>把常走的路缩短</h3>
+        <span class="cost">约 2–3 人日 · 6 项</span>
+        <ul>
+          <li><b>A-07</b><span>设置加粘性分区导航；「外观」提到「更多」；记住上次分区</span></li>
+          <li><b>A-10</b><span>编目弹窗分区 tab / 侧锚；「出藏」提到页脚附近</span></li>
+          <li><b>A-09</b><span>穿着志按月折叠 + 日期跳转 + 整行可点</span></li>
+          <li><b>A-06</b><span>同日第二套：替换 / 追加二选一</span></li>
+          <li><b>A-12</b><span>生图缓存 key 加 img / cutoutMeta.at；加取消等待与兼容清单</span></li>
+          <li><b>A-16</b><span>统一日志口径，normalizeDb 清理同日重复并重算 wears</span></li>
+        </ul>
+      </article>
+      <article class="leg">
+        <span class="when">第三批 · Batch Three</span>
+        <h3>把大橱柜变轻</h3>
+        <span class="cost">约 3–5 人日 · 4 项</span>
+        <ul>
+          <li><b>A-08</b><span>多选批量（改展区 / 换季 / 待洗 / 影调）+ 排序方向 + 健康度下钻</span></li>
+          <li><b>A-13</b><span>桌面端 32px 最小命中区（热区扩展，不改版式）</span></li>
+          <li><b>A-14</b><span>更多菜单加副标题说明；首启可关闭引导条</span></li>
+          <li><b>A-15</b><span>有余力再做 CSV 导入草稿</span></li>
+        </ul>
+      </article>
+    </div>
+  </section>
+
+  <!-- ================= 07 方法 ================= -->
+  <section id="method" class="sec">
+    <div class="sec-head">
+      <h2>方法与局限 <em>Method &amp; Limits</em></h2>
+      <p>把「查了什么、怎么查、没查到什么」摊开，方便你判断每条结论的可信度。</p>
+    </div>
+    <div class="method">
+      <div>
+        <h3>做了什么</h3>
+        <ul>
+          <li><b>真实走查：</b>Chromium 无头 + 本地静态服务器（浏览器预览模式），在 1480×930、390×844（触屏模拟）、夜览、空库四种状态下逐屏操作并截图 30 余张。</li>
+          <li><b>交互实测：</b>逐屏打开首页、展签、存档室、编目、一周计划、自定着装、分享卡、图录、搭配管理、穿着志、顾问、行囊、年报、备忘、放映、履历卡、陈列管理、档案馆五个分区、设置；实测 8 组搜索词、<code>/</code> 快捷键、同日二次记录、各弹窗滚动深度与可点击区域尺寸。</li>
+          <li><b>代码审阅：</b>app/js 32 个模块约 2.1 万行（连同 index.html / styles.css / app.js），以及 src-tauri 中 AI 请求、生图、归档、媒体与命令注册的关键路径。</li>
+          <li><b>门禁复核：</b>重新运行 <code>cargo test --lib</code>（76/76 通过）与前端 <code>npm test</code>（29/30 通过，唯一失败 p21「记忆上限」经复现定位为真实缺陷 A-17，单跑 5/5 通过），并核对 README 中版本、套件数与截图是否对得上。</li>
+        </ul>
+
+        <h3>没有覆盖到的</h3>
+        <ul>
+          <li>真实 LLM / 生图接口：没有密钥，只审阅代码路径并用打桩验证界面；AI 回答质量与生图效果不作评价。</li>
+          <li>桌面端专属能力：ISNet / fp32 抠图模型、Tauri 原生窗口与关闭落盘、扫码传图的局域网链路、安装包体验——只读代码与降级说明，矩阵中标为「未实测」。</li>
+          <li>性能与长时稳定性：未做数千件藏品或多年日志的压力测试。</li>
+        </ul>
+
+        <p class="limits">报告范围：<code>E:/My software/衣橱·wardrobe</code> 的 v0.14.0 工作区（含未提交的穿搭生图改动）。<code>docs/proposal-mannequin-maquette.html</code>、<code>docs/evaluation-v0.13.0.html</code> 为另案，不在本次审计内。审计过程只读取产品代码，截图落在 <code>src-tauri/target/audit-shots/</code>，未改动任何产品文件。</p>
+      </div>
+      <aside class="factbox" aria-label="审计事实表">
+        <dl>
+          <div><dt>对象版本</dt><dd><b>v0.14.0</b> 工作区（Cargo.toml / package.json / tauri.conf 均已升至 0.14.0，尚未提交）</dd></div>
+          <div><dt>运行方式</dt><dd>浏览器预览（Tauri 能力以降级 / 同源实现替代），数据在 localStorage</dd></div>
+          <div><dt>视口</dt><dd>1480 × 930（桌面）· 390 × 844（触屏）· 夜览主题 · 空库</dd></div>
+          <div><dt>样本数据</dt><dd>18 件藏品 · 4 套搭配 · 130 天 368 条日志（穿着志去重后 337 件次）</dd></div>
+          <div><dt>Rust 门禁</dt><dd><b>cargo test --lib：76 passed / 0 failed</b></dd></div>
+          <div><dt>前端门禁</dt><dd><b id="npmResult">npm test：29 / 30 套件通过</b>（p21 一项偶发失败，复现并定位为 A-17）</dd></div>
+          <div><dt>发现总数</dt><dd>P1 <b>8</b> 条 · P2 <b>9</b> 条 · 阻断级 <b>0</b> 条</dd></div>
+          <div><dt>未实测项</dt><dd>2 项（扫码传图真机链路、桌面端模型与窗口行为）</dd></div>
+        </dl>
+      </aside>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <span><b>衣橱 · MAISON WARDROBE</b> — 功能与顺手度审计 · v0.14.0 工作区</span>
+    <span class="num">AUD-2026-12-31 · 只读审计 · 未改动产品代码</span>
+  </div>
+</footer>
+
+</body>
+</html>

@@ -3,7 +3,7 @@
  * 浏览器预览下用打桩的 fetchWeather 提供 7 天预报；真实 Open-Meteo 字段解析见 cargo test。
  * 运行：node tests/p14.js（或 npm test 全量）
  */
-const { open } = require('./harness');
+const { open, clickHero } = require('./harness');
 
 (async () => {
   const { page, errors, close } = await open();
@@ -46,7 +46,7 @@ const { open } = require('./harness');
       return { exists: !!b, text: (b || {}).textContent || '' };
     });
     check('今日着装提供本周计划入口', heroBtn.exists && /本周计划/.test(heroBtn.text), heroBtn);
-    await page.locator('#openPlanner').click();
+    await clickHero(page, '#openPlanner');
     await page.waitForTimeout(420);
     const init = await page.evaluate(() => {
       const days = [...document.querySelectorAll('#plannerWeek .pl-day')];
@@ -303,7 +303,7 @@ const { open } = require('./harness');
     // ============ 9. 关闭后自定搭配恢复今日模式 ============
     await page.keyboard.press('Escape');
     await page.waitForTimeout(420);
-    await page.locator('#btnCustom').click();
+    await clickHero(page, '#btnCustom');
     await page.waitForTimeout(360);
     const todayMode = await page.evaluate(() => ({
       title: document.querySelector('#styleTitle').textContent,
@@ -311,13 +311,13 @@ const { open } = require('./harness');
       submit: document.querySelector('#styleSubmit').textContent.replace(/\s+/g, ' ').trim(),
       nameHidden: document.querySelector('#styleName').closest('.style-name').hidden
     }));
-    check('自定搭配恢复今日模式文案', /自定着装/.test(todayMode.title) && /组成今天的着装/.test(todayMode.steps) && /今日着此套/.test(todayMode.submit) && !todayMode.nameHidden, todayMode);
+    check('自定搭配恢复今日模式文案', /自定搭配/.test(todayMode.title) && /组成今天的着装/.test(todayMode.steps) && /今日着此套/.test(todayMode.submit) && !todayMode.nameHidden, todayMode);
     await page.keyboard.press('Escape');
     await page.waitForTimeout(300);
 
     // ============ 10. 390px 窄屏不溢出 ============
     await page.setViewportSize({ width: 390, height: 800 });
-    await page.locator('#openPlanner').click().catch(async () => { await page.evaluate(() => openPlanner(TODAY_ISO)); });
+    await clickHero(page, '#openPlanner').catch(async () => { await page.evaluate(() => openPlanner(TODAY_ISO)); });
     await page.waitForTimeout(480);
     const narrow = await page.evaluate(() => {
       const panel = document.querySelector('#plannerModal .planner-panel');

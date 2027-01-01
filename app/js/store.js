@@ -7,12 +7,14 @@
 /* ================= 3. 运行时状态 ================= */
 let db = null;
 const mediaMap = Object.create(null); // 文件名 → dataURL（用户新增藏品成片）
-const state = { cat: CAT_FULL, room: ROOM_FULL, quick: null, q: '', sort: 'curated', selected: null, outfit: 0, appVersion: '0.13.0', aiBusy: false };
+const state = { cat: CAT_FULL, room: ROOM_FULL, quick: null, q: '', sort: 'curated', sortDir: 'asc', selected: null, outfit: 0, appVersion: '0.14.0', aiBusy: false };
 
 const getItem = id => (db ? db.items.find(i => i.id === id) : null);
 // 出藏（v0.2）：归档保留档案与日志，但不再出现在展厅、推荐、自定搭配与在藏统计中
 const isOut = it => !!it && it.status === 'out';
 const inItems = () => (db ? db.items.filter(it => !isOut(it)) : []);
+// 草稿藏品（审计第三批 A-15）：CSV 导入、尚未补图的条目；不参与健康度与闲置 / 重复统计
+const isDraftItem = it => !!(it && it.draft === true && !it.img);
 // 洗护流程（v0.3）：clean 在藏/已归位 · toWash 待洗 · atCleaner 送洗中（兼容旧 wash 布尔）
 const washStateOf = it => {
   if (!it) return 'clean';
@@ -87,17 +89,23 @@ function focusInto(modal) {
 }
 function openModal(modal) {
   if (!modal) return;
+  // UXA-2026 U-01：手机上展签抽屉打开时，任何弹窗接管前先收起抽屉并把焦点还给被点的墙砖
+  if (typeof closeLabelSheet === 'function') closeLabelSheet();
   if (!modal.classList.contains('is-open')) modalFocus.set(modal, document.activeElement);
   modal.classList.add('is-open');
   modal.setAttribute('aria-hidden', 'false');
   document.body.classList.add('modal-open');
   focusInto(modal);
 }
-function closeModal(modal) {
+function closeModal(modal, opts) {
   if (!modal || !modal.classList.contains('is-open')) return;
+  // 弹窗可挂 __closeGuard（如生图进行中）：返回 false 时取消本次关闭
+  if (!(opts && opts.force) && typeof modal.__closeGuard === 'function' && modal.__closeGuard() === false) return;
   modal.classList.remove('is-open');
   modal.setAttribute('aria-hidden', 'true');
   if (!$('.modal.is-open')) document.body.classList.remove('modal-open');
+  // 关闭后通知监听者（用于清理选择态等；监听者若已自行处理应保持幂等）
+  try { modal.dispatchEvent(new CustomEvent('modal:close')); } catch (_) {}
   const back = modalFocus.get(modal);
   modalFocus.delete(modal);
   if (back && back.isConnected && typeof back.focus === 'function') {
@@ -152,16 +160,74 @@ function saveDb() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(flushSave, 180);
 }
+/* ================= 示例衣橱（UXA-2026 U-03） =================
+ * 首启灌入的 seed 藏品带 isSample:true。「清空示例衣橱」只移除带标记的藏品，
+ * 连带清掉只属于它们的穿着日志、搭配与计划 / 行囊引用；你自己录入的藏品原样保留。 */
+function sampleItems() {
+  return Array.isArray(db && db.items) ? db.items.filter(it => it && it.isSample === true) : [];
+}
+function clearSampleWardrobe() {
+  const sampleIds = new Set(sampleItems().map(it => it.id));
+  if (!sampleIds.size) return 0;
+  const removed = sampleIds.size;
+  db.items = db.items.filter(it => !(it && sampleIds.has(it.id)));
+  // 搭配：拆掉示例件后为空的搭配移除；含真实藏品的搭配保留并去掉其中的示例件
+  const oldLooks = Array.isArray(db.looks) ? db.looks : [];
+  const idxMap = new Map();
+  const keptLooks = [];
+  oldLooks.forEach((l, i) => {
+    if (!l || typeof l !== 'object') return;
+    const pieces = Array.isArray(l.pieces) ? l.pieces.filter(id => !sampleIds.has(id)) : [];
+    if (!pieces.length) return;
+    l.pieces = pieces;
+    idxMap.set(i, keptLooks.length);
+    keptLooks.push(l);
+  });
+  db.looks = keptLooks;
+  // 穿着日志：只删指向示例藏品的记录，真实藏品的记录不动
+  db.logs = (db.logs || []).filter(lg => !(lg && sampleIds.has(lg.id)));
+  // 今日已记录搭配的索引随搭配列表重排；指向已删搭配的日期清掉（保存后失效）
+  const rec = (db.settings && db.settings.recorded) || {};
+  Object.keys(rec).forEach(d => {
+    const ni = idxMap.get(rec[d]);
+    if (typeof rec[d] === 'number' && ni != null) rec[d] = ni; else delete rec[d];
+  });
+  // 一周计划 / 行囊：去掉示例件引用，空计划条目直接清掉
+  const planner = (db.settings && db.settings.planner) || {};
+  Object.keys(planner).forEach(k => {
+    const v = planner[k];
+    if (!v || typeof v !== 'object') { delete planner[k]; return; }
+    if (Array.isArray(v.pieceIds)) v.pieceIds = v.pieceIds.filter(id => !sampleIds.has(id));
+    if (!(Array.isArray(v.pieceIds) && v.pieceIds.length) && !v.note) delete planner[k];
+  });
+  const trips = (db.settings && db.settings.trips) || [];
+  trips.forEach(t => {
+    if (t && Array.isArray(t.items)) t.items = t.items.filter(x => !(x && !x.custom && sampleIds.has(x.id)));
+  });
+  // 重新归一（重算穿着次数、清理顾问记忆里指向示例件的引用等）
+  normalizeDb();
+  if (!db.items.some(it => it.id === state.selected)) {
+    const first = inItems().slice().sort((a, b) => a.no - b.no)[0];
+    state.selected = first ? first.id : null;
+  }
+  state.outfit = 0;
+  if (typeof aiLook !== 'undefined') aiLook = null;
+  return removed;
+}
+
 async function flushSave() {
-  if (saving || !dirty || !db) return;
+  saveTimer = null;
+  // 上一次写入尚未结束时再次触发：保留 dirty，等它结束后立即补写，避免改动被吞
+  if (saving) { if (dirty && !saveTimer) saveTimer = setTimeout(flushSave, 120); return; }
+  if (!dirty || !db) return;
   saving = true; dirty = false;
   const snapshot = JSON.parse(JSON.stringify(db));
   try {
     await api.saveDb(snapshot);
   } catch (err) {
     dirty = true;
-    toastError('保存失败：' + esc(String(err && err.message ? err.message : err)) + ' · 稍后自动重试'); 
-    saveTimer = setTimeout(flushSave, 800);
+    toastError('保存失败：' + esc(String(err && err.message ? err.message : err)) + ' · 稍后自动重试');
+    if (!saveTimer) saveTimer = setTimeout(flushSave, 800);
   } finally {
     saving = false;
     if (dirty && !saveTimer) saveTimer = setTimeout(flushSave, 200);
@@ -300,6 +366,8 @@ function normalizeDb() {
   if (s.condition == null) s.condition = '阴';
   if (!s.summary) s.summary = ambientSummary(s.temperature);
   if (!s.prefs || typeof s.prefs !== 'object') s.prefs = {};
+  // A-14：首启引导条是否已收起（旧数据无此字段按未看处理，下次启动展示一次）
+  s.guideDone = s.guideDone === true;
   if (!FILTERS[s.prefs.tone]) s.prefs.tone = 'none';
   if (!SORT_ORDER.includes(s.prefs.sort)) s.prefs.sort = 'curated';
   if (s.weatherAuto == null) s.weatherAuto = true;
@@ -307,6 +375,8 @@ function normalizeDb() {
   if (!['light', 'night', 'auto'].includes(s.theme)) s.theme = 'light';
   if (s.cutoutMode !== 'classic' && s.cutoutMode !== 'auto' && s.cutoutMode !== 'fp32') s.cutoutMode = 'auto';
   if (s.cutoutQuality !== 'fine') s.cutoutQuality = 'standard';
+  // v0.14.0 审计第二批（A-07）：记住设置页上次停留的分区
+  if (typeof s.lastSetSec !== 'string' || !/^set[A-Za-z]+Sec$/.test(s.lastSetSec)) s.lastSetSec = '';
   if (!s.ai || typeof s.ai !== 'object') s.ai = {};
   if (s.ai.enabled == null) s.ai.enabled = false;
   if (s.ai.baseUrl == null) s.ai.baseUrl = '';
@@ -408,6 +478,10 @@ function normalizeDb() {
     if (!it.tone) it.tone = 'blue';
     if (it.wash == null) it.wash = false;
     if (it.isNew == null) it.isNew = false;
+  // A-15：草稿藏品标记（无成片时才成立；补图后写入 img 即自动转正）
+  it.draft = it.draft === true && !it.img;
+  // UXA-2026 U-03：首启示例藏品标记（seed 写入 true；用户新增 / 导入的藏品一律 false）
+  it.isSample = it.isSample === true;
     if (it.featured == null) it.featured = false;
     if (it.status !== 'out') it.status = 'in';
     if (it.outDate == null) it.outDate = '';
@@ -451,9 +525,35 @@ function normalizeDb() {
         name: String(x.name || '').slice(0, 40)
       }));
   });
+  // 审计第二批（A-16）：统一日志口径——同一天同一件只保留第一条；wears / lastFull 一律由日志重算，
+  // 让穿着志件次、档案馆累计穿着、年报与顾问摘要用同一个定义。
+  {
+    const byId = new Map(db.items.map(it => [it.id, it]));
+    const seenLog = new Set();
+    const cleanLogs = [];
+    (db.logs || []).forEach(lg => {
+      if (!lg || typeof lg !== 'object') return;
+      const d = String(lg.d || '').slice(0, 10);
+      const id = typeof lg.id === 'string' ? lg.id.slice(0, 64) : '';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !id) return;
+      const key = d + '|' + id;
+      if (seenLog.has(key)) return;
+      seenLog.add(key);
+      cleanLogs.push({ d, id });
+    });
+    db.logs = cleanLogs;
+    db.items.forEach(it => { it.wears = 0; it.lastFull = null; });
+    db.logs.forEach(lg => {
+      const it = byId.get(lg.id);
+      if (!it) return;
+      it.wears = (it.wears || 0) + 1;
+      if (!it.lastFull || lg.d > it.lastFull) it.lastFull = lg.d;
+    });
+    db.items.forEach(it => { if (it.wears > 0) it.isNew = false; });
+  }
   db.looks.forEach(l => {
     if (!Array.isArray(l.pieces)) l.pieces = [];
-    // v0.9.0 造型集：收入图录的搭配带 book { note, scene, season, keptAt }
+    // v0.9.0 图录：收入图录的搭配带 book { note, scene, season, keptAt }
     if (l.book && typeof l.book === 'object' && !Array.isArray(l.book)) {
       const scene = ['日常', '通勤', '约会', '正式', '旅行', '居家'].includes(l.book.scene) ? l.book.scene : '日常';
       const season = ['四季', '春秋', '春夏', '秋冬'].includes(l.book.season) ? l.book.season : '四季';

@@ -3,7 +3,7 @@
  * 这是可在日常提交前快速执行的守护网。
  */
 const assert = require('assert');
-const { open } = require('./harness');
+const { open, clickHero } = require('./harness');
 
 (async () => {
   const { page, errors, close } = await open();
@@ -24,7 +24,8 @@ const { open } = require('./harness');
     check('今日着装标题与展签有内容', home.heroTitle.length > 0 && home.labelName.length > 0, home);
     check('馆藏计数显示 18 件', /18 件/.test(home.count), home.count);
 
-    // 五个弹窗：打开 → 可见 → Esc 关闭（顶部导航的“存档室 / 档案馆”也是弹窗入口）
+    // 五个弹窗：打开 → 可见 → Esc 关闭（顶部导航的“入藏室 / 档案馆”也是弹窗入口）
+    const HERO_MENU = new Set(['#openJournalHero', '#btnCustom']);
     const modals = [
       ['#openSettings', '.set-panel'],
       ['#openLabTop', '.lab-panel'],
@@ -33,7 +34,8 @@ const { open } = require('./harness');
       ['#btnCustom', '.style-panel']
     ];
     for (const [trigger, panel] of modals) {
-      await page.locator(trigger).first().click();
+      if (HERO_MENU.has(trigger)) await clickHero(page, trigger);
+      else await page.locator(trigger).first().click();
       await page.waitForTimeout(520);
       const open = await page.locator(panel).isVisible();
       await page.keyboard.press('Escape');
@@ -53,7 +55,7 @@ const { open } = require('./harness');
     }
     check('弹窗开关后无页面异常', errors.length === 0, errors.slice(0, 2));
 
-    // 顶部导航（v0.10.0 合并为「衣橱 / 存档室 / 档案馆」）与首屏「下看馆藏」均可点击
+    // 顶部导航（v0.10.0 合并为「衣橱 / 入藏室 / 档案馆」）与首屏「下看馆藏」均可点击
     for (const nav of ['hall']) {
       await page.locator(`.nav-btn[data-nav="${nav}"]`).first().click();
       await page.waitForTimeout(260);

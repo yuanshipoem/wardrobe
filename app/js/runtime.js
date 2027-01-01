@@ -200,6 +200,15 @@ const api = IS_TAURI ? {
   aiModels: cfg => TAURI.core.invoke('ai_models', {
     baseUrl: cfg.baseUrl, apiKey: cfg.apiKey
   }),
+  // v0.14.0：穿搭生图（仅在用户开启照片授权并确认发送清单后调用）
+  aiGenerateOutfit: cfg => TAURI.core.invoke('ai_generate_outfit', {
+    baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, model: cfg.model,
+    prompt: cfg.prompt, images: cfg.images, size: cfg.size || '1024x1536',
+    sessionId: AI_SESSION_ID, requestId: cfg.requestId || null
+  }),
+  // 审计第二批（A-12）：取消一次进行中的生图等待（后端按 requestId 中止请求）
+  cancelGenerateOutfit: requestId => TAURI.core.invoke('cancel_generate_outfit', { requestId: requestId || '' }),
+  clearGeneratedImages: () => TAURI.core.invoke('clear_generated_images'),
   cutoutModels: () => TAURI.core.invoke('cutout_models'),
   cutoutDownloadModel: id => TAURI.core.invoke('cutout_download_model', { id }),
   cutoutImportModel: (id, dataB64) => TAURI.core.invoke('cutout_import_model', { id, dataB64 }),
@@ -286,7 +295,7 @@ const api = IS_TAURI ? {
   },
   async deleteMedia() { /* noop */ },
   async revealData() { return '浏览器预览模式：数据保存在 localStorage'; },
-  async appVersion() { return '0.13.0'; },
+  async appVersion() { return '0.14.0'; },
   async cutoutModels() { return []; },
   async cutoutDownloadModel() { throw new Error('预览模式不支持模型下载，请用桌面版'); },
   async cutoutImportModel() { throw new Error('预览模式不支持模型导入，请用桌面版'); },
@@ -531,7 +540,7 @@ const api = IS_TAURI ? {
     return { removedFiles: 0, freedBytes: 0, cleanedFields: 0, audit };
   },
   async checkUpdate() {
-    const current = String(state.appVersion || '0.13.0').replace(/^v/i, '');
+    const current = String(state.appVersion || '0.14.0').replace(/^v/i, '');
     let resp;
     try {
       resp = await fetch('https://api.github.com/repos/yuanshipoem/wardrobe/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
@@ -560,7 +569,7 @@ const api = IS_TAURI ? {
     if (!/^https:\/\/github\.com\/yuanshipoem\/wardrobe\//.test(u)) throw new Error('只允许打开本项目的 GitHub 页面');
     window.open(u, '_blank', 'noopener');
   },
-  // 浏览器预览模式没有本机网络服务：用内存收件箱模拟整个「扫码 → 收图 → 送入存档室」流程，
+  // 浏览器预览模式没有本机网络服务：用内存收件箱模拟整个「扫码 → 收图 → 送入入藏室」流程，
   // 界面会明确标注预览态；真实局域网直传仅在桌面版启用。
   async scanStart() {
     return { active: true, supported: true, preview: true, url: location.origin + '/scan-preview', token: 'preview', ip: '127.0.0.1', port: Number(location.port) || 80, received: previewScanInbox.length, ids: previewScanInbox.map(x => x.id) };
@@ -579,6 +588,78 @@ const api = IS_TAURI ? {
   },
   async scanStop() {
     return { active: false, supported: true, preview: true, url: '', token: '', ip: '', port: 0, received: 0 };
+  },
+  // v0.14.0：浏览器预览下的生图仅保留在内存映射，不落盘
+  async aiGenerateOutfit(cfg) {
+    return browserAiGenerateOutfit(cfg);
+  },
+  async cancelGenerateOutfit(requestId) {
+    return browserCancelGenerateOutfit(requestId);
+  },
+  async clearGeneratedImages() {
+    return browserClearGeneratedImages();
   }
 };
 const previewScanInbox = [];
+
+// 浏览器预览模式：把真实衣物成片以 multipart 发往 OpenAI 兼容 /images/edits，结果留在内存映射
+const browserGenAborts = new Map();
+function browserCancelGenerateOutfit(requestId) {
+  const ctrl = browserGenAborts.get(String(requestId || ''));
+  if (!ctrl) return false;
+  ctrl.abort();
+  return true;
+}
+async function browserAiGenerateOutfit(cfg) {
+  const base = String(cfg && cfg.baseUrl || '').trim().replace(/\/+$/, '');
+  if (!base) throw new Error('未填写生图接口地址');
+  const url = /\/images\/edits$/.test(base)
+    ? base
+    : base.replace(/\/(chat\/completions|models)$/, '') + '/images/edits';
+  const model = String(cfg.model || '').trim();
+  if (!model) throw new Error('未填写生图模型名称');
+  const imgs = Array.isArray(cfg.images) ? cfg.images.slice(0, 6) : [];
+  if (!imgs.length) throw new Error('请提供至少一张衣物成片');
+  const form = new FormData();
+  form.append('model', model);
+  form.append('prompt', String(cfg.prompt || '').trim());
+  form.append('size', cfg.size || '1024x1536');
+  form.append('n', '1');
+  form.append('response_format', 'b64_json');
+  for (let i = 0; i < imgs.length; i++) {
+    const blob = await (await fetch(imgs[i])).blob();
+    form.append('image', blob, `item-${i + 1}.png`);
+  }
+  const headers = {};
+  if (cfg.apiKey && cfg.apiKey.trim()) headers.Authorization = 'Bearer ' + cfg.apiKey.trim();
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  const rid = String(cfg && cfg.requestId || '');
+  if (ctrl && rid) browserGenAborts.set(rid, ctrl);
+  let resp, text;
+  try {
+    resp = await fetch(url, { method: 'POST', headers, body: form, signal: ctrl ? ctrl.signal : undefined });
+    text = await resp.text();
+  } catch (_) {
+    if (ctrl && ctrl.signal.aborted) throw new Error('已取消生成');
+    throw new Error('浏览器直接请求生图接口被跨域限制（CORS），请在桌面版中使用');
+  } finally {
+    if (rid) browserGenAborts.delete(rid);
+  }
+  if (!resp.ok) throw new Error('生图服务返回 ' + resp.status + '：' + text.slice(0, 180));
+  let j;
+  try { j = JSON.parse(text); } catch (_) { throw new Error('生图服务返回不是有效 JSON'); }
+  const first = (j.data && j.data[0]) || (j.output && j.output[0]) || j;
+  const b64 = first && (first.b64_json || first.image);
+  if (!b64 || /^https?:/.test(b64)) throw new Error('生图服务未返回可直接保存的图片数据，请使用桌面版');
+  const dataUrl = /^data:image\//.test(b64) ? b64 : 'data:image/png;base64,' + b64;
+  const name = `u-gen-${Date.now()}-1.png`;
+  mediaMap[name] = dataUrl;
+  return { name, url: dataUrl, model, preview: true };
+}
+async function browserClearGeneratedImages() {
+  let n = 0;
+  Object.keys(mediaMap).forEach(k => {
+    if (/^u-gen-.*\.png$/.test(k)) { delete mediaMap[k]; n++; }
+  });
+  return n;
+}

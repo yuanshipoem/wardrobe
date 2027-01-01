@@ -89,7 +89,7 @@ function renderRecutBox() {
     if (!recutState.running && recutState.finished && recutState.failures.length) {
       note.textContent = '失败已跳过：' + recutState.failures.slice(0, 6).map(x => `${x.name}（${x.reason}）`).join('；') + (recutState.failures.length > 6 ? ` 等 ${recutState.failures.length} 件` : '');
     } else {
-      note.textContent = '逐件用原片按当前精度重抠并覆盖成片；覆盖前旧成片保留为 -auto.png 备份，可在存档室修边里「恢复自动」找回。单件失败会跳过，不中断队列。';
+      note.textContent = '逐件用原片按当前精度重抠并覆盖成片；覆盖前旧成片保留为 -auto.png 备份，可在入藏室修边里「恢复自动」找回。单件失败会跳过，不中断队列。';
     }
   }
   box.classList.toggle('is-paused', recutState.running && recutState.paused);

@@ -1,0 +1,863 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>衣橱 · MAISON WARDROBE — 体验审计报告（v0.14.0）</title>
+<style>
+/* ============ 字体：沿用随包离线字体，失败时退回系统衬线 / 无衬线 ============ */
+@font-face{font-family:'Noto Serif SC';font-style:normal;font-weight:300;font-display:swap;src:url('../app/fonts/noto-serif-sc-chinese-simplified-300-normal.woff2') format('woff2');}
+@font-face{font-family:'Noto Serif SC';font-style:normal;font-weight:400;font-display:swap;src:url('../app/fonts/noto-serif-sc-chinese-simplified-400-normal.woff2') format('woff2');}
+@font-face{font-family:'Noto Serif SC';font-style:normal;font-weight:600;font-display:swap;src:url('../app/fonts/noto-serif-sc-chinese-simplified-600-normal.woff2') format('woff2');}
+@font-face{font-family:'Noto Sans SC';font-style:normal;font-weight:500;font-display:swap;src:url('../app/fonts/noto-sans-sc-chinese-simplified-500-normal.woff2') format('woff2');}
+@font-face{font-family:'Archivo';font-style:normal;font-weight:100 900;font-display:swap;src:url('../app/fonts/archivo-latin-wght-normal.woff2') format('woff2');}
+@font-face{font-family:'Cormorant Garamond';font-style:italic;font-weight:400;font-display:swap;src:url('../app/fonts/cormorant-garamond-latin-400-italic.woff2') format('woff2');}
+
+/* ============ 设计令牌 ============ */
+:root{
+  --paper:#F2EFE8;
+  --paper-2:#E8E3D8;
+  --card:#FAF8F3;
+  --ink:#17140F;
+  --ink-2:#4F483E;
+  --ink-3:#7A7264;
+  --rule:#D3CBBB;
+  --rule-2:#B9AF9C;
+  --red:#9B2A21;
+  --red-bg:#F4E5E1;
+  --amber:#875716;
+  --amber-bg:#F3E8D4;
+  --green:#2E5946;
+  --green-bg:#E2EBE4;
+  --blue:#2B4A65;
+  --blue-bg:#E2E9EF;
+  --bronze:#8B693E;
+  --serif:'Noto Serif SC','Songti SC','Source Han Serif SC','STSong',serif;
+  --sans:'Noto Sans SC','PingFang SC','Microsoft YaHei','Hiragino Sans GB',sans-serif;
+  --mono:'Archivo','Cascadia Mono','Consolas','SFMono-Regular',monospace;
+  --edit:'Cormorant Garamond',Georgia,serif;
+  --maxw:1140px;
+  --gut:clamp(18px,4vw,56px);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important;animation:none!important}}
+body{
+  margin:0;background:var(--paper);color:var(--ink);
+  font-family:var(--sans);font-size:15px;line-height:1.78;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+  background-image:radial-gradient(rgba(23,20,15,.028) 1px,transparent 1px);
+  background-size:5px 5px;
+}
+::selection{background:var(--ink);color:var(--paper)}
+a{color:inherit;text-decoration:none}
+em{font-style:normal}
+.wrap{max-width:var(--maxw);margin:0 auto;padding-inline:var(--gut)}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.edit{font-family:var(--edit);font-style:italic;font-weight:400;letter-spacing:.02em}
+.kicker{font-family:var(--mono);font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:var(--ink-3);margin:0 0 10px;display:flex;align-items:center;gap:10px}
+.kicker::after{content:"";height:1px;flex:1;background:var(--rule)}
+
+/* ============ 报头 ============ */
+.mast{border-bottom:3px double var(--ink);padding:22px 0 16px;background:var(--paper)}
+.mast-in{max-width:var(--maxw);margin:0 auto;padding-inline:var(--gut);display:flex;justify-content:space-between;gap:24px;align-items:flex-end;flex-wrap:wrap}
+.brand b{display:block;font-family:var(--serif);font-weight:600;font-size:21px;letter-spacing:.06em}
+.brand span{display:block;margin-top:4px;font-family:var(--mono);font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--ink-3)}
+.mast dl{display:flex;gap:clamp(14px,2.4vw,34px);margin:0;flex-wrap:wrap}
+.mast dt{font-size:10.5px;letter-spacing:.14em;color:var(--ink-3);font-family:var(--mono);text-transform:uppercase}
+.mast dd{margin:2px 0 0;font-size:12.5px;color:var(--ink-2)}
+
+/* ============ 粘性目录 ============ */
+.toc{position:sticky;top:0;z-index:20;background:rgba(242,239,232,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--rule)}
+.toc-in{max-width:var(--maxw);margin:0 auto;padding:0 var(--gut);display:flex;gap:clamp(14px,3vw,34px);overflow-x:auto;scrollbar-width:none}
+.toc-in::-webkit-scrollbar{display:none}
+.toc a{flex:none;padding:13px 0 11px;font-size:12px;letter-spacing:.12em;color:var(--ink-2);border-bottom:2px solid transparent;transition:color .15s,border-color .15s}
+.toc a:hover,.toc a:focus-visible{color:var(--ink);border-color:var(--ink)}
+.toc a b{font-family:var(--mono);font-weight:500;font-size:10.5px;color:var(--ink-3);margin-right:6px}
+
+section{scroll-margin-top:64px}
+.sec{padding:clamp(46px,6vw,84px) 0 0}
+
+/* ============ 总评 ============ */
+.hero{padding-top:clamp(36px,5vw,64px);display:grid;grid-template-columns:1.2fr .8fr;gap:clamp(26px,3.4vw,50px);align-items:start}
+.hero h1{font-family:var(--serif);font-weight:400;font-size:clamp(36px,4.5vw,59px);line-height:1.17;letter-spacing:.02em;margin:0 0 24px}
+.hero h1 em{color:var(--red);font-weight:400}
+.hero .lede{font-size:16px;line-height:1.95;color:var(--ink-2);max-width:36em;margin:0 0 22px}
+.hero .sig{display:flex;gap:26px;flex-wrap:wrap;font-size:12px;color:var(--ink-3);border-top:1px solid var(--rule);padding-top:14px;max-width:36em}
+.hero .sig b{display:block;font-family:var(--mono);font-size:21px;font-weight:500;color:var(--ink);letter-spacing:-.01em}
+.hero .sig i{font-style:normal;font-size:11px;letter-spacing:.08em}
+
+.score{position:relative;background:var(--card);border:1px solid var(--ink);padding:26px 28px 22px;box-shadow:7px 7px 0 var(--paper-2)}
+.score .tag-row{display:flex;justify-content:space-between;align-items:baseline}
+.score .big{font-family:var(--serif);font-weight:600;font-size:clamp(84px,8.8vw,124px);line-height:.95;letter-spacing:-.03em;margin:8px 0 2px;display:flex;align-items:baseline;gap:8px;flex-wrap:nowrap;white-space:nowrap}
+.score .big small{font-family:var(--mono);font-size:16px;font-weight:500;color:var(--ink-3);letter-spacing:0;white-space:nowrap;flex:none}
+.score .grade{display:inline-flex;align-items:center;gap:9px;font-size:13px;letter-spacing:.06em;margin:6px 0 18px}
+.score .grade b{font-family:var(--mono);background:var(--ink);color:var(--paper);padding:3px 9px;font-size:12.5px;letter-spacing:.06em}
+.ruler{position:relative;height:30px;border-top:1px solid var(--rule-2);margin:6px 0 6px;background:
+  repeating-linear-gradient(90deg,var(--rule-2) 0 1px,transparent 1px 10%) top/100% 9px no-repeat,
+  repeating-linear-gradient(90deg,var(--rule-2) 0 1px,transparent 1px 2%) top/100% 5px no-repeat}
+.ruler .fill{position:absolute;left:0;top:-1px;height:3px;width:80.5%;background:var(--red)}
+.ruler .pin{position:absolute;left:80.5%;top:-8px;width:1px;height:22px;background:var(--red)}
+.ruler .scale{position:absolute;left:0;right:0;top:12px;display:flex;justify-content:space-between;font-family:var(--mono);font-size:10px;color:var(--ink-3)}
+.score .foot{border-top:1px solid var(--rule);margin-top:12px;padding-top:11px;font-size:11.5px;color:var(--ink-3);line-height:1.7;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.seal{position:absolute;right:-22px;top:-30px;width:108px;height:108px;border-radius:50%;border:2px solid var(--red);color:var(--red);display:grid;place-items:center;text-align:center;transform:rotate(9deg);opacity:.86;mix-blend-mode:multiply;font-family:var(--serif);pointer-events:none}
+.seal::before{content:"";position:absolute;inset:5px;border-radius:50%;border:1px solid var(--red)}
+.seal b{display:block;font-size:20px;letter-spacing:.16em;line-height:1.15;font-weight:600}
+.seal span{display:block;font-family:var(--mono);font-size:8.5px;letter-spacing:.14em;margin-top:4px}
+
+/* ============ 四条结论 ============ */
+.takes{display:grid;grid-template-columns:repeat(4,1fr);gap:0;border-top:1px solid var(--ink);border-bottom:1px solid var(--ink);margin-top:clamp(36px,5vw,60px)}
+.take{padding:22px 22px 24px;border-right:1px solid var(--rule)}
+.take:last-child{border-right:0}
+.take .k{font-family:var(--mono);font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--ink-3);display:block;margin-bottom:10px}
+.take h3{font-family:var(--serif);font-weight:600;font-size:19px;line-height:1.35;margin:0 0 9px;letter-spacing:.02em}
+.take p{margin:0;font-size:13px;line-height:1.8;color:var(--ink-2)}
+.take.t-red h3{color:var(--red)}
+.take.t-green h3{color:var(--green)}
+
+/* ============ 通用节标题 ============ */
+.sec-head{display:flex;align-items:baseline;justify-content:space-between;gap:20px;border-bottom:1px solid var(--ink);padding-bottom:12px;margin-bottom:26px;flex-wrap:wrap}
+.sec-head h2{font-family:var(--serif);font-weight:600;font-size:clamp(25px,3vw,34px);letter-spacing:.03em;margin:0}
+.sec-head h2 em{font-family:var(--edit);color:var(--ink-3);font-size:.62em;margin-left:12px;letter-spacing:.04em}
+.sec-head p{margin:0;font-size:12.5px;color:var(--ink-3);max-width:34em}
+
+/* ============ 评分表 ============ */
+.sc{border-top:1px solid var(--rule)}
+.sc-row{display:grid;grid-template-columns:minmax(150px,1.05fr) 54px minmax(160px,1.5fr) 62px minmax(200px,2fr);gap:16px;align-items:center;padding:15px 4px;border-bottom:1px solid var(--rule)}
+.sc-row.head{padding:9px 4px;font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;color:var(--ink-3);text-transform:uppercase}
+.sc-d{font-family:var(--serif);font-weight:600;font-size:16.5px;letter-spacing:.02em}
+.sc-d small{display:block;font-family:var(--mono);font-weight:400;font-size:10px;letter-spacing:.12em;color:var(--ink-3);margin-top:2px;text-transform:uppercase}
+.sc-w,.sc-s{font-family:var(--mono);font-size:13px;font-variant-numeric:tabular-nums}
+.sc-s{font-size:19px;font-weight:500;text-align:right}
+.sc-s.low{color:var(--red)}
+.sc-s.mid{color:var(--amber)}
+.bar{position:relative;height:12px;border-bottom:1px solid var(--rule-2);
+  background:repeating-linear-gradient(90deg,var(--rule) 0 1px,transparent 1px 10%)}
+.bar i{position:absolute;left:0;bottom:0;height:7px;background:var(--ink)}
+.bar.low i{background:var(--red)}
+.bar.mid i{background:var(--amber)}
+.sc-n{font-size:12.5px;color:var(--ink-2);line-height:1.65}
+.sc-note{margin-top:18px;font-size:13px;color:var(--ink-2);line-height:1.85;max-width:54em}
+.sc-note b{color:var(--ink)}
+
+/* ============ 功能矩阵 ============ */
+.mx-group{margin-top:34px}
+.mx-group:first-of-type{margin-top:6px}
+.mx-h{display:flex;align-items:baseline;gap:14px;margin:0 0 10px}
+.mx-h h3{font-family:var(--serif);font-weight:600;font-size:19px;margin:0;letter-spacing:.03em}
+.mx-h span{font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;color:var(--ink-3);text-transform:uppercase}
+.mx{width:100%;border-collapse:collapse}
+.mx th{font-family:var(--mono);font-weight:400;font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3);text-align:left;padding:8px 10px 8px 0;border-bottom:1px solid var(--ink)}
+.mx td{padding:13px 14px 13px 0;border-bottom:1px solid var(--rule);vertical-align:top;font-size:13px;line-height:1.72;color:var(--ink-2)}
+.mx td.m-name{width:19%;color:var(--ink)}
+.mx td.m-name b{font-family:var(--serif);font-weight:600;font-size:15px;display:block;letter-spacing:.02em;line-height:1.4}
+.mx td.m-name span{font-family:var(--mono);font-size:10px;letter-spacing:.1em;color:var(--ink-3);display:block;margin-top:3px}
+.mx td.m-st{width:94px;white-space:nowrap}
+.mx td.m-do{width:39%}
+.mx td.m-gap{width:auto}
+.mx td.m-gap.has-gap{border-left:2px solid var(--amber);padding-left:12px}
+.st{display:inline-flex;align-items:center;gap:6px;font-size:12px;letter-spacing:.04em;white-space:nowrap}
+.st i{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}
+.st.ok{color:var(--green)} .st.ok i{background:var(--green)}
+.st.warn{color:var(--amber)} .st.warn i{background:transparent;border:1.5px solid var(--amber);box-sizing:border-box;background:linear-gradient(90deg,var(--amber) 50%,transparent 50%)}
+.st.na{color:var(--ink-3)} .st.na i{background:transparent;border:1.5px solid var(--ink-3);box-sizing:border-box}
+.legend{display:flex;gap:22px;flex-wrap:wrap;font-size:12px;color:var(--ink-3);margin:0 0 4px}
+.arena{display:flex;gap:26px;flex-wrap:wrap;margin-bottom:6px}
+.arena b{font-family:var(--mono);font-size:22px;font-weight:500;color:var(--ink);margin-right:5px}
+
+/* ============ 检验发现 ============ */
+.find{display:grid;grid-template-columns:96px 1fr;gap:0 22px;padding:24px 0 26px;border-top:1px solid var(--rule);position:relative}
+.find:first-of-type{border-top:1px solid var(--ink)}
+.find .rail{display:flex;flex-direction:column;align-items:flex-start;gap:12px}
+.find .code{font-family:var(--mono);font-size:12.5px;letter-spacing:.1em;color:var(--ink-3)}
+.stamp{display:inline-flex;align-items:center;justify-content:center;min-width:54px;padding:3px 9px;border:2px solid currentColor;font-family:var(--mono);font-weight:600;font-size:12px;letter-spacing:.1em;transform:rotate(-3deg);border-radius:2px}
+.stamp.p1{color:var(--red);background:var(--red-bg)}
+.stamp.p2{color:var(--amber);background:var(--amber-bg)}
+.stamp.ok{color:var(--green);background:var(--green-bg)}
+.find h3{font-family:var(--serif);font-weight:600;font-size:20px;line-height:1.42;letter-spacing:.02em;margin:0 0 9px}
+.find .loc{font-family:var(--mono);font-size:11.5px;color:var(--ink-3);letter-spacing:.02em;margin:0 0 12px;word-break:break-word}
+.find .loc b{color:var(--blue);font-weight:500}
+.find p{margin:0 0 10px;font-size:13.5px;line-height:1.85;color:var(--ink-2);max-width:58em}
+.ev{position:relative;margin:12px 0 13px;padding:11px 14px 11px 16px;background:var(--blue-bg);border-left:2px solid var(--blue);font-size:12.5px;line-height:1.75;color:var(--ink-2);max-width:58em}
+.ev b{font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--blue);display:block;margin-bottom:3px;font-weight:600}
+.ev code,.loc code,.inline-code{font-family:var(--mono);font-size:12px;background:rgba(23,20,15,.055);padding:1px 5px;border-radius:2px}
+.sug{font-size:13.5px;line-height:1.8;color:var(--ink);max-width:58em;margin:0}
+.sug b{font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;color:var(--red);margin-right:8px;text-transform:uppercase;font-weight:600}
+.p2 .sug b{color:var(--amber)}
+
+/* ============ 做得好的 ============ */
+.passes{display:grid;grid-template-columns:1fr 1fr;gap:0 44px;border-top:1px solid var(--ink)}
+.pass{display:grid;grid-template-columns:30px 1fr;gap:12px;padding:18px 0 19px;border-bottom:1px solid var(--rule)}
+.pass .tick{width:22px;height:22px;border:1.5px solid var(--green);color:var(--green);display:grid;place-items:center;font-size:12px;font-family:var(--mono);margin-top:2px}
+.pass h4{font-family:var(--serif);font-weight:600;font-size:16px;line-height:1.4;margin:0 0 5px;letter-spacing:.02em}
+.pass p{margin:0;font-size:13px;line-height:1.78;color:var(--ink-2)}
+
+/* ============ 路线图 ============ */
+.road{display:grid;grid-template-columns:repeat(3,1fr);gap:22px}
+.leg{background:var(--card);border:1px solid var(--rule);border-top:3px solid var(--ink);padding:20px 20px 22px;display:flex;flex-direction:column}
+.leg:nth-child(1){border-top-color:var(--red)}
+.leg:nth-child(2){border-top-color:var(--amber)}
+.leg:nth-child(3){border-top-color:var(--green)}
+.leg .when{font-family:var(--mono);font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--ink-3)}
+.leg h3{font-family:var(--serif);font-weight:600;font-size:20px;margin:6px 0 3px;letter-spacing:.02em}
+.leg .cost{font-size:12px;color:var(--ink-3);margin-bottom:14px}
+.leg ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.leg li{font-size:13px;line-height:1.68;color:var(--ink-2);display:grid;grid-template-columns:46px 1fr;gap:9px}
+.leg li b{font-family:var(--mono);font-size:11px;font-weight:500;letter-spacing:.04em;color:var(--ink);padding-top:2px}
+.leg li span b{display:inline;padding:0;font-family:inherit;font-weight:600;color:var(--ink)}
+
+/* ============ 方法 ============ */
+.method{display:grid;grid-template-columns:1.05fr .95fr;gap:clamp(24px,4vw,56px)}
+.method h3{font-family:var(--serif);font-weight:600;font-size:18px;margin:22px 0 8px;letter-spacing:.02em}
+.method h3:first-child{margin-top:0}
+.method p{font-size:13.5px;line-height:1.86;color:var(--ink-2);margin:0 0 10px;max-width:40em}
+.method ul{margin:6px 0 0;padding:0;list-style:none}
+.method li{font-size:13px;line-height:1.8;color:var(--ink-2);padding-left:16px;position:relative}
+.method li::before{content:"—";position:absolute;left:0;color:var(--ink-3)}
+.factbox{border:1px solid var(--rule);background:var(--card);padding:6px 20px 14px}
+.factbox dl{margin:0}
+.factbox div{display:grid;grid-template-columns:104px 1fr;gap:12px;padding:9px 0;border-bottom:1px solid var(--rule);font-size:12.5px;line-height:1.65}
+.factbox div:last-child{border-bottom:0}
+.factbox dt{font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3);padding-top:2px}
+.factbox dd{margin:0;color:var(--ink-2)}
+.factbox dd b{color:var(--ink);font-weight:600}
+.limits{margin-top:12px;font-size:12px;color:var(--ink-3);line-height:1.75}
+
+/* ============ 页脚 ============ */
+footer{margin-top:clamp(56px,7vw,96px);border-top:3px double var(--ink);padding:20px 0 40px}
+footer .wrap{display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap;font-size:11.5px;color:var(--ink-3);letter-spacing:.04em}
+footer b{font-family:var(--serif);color:var(--ink);font-weight:600;letter-spacing:.06em}
+
+/* ============ 响应式 ============ */
+@media (max-width:960px){
+  .hero{grid-template-columns:1fr}
+  .score{max-width:520px}
+  .takes{grid-template-columns:1fr 1fr}
+  .take:nth-child(2){border-right:0}
+  .take:nth-child(-n+2){border-bottom:1px solid var(--rule)}
+  .road{grid-template-columns:1fr}
+  .method{grid-template-columns:1fr}
+  .passes{grid-template-columns:1fr;gap:0}
+  .sc-row{grid-template-columns:1fr 46px 1fr 46px;gap:8px 12px}
+  .sc-row .sc-n{grid-column:1/-1}
+  .sc-row.head{display:none}
+}
+@media (max-width:760px){
+  body{font-size:14px}
+  .takes{grid-template-columns:1fr}
+  .take{border-right:0;border-bottom:1px solid var(--rule)}
+  .take:last-child{border-bottom:0}
+  .find{grid-template-columns:1fr;gap:12px}
+  .find .rail{flex-direction:row;align-items:center}
+  /* 矩阵表改为堆叠卡片 */
+  .mx,.mx tbody,.mx tr,.mx td{display:block;width:auto}
+  .mx thead{display:none}
+  .mx tr{border-bottom:1px solid var(--rule);padding:14px 0 12px}
+  .mx td{border:0;padding:0 0 8px}
+  .mx td.m-name,.mx td.m-st,.mx td.m-do,.mx td.m-gap{width:auto}
+  .mx td.m-st{margin:2px 0 8px}
+  .mx td.m-gap.has-gap{border-left:0;padding-left:0}
+  .mx td::before{content:attr(data-l);display:block;font-family:var(--mono);font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-3);margin-bottom:2px}
+  .mx td.m-name::before,.mx td.m-st::before{display:none}
+  .score .big{font-size:96px}
+  .seal{width:88px;height:88px;right:-8px;top:-26px}
+  .seal b{font-size:16px}
+  .mast dl{gap:12px 22px}
+}
+@media print{
+  .toc{display:none}
+  body{background:#fff;font-size:11px}
+  .find,.pass,.take,.leg,.score,.mx tr{break-inside:avoid}
+  .sec{padding-top:28px}
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+
+/* ============ 体验审计补充 ============ */
+.st.bad{color:var(--red)} .st.bad i{background:var(--red)}
+.stamp.p3{color:var(--ink-2);background:var(--paper-2)}
+.p3 .sug b{color:var(--ink-2)}
+.tb{width:100%;border-collapse:collapse;margin-top:6px}
+.tb th{font-family:var(--mono);font-weight:400;font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3);text-align:left;padding:8px 10px 8px 0;border-bottom:1px solid var(--ink)}
+.tb td{padding:11px 14px 11px 0;border-bottom:1px solid var(--rule);vertical-align:top;font-size:13px;line-height:1.72;color:var(--ink-2)}
+.tb td:first-child{width:22%;color:var(--ink);font-weight:600}
+.tb td:nth-child(2){width:60%}
+.tb td:last-child{width:18%}
+.fig{margin:0;border:1px solid var(--rule);background:var(--card);padding:10px 10px 9px}
+.fig img{display:block;width:100%;height:auto;border:1px solid var(--rule)}
+.fig figcaption{font-size:12px;line-height:1.7;color:var(--ink-3);padding:9px 2px 2px;max-width:62em}
+.fig figcaption b{color:var(--ink);font-weight:600}
+.fig.wide{margin:22px 0 6px}
+.figs.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;margin:22px 0 6px}
+.figs.pair .fig{max-width:360px}
+@media (max-width:760px){
+  .figs.pair{grid-template-columns:1fr}
+  .tb,.tb tbody,.tb tr,.tb td{display:block;width:auto}
+  .tb thead{display:none}
+  .tb tr{border-bottom:1px solid var(--rule);padding:12px 0 10px}
+  .tb td{border:0;padding:0 0 6px;width:auto!important}
+  .tb td::before{content:attr(data-l);display:block;font-family:var(--mono);font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-3);margin-bottom:2px}
+}
+@media print{
+  .fig{break-inside:avoid}
+}
+</style>
+</head>
+<body>
+
+<header class="mast">
+  <div class="mast-in">
+    <div class="brand">
+      <b>衣橱 · MAISON WARDROBE</b>
+      <span>体验审计报告 · UX Audit</span>
+    </div>
+    <dl>
+      <div><dt>报告编号</dt><dd>UXA-2027-01-01</dd></div>
+      <div><dt>审计对象</dt><dd>v0.14.0 工作区（未提交）</dd></div>
+      <div><dt>审计日期</dt><dd>2027.01.01</dd></div>
+      <div><dt>报告性质</dt><dd>只读体验审计 · 未改产品代码</dd></div>
+    </dl>
+  </div>
+</header>
+
+<nav class="toc" aria-label="报告目录">
+  <div class="toc-in">
+    <a href="#verdict"><b>01</b>总评</a>
+    <a href="#score"><b>02</b>记分卡</a>
+    <a href="#flow"><b>03</b>动线实测</a>
+    <a href="#findings"><b>04</b>体验发现</a>
+    <a href="#passes"><b>05</b>做得好的</a>
+    <a href="#road"><b>06</b>路线图</a>
+    <a href="#method"><b>07</b>方法与局限</a>
+  </div>
+</nav>
+
+<main class="wrap">
+
+  <!-- ================= 01 总评 ================= -->
+  <section id="verdict" class="hero">
+    <div>
+      <p class="kicker">总体判定 · Overall</p>
+      <h1>桌面很顺，<br>工艺很细，<br><em>手机要滚 4,120px。</em></h1>
+      <p class="lede">这是一份只读体验审计。不数功能，只看人怎么用：第一次打开先看到什么、想给某件衣服做件事要走几步、点错之后能不能回来。我们在 1480×930 与 390×844 两个视口实际跑了首页与 20 个面板，量了首屏控件数、字号分布、滚动屏数、Tab 站数，以及点击之后页面的真实位置。桌面端的主循环（看一套 → 着此套 → 可撤销）和三步入藏已经相当顺；失分集中在移动端动线、两对近义命名，以及几处「再走一步就好」的小折返。</p>
+      <div class="sig">
+        <div><b>44</b><i>首屏可见控件</i></div>
+        <div><b>44</b><i>Tab 才到第一件</i></div>
+        <div><b>4,120px</b><i>点选后展签在视口下方</i></div>
+        <div><b>64%</b><i>正文是 12–12.5px</i></div>
+        <div><b>13</b><i>条发现 · 3 P1 / 5 P2 / 5 P3</i></div>
+      </div>
+    </div>
+    <aside class="score" aria-label="综合得分 75.4 分，等级 B">
+      <div class="seal" aria-hidden="true"><div><b>已检</b><span>2027.01.01 · UXA</span></div></div>
+      <div class="tag-row">
+        <span class="kicker" style="margin:0">综合得分 · Composite</span>
+      </div>
+      <div class="big"><span class="num" style="font-family:var(--serif);font-variant-numeric:normal">75.4</span><small>/ 100</small></div>
+      <div class="grade"><b>B</b>成熟可用，动线待收</div>
+      <div class="ruler" aria-hidden="true">
+        <span class="fill" style="width:75.4%"></span><span class="pin" style="left:75.4%"></span>
+        <span class="scale"><i>0</i><i>20</i><i>40</i><i>60</i><i>80</i><i>100</i></span>
+      </div>
+      <div class="foot">
+        <span>八个维度加权·满分 100·只读体验审计</span>
+        <span class="num">2027-01-01</span>
+      </div>
+    </aside>
+  </section>
+
+  <div class="takes">
+    <article class="take t-green">
+      <span class="k">桌面 · 主循环顺手</span>
+      <h3>看一套到记一笔，只隔一个按钮。</h3>
+      <p>今日着此套、更替一套、自定搭配、分享卡排在同一行；记完 6 秒可撤销；入藏三步一屏完成，未填名字会拦下并聚焦；单件的六个动作常驻右栏，不用找。</p>
+    </article>
+    <article class="take">
+      <span class="k">移动端 · 动线断了一截</span>
+      <h3>点一件衣服，反馈在 4,120px 之外。</h3>
+      <p>390px 上点墙砖，页面不动、没有提示，展签在文档 y≈5,399；着此件、送洗、问衣橱、履历、影调、编目六个动作全在展签里。首屏还有 108px 高的筛选条排在 hero 前面。</p>
+    </article>
+    <article class="take t-red">
+      <span class="k">命名 · 两对近义词</span>
+      <h3>存档室 / 档案馆，图录 / 造型集。</h3>
+      <p>主导航两个入口只差一字，职责却一个是入藏、一个是回看；「图录」打开的弹窗标题叫「造型集」，旁边还有「搭配管理」。第一次用很难预测该点哪个。</p>
+    </article>
+    <article class="take">
+      <span class="k">密度 · 信息很满</span>
+      <h3>首屏 44 个可点的东西。</h3>
+      <p>顶栏 8、左栏 19、Hero 10、馆藏工具 5，三层入口同屏。视觉识别统一、字阶有性格，但第一眼缺一个唯一重点；承担解释的正文 64% 又是 12–12.5px。</p>
+    </article>
+  </div>
+
+  <!-- ================= 02 记分卡 ================= -->
+  <section id="score" class="sec">
+    <div class="sec-head">
+      <h2>记分卡 <em>Scorecard</em></h2>
+      <p>权重按「对日常体验的实际影响」分配：动线与架构合计 50%，反馈、可读与移动端合计 32%。</p>
+    </div>
+
+    <div class="sc" role="table" aria-label="八维度评分">
+      <div class="sc-row head" role="row"><span>维度</span><span>权重</span><span>相对水位</span><span style="text-align:right">得分</span><span>依据</span></div>
+
+      <div class="sc-row" role="row">
+        <div class="sc-d">第一印象与上手<small>First Impression</small></div>
+        <div class="sc-w">15%</div>
+        <div class="bar"><i style="width:72%"></i></div>
+        <div class="sc-s">7.2</div>
+        <div class="sc-n">首启有引导条、示例衣橱与说明；但示例没有出口、引导不可重看，首屏 44 个控件。</div>
+      </div>
+      <div class="sc-row" role="row">
+        <div class="sc-d">信息架构与命名<small>IA &amp; Naming</small></div>
+        <div class="sc-w">15%</div>
+        <div class="bar"><i style="width:68%"></i></div>
+        <div class="sc-s">6.8</div>
+        <div class="sc-n">三入口分区清楚、「更多」有副标题；两对近义命名；移动端筛选条排在内容之前。</div>
+      </div>
+      <div class="sc-row" role="row">
+        <div class="sc-d">核心任务动线<small>Core Flows</small></div>
+        <div class="sc-w">20%</div>
+        <div class="bar"><i style="width:78%"></i></div>
+        <div class="sc-s">7.8</div>
+        <div class="sc-n">桌面记一套 1 击、入藏 3 步、单件动作常驻；手机点选后无去向、AI 上身图未开启是死路。</div>
+      </div>
+      <div class="sc-row" role="row">
+        <div class="sc-d">反馈、状态与容错<small>Feedback</small></div>
+        <div class="sc-w">15%</div>
+        <div class="bar"><i style="width:80%"></i></div>
+        <div class="sc-s">8.0</div>
+        <div class="sc-n">撤销与确认覆盖多数删除，焦点归位、Esc 正常；0 结果展签不落空、清空收件箱无确认、主题无预览。</div>
+      </div>
+      <div class="sc-row" role="row">
+        <div class="sc-d">可读性与视觉层级<small>Hierarchy</small></div>
+        <div class="sc-w">10%</div>
+        <div class="bar"><i style="width:74%"></i></div>
+        <div class="sc-s">7.4</div>
+        <div class="sc-n">字阶与衬线体系鲜明；正文 64% 为 12–12.5px，首屏唯一重点不够。</div>
+      </div>
+      <div class="sc-row" role="row">
+        <div class="sc-d">一致性与文案<small>Voice</small></div>
+        <div class="sc-w">10%</div>
+        <div class="bar"><i style="width:82%"></i></div>
+        <div class="sc-s">8.2</div>
+        <div class="sc-n">口吻克制、具体，无恐吓式文案；命名与「0 件在藏」「今日着此套 / 此件」少量不齐。</div>
+      </div>
+      <div class="sc-row" role="row">
+        <div class="sc-d">无障碍与键盘<small>Accessibility</small></div>
+        <div class="sc-w">8%</div>
+        <div class="bar"><i style="width:86%"></i></div>
+        <div class="sc-s">8.6</div>
+        <div class="sc-n">焦点可见、陷阱与归位、skip link 落点正确、0 个无名控件；无 skip 时 44 次 Tab 才到第一件。</div>
+      </div>
+      <div class="sc-row" role="row">
+        <div class="sc-d">响应式与移动端<small>Mobile</small></div>
+        <div class="sc-w">7%</div>
+        <div class="bar"><i style="width:62%"></i></div>
+        <div class="sc-s">6.2</div>
+        <div class="sc-n">无横向溢出、44px 命中区、全屏弹窗；展签沉底、筛选前置、首启 toast 遮住主按钮。</div>
+      </div>
+    </div>
+
+    <div class="legend" style="margin-top:14px">
+      <span>加权 · 15%×7.2 + 15%×6.8 + 20%×7.8 + 15%×8.0 + 10%×7.4 + 10%×8.2 + 8%×8.6 + 7%×6.2</span>
+      <span class="num">= 75.4 / 100 · B</span>
+    </div>
+    <p style="font-size:13.5px;line-height:1.9;color:var(--ink-2);max-width:62em;margin:18px 0 0">怎么读这个分：75.4 不是「不好用」。桌面端单独看大约有 80–82 的水准——主循环、撤销、无障碍与视觉都扎实；把它拉下来的是两处：<b>移动端 6.2</b>（展签沉底、筛选前置、toast 遮挡）与<b>命名 / 架构 6.8</b>（两对近义入口、44 个首屏控件）。这两处都不需要重做架构：补一段移动端逻辑、统一八个字、删几档入口、把正文字号抬一档，分数就会回来。</p>
+  </section>
+
+  <!-- ================= 03 动线实测 ================= -->
+  <section id="flow" class="sec">
+    <div class="sec-head">
+      <h2>动线实测 <em>Measured Flows</em></h2>
+      <p>不是印象分：以下每行都是脚本在真实页面里量到的数值，桌面 1480×930、手机 390×844。</p>
+    </div>
+
+    <table class="tb" role="table" aria-label="动线实测数据">
+      <thead>
+        <tr><th>测量项</th><th>实测</th><th>判定</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td data-l="测量项">首屏可交互控件（桌面，关引导后）</td>
+          <td data-l="实测">44 个：顶栏 8 · 左栏索引 19（含 8 类别、4 待办、5 展区、2 管理）· Hero 10 · 馆藏工具 5 · 卡片 2。全页无名称的可见控件 0 个。</td>
+          <td data-l="判定"><span class="st warn"><i></i>偏密</span></td>
+        </tr>
+        <tr>
+          <td data-l="测量项">首屏唯一主按钮</td>
+          <td data-l="实测">「今日着此套 →」144×43，实心墨色，位于 hero-actions 第一位；更替一套 / 自定搭配 / 分享卡 32px 高同排。</td>
+          <td data-l="判定"><span class="st ok"><i></i>清楚</span></td>
+        </tr>
+        <tr>
+          <td data-l="测量项">手机首屏（390×844）</td>
+          <td data-l="实测">分类条 #catbar 高 108，占 y 109–217，11 个标签（含「洗护 2」）；hero 217–1289；馆藏 1289；墙 1610；展签 5,399。</td>
+          <td data-l="判定"><span class="st warn"><i></i>先筛后看</span></td>
+        </tr>
+        <tr>
+          <td data-l="测量项">键盘：无 skip 到第一件藏品</td>
+          <td data-l="实测">44 次 Tab；前 26 站全部有 2px 实线焦点环；左栏 19 个筛选先于 Hero。</td>
+          <td data-l="判定"><span class="st warn"><i></i>可接受</span></td>
+        </tr>
+        <tr>
+          <td data-l="测量项">键盘：跳过链接</td>
+          <td data-l="实测">Tab 第 1 站为「跳到馆藏」，Enter 后焦点落在第一张墙砖（top 121）。</td>
+          <td data-l="判定"><span class="st ok"><i></i>正确</span></td>
+        </tr>
+        <tr>
+          <td data-l="测量项">弹窗焦点管理</td>
+          <td data-l="实测">设置内连按 45 次 Tab 未跑出弹窗；Esc 关闭后焦点回到 #openSettings；标题、关闭钮均有 aria-label。</td>
+          <td data-l="判定"><span class="st ok"><i></i>正确</span></td>
+        </tr>
+        <tr>
+          <td data-l="测量项">默认滚动长度</td>
+          <td data-l="实测">设置 7.41 屏（12 分区）· 编目 2.98（7 分区）· 档案馆 2.46（5 页签）· 穿着志 4.56（月份折叠 + 跳转）。</td>
+          <td data-l="判定"><span class="st ok"><i></i>可跳，但长</span></td>
+        </tr>
+        <tr>
+          <td data-l="测量项">正文字号分布（首页）</td>
+          <td data-l="实测">12px 92 个、12.5px 42 个，合计 134 / 约 209（64%）；13px 17、14px 7、15px 16、16px 及以上约 14。对比度 AA 通过。</td>
+          <td data-l="判定"><span class="st warn"><i></i>偏小</span></td>
+        </tr>
+        <tr>
+          <td data-l="测量项">手机点选一件藏品</td>
+          <td data-l="实测">scrollY 1276 → 1276（不动）；展签 top 5,399，在视口下方 4,122px；选中态只多一行「• 当前展签」；卡片内无 button / a。</td>
+          <td data-l="判定"><span class="st bad"><i></i>断点</span></td>
+        </tr>
+        <tr>
+          <td data-l="测量项">手机首启 toast</td>
+          <td data-l="实测">toast (98,716) 195×94，盖住「今日着此件」(20,772) 135×46 约 38px，持续 3.8 秒；pointer-events:none 不挡点击但挡阅读。</td>
+          <td data-l="判定"><span class="st warn"><i></i>遮挡</span></td>
+        </tr>
+        <tr>
+          <td data-l="测量项">空态与未配置</td>
+          <td data-l="实测">搜索空态有解释 + CTA；AI 未配置明说「只展示本地核查」；扫码在浏览器标「预览演示 · 内存模拟」；年报空年有说明。</td>
+          <td data-l="判定"><span class="st ok"><i></i>诚实</span></td>
+        </tr>
+        <tr>
+          <td data-l="测量项">删除与撤销</td>
+          <td data-l="实测">永久删除 10 秒撤销并列影响清单；出藏可重新入藏；移出图录 / 愿望 / 护理记录 / 整天日志均有撤销；扫码「清空收件箱」无确认无撤销。</td>
+          <td data-l="判定"><span class="st ok"><i></i>大多数</span></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <figure class="fig wide" style="margin-top:26px">
+      <img src="screenshots/ux-01-firstrun.jpg" alt="桌面首启：引导条、示例衣橱 toast 与首屏层层入口">
+      <figcaption><b>图 1 · 首启桌面（1480×930）。</b>同屏可见：顶栏 5 个入口 + 提醒 + 设置、左栏 19 个筛选、hero 4 个功能胶囊、引导条 4 个链接、4 个动作、AI 上身图、下看馆藏与馆藏工具栏。引导条的「本周计划 / 图录 / 穿着志」与上方 hero 胶囊重复；底部 toast 覆盖首排墙砖。</figcaption>
+    </figure>
+
+    <div class="figs pair">
+      <figure class="fig">
+        <img src="screenshots/ux-03-mobile-home.jpg" alt="手机首屏：分类条排在 hero 之前，toast 盖住主按钮">
+        <figcaption><b>图 2 · 手机首屏（390×844）。</b>导航下第一眼是 11 个筛选标签（y 109–217），hero 从 217 才开始；首启 toast 正压在「今日着此件」上（3.8 秒）。</figcaption>
+      </figure>
+      <figure class="fig">
+        <img src="screenshots/ux-04-mobile-wall.jpg" alt="手机点选藏品后：仅多出当前展签一行小字，页面未滚动">
+        <figcaption><b>图 3 · 手机点选之后。</b>与点前相比只多了「• 当前展签」小字；展签本体在 4,122px 之外，六个动作都在那里。</figcaption>
+      </figure>
+    </div>
+
+    <figure class="fig wide" style="margin-top:22px">
+      <img src="screenshots/ux-02-search-empty.jpg" alt="搜索 0 结果：馆藏空态与右侧仍可操作的旧展签">
+      <figcaption><b>图 4 · 筛到 0 件时的桌面。</b>馆藏写「0 件在藏」并给出空态与「＋ 入藏一件」，右侧展签却仍是「驼色羊毛长大衣」，底部「今日着此件 →」照常可点；计数的措辞也像整个馆藏空了。</figcaption>
+    </figure>
+  </section>
+
+  <!-- ================= 04 体验发现 ================= -->
+  <section id="findings" class="sec">
+    <div class="sec-head">
+      <h2>体验发现 <em>Findings</em></h2>
+      <p>13 条：3 条 P1（阻断日常动线）、5 条 P2（明显降低效率或造成误解）、5 条 P3（打磨）。</p>
+    </div>
+
+    <!-- ---------- P1 ---------- -->
+    <p class="kicker" style="margin-top:4px">P1 · 先修 · 三条</p>
+
+    <div class="find p1">
+      <div class="rail"><span class="code">U-01</span><span class="stamp p1">P1</span></div>
+      <div>
+        <h3>手机上点开一件藏品，展签在 4,120px 之外</h3>
+        <p class="loc">位置 · <b>app/js/gallery.js</b>（selectItem / renderWall）· <b>app/styles.css</b>（≤820px 下 #labelPanel 排在 #wall 之后）· 见 图 3</p>
+        <p>在 390×844 的馆藏墙上，点第一张砖后 <code>state.selected</code> 变为 camel-coat，页面滚动位置仍是 1276；卡片内只有 span，没有一个 button / a，视觉反馈仅一行 11px 的「• 当前展签」。展签整块在文档 y≈5,399（视口下方 4,122px，约 4.9 屏），而着此件、送洗养护、问衣橱、履历、影调、编目六个动作只存在于展签里。桌面端右栏展签常驻，所以问题只在手机出现——恰恰是拍照入藏最常用的设备。</p>
+        <div class="ev"><b>实测</b>点砖前后 scrollY 均 1276；#labelPanel top 5,399（高 1,386）；labelVisible=false；#wall .tile 内 button / a 数量 0；而同一时刻桌面端点砖后右栏立即可见六个动作。</div>
+        <p class="sug"><b>建议</b>≤820px 下把展签做成点选后的底部抽屉（或选择后滚动到展签并把焦点移过去）：「点一张砖 → 展开这件」应当是同一个动作。退一步，至少在卡片底部放一枚明确的「看展签」次按钮，别把 4,122px 的滚动留给用户发现。</p>
+      </div>
+    </div>
+
+    <div class="find p1">
+      <div class="rail"><span class="code">U-02</span><span class="stamp p1">P1</span></div>
+      <div>
+        <h3>手机首屏先给筛选，再给内容</h3>
+        <p class="loc">位置 · <b>app/index.html</b>（.stage 内 #catbar 早于 #hero）· <b>app/js/gallery.js</b>（renderCatbar）· 见 图 2</p>
+        <p>390px 下 #catbar 紧贴主导航，从 y=109 开始、高 108，一屏里先看到 11 个标签：「全部 18 / 外套 4 / 针织 2 / 上装 2 / 下装 3 / 连衣裙 1 / 鞋履 3 / 配饰 3 / 洗护 2」。它筛选的是 y=1,610 的馆藏墙，中间隔着整个 hero（1,072px）；「洗护 2」还是待办类筛选，与类别混在一排。用户还没看到今天穿什么，先被要求选一类。</p>
+        <div class="ev"><b>实测</b>#catbar [top 109, h 108]、#hero [217, 1072]、#collection 1289、#wall 1610；左栏 #rail 在手机端 display:none，桌面端没有此问题。</div>
+        <p class="sug"><b>建议</b>移动端把 #catbar 移回 #collection 标题下方并改为 sticky，或折叠成「筛选 · 0」按钮；把「洗护」拆回待办区，不要和类别同列。首屏让 hero 直接开场。</p>
+      </div>
+    </div>
+
+    <div class="find p1">
+      <div class="rail"><span class="code">U-03</span><span class="stamp p1">P1</span></div>
+      <div>
+        <h3>示例衣橱进得去，出不来</h3>
+        <p class="loc">位置 · <b>app/js/store.js</b>（首启灌入 seed.json）· <b>app/app.js</b>（boot.firstRun 的 3.8 秒 toast）· <b>app/index.html#setDataSec</b>（无清空入口）</p>
+        <p>新用户第一次打开就得到 18 件带真实品牌、价格、130 天穿着记录与健康度的示例衣橱，说明只有首屏一条 3.8 秒的 toast。之后示例与真实藏品完全不可区分；设置「数据与备份」只有归档、备份、导入，没有「清空示例」或「重置衣橱」。想认真开始，只能逐件进编目点「永久删除」共 18 次（每次 10 秒撤销窗口）；不删，则健康度、闲置、年报、单次成本一直混着别人的衣服。</p>
+        <div class="ev"><b>实测</b>seed.json 18 件，无 sample 标记；全站界面里「示例」只出现于存档室「用示例原片试览」；settings.js 中「清空 / 重置 / 删除全部」0 处；数据分区只有归档 / 备份 / 恢复 / 检查。</div>
+        <p class="sug"><b>建议</b>首启改为二选一：「先看看示例衣橱」/「直接开始我的衣橱（空白）」；或在「数据与备份」顶部常驻「清空示例衣橱，从空白开始」（二次确认）。给 seed 写入 <code>isSample: true</code>，让一键清除不会误伤真实藏品。</p>
+      </div>
+    </div>
+
+    <!-- ---------- P2 ---------- -->
+    <p class="kicker" style="margin-top:34px">P2 · 明显降低效率或造成误解 · 五条</p>
+
+    <div class="find p2">
+      <div class="rail"><span class="code">U-04</span><span class="stamp p2">P2</span></div>
+      <div>
+        <h3>两对近义入口：存档室 / 档案馆，图录 / 造型集 / 搭配管理</h3>
+        <p class="loc">位置 · <b>app/index.html</b>（.nav 的两个 .nav-btn；.hero-pair 的两个按钮；lookbook 弹窗的 .modal-title）</p>
+        <p>主导航里「存档室」是拍照入藏，紧邻的「档案馆」是概览 / 编年 / 流转 / 洗护 / 入藏——只差一字，职责完全不同。Hero 的「图录」打开的弹窗标题却是「造型集 Lookbook」，旁边还有「搭配管理」（另一个弹窗）；「图录」按钮的 title 写「造型集 · 搭配册 · 翻看已收入图录的搭配」，一个功能三个名字。用户无法在点之前预测结果。</p>
+        <div class="ev"><b>实测</b>nav 文本为 衣橱 / 存档室 / 档案馆；弹窗标题为「造型集 Lookbook」「搭配管理 Look Manager」；词频：图录 47 次、造型集 7 次、搭配册 2 次、搭配管理 11 次、存档室 35 次、档案馆 28 次。</div>
+        <p class="sug"><b>建议</b>一对一名：lookbook 统一叫「图录」（去掉造型集 / 搭配册），「搭配管理」改「图录管理」或收进图录页的二级入口。顶层「存档室」可改名「入藏」或「入藏室」，「档案馆」留给回看与导出；若舍不得品牌词，至少在两者下方各加 4 字固定副标题区分。</p>
+      </div>
+    </div>
+
+    <div class="find p2">
+      <div class="rail"><span class="code">U-05</span><span class="stamp p2">P2</span></div>
+      <div>
+        <h3>首屏 44 个可点的东西，缺一个唯一重点</h3>
+        <p class="loc">位置 · <b>app/index.html</b>（masthead / #rail / #hero / .col-head）· 见 图 1</p>
+        <p>关掉引导后，1480×930 首屏有 44 个有名称的可交互控件：顶栏 8、左栏 19、Hero 10、馆藏工具 5、卡片 2。三层入口在抢注意力：顶栏 3 个主入口 + 更多 + 提醒 + 设置 + 入藏；左栏再把 8 类别、5 展区、4 待办与两个「管理」摆一遍；hero 里还有 4 个功能胶囊、4 个动作、AI 上身图与下看馆藏。「今日着此套」的位置和实心主按钮是对的，但同权重的字级入口太多，第一眼没有落点。</p>
+        <div class="ev"><b>实测</b>首屏可见控件 44（顶栏 8 / 左栏 19 / Hero 10 / 馆藏工具 5 / 其他 2）；左栏含 2 个「管理」入口常驻；手机首屏同样有 9 个控件 + 11 个筛选标签。</div>
+        <p class="sug"><b>建议</b>左栏把两个「管理」收进 hover / 更多，待办 4 项在没有逾期时折成一行摘要；hero 只留一个主 CTA 与一个次 CTA（「更替一套」），自定搭配 / 分享卡 / AI 上身图收进次级或下移。目标：首屏可见入口 ≤ 30，而且层级分得开。</p>
+      </div>
+    </div>
+
+    <div class="find p2">
+      <div class="rail"><span class="code">U-06</span><span class="stamp p2">P2</span></div>
+      <div>
+        <h3>承担解释的正文，64% 是 12–12.5px</h3>
+        <p class="loc">位置 · <b>app/styles.css</b>（#heroNote / #filterNote / .label-panel / .set-sec p 等）</p>
+        <p>首页可见文本元素里，12px 有 92 个、12.5px 有 42 个，合计 134 个（约 64%）。真正承担解释的内容——hero 说明（12.5px）、筛选提示（12.5px）、设置各分区说明（12.5px）、展签的材质与洗护详解——都挤在这一档。对比度与「≥12px」门禁都过了，但中文小字在 1080p 或 13 寸屏上，是「能读」与「好读」的差别。</p>
+        <div class="ev"><b>实测</b>12px 92 · 12.5px 42 · 13px 17 · 14px 7 · 15px 16；同时 a11y 门禁通过（AA 对比度、最小 12px）。</div>
+        <p class="sug"><b>建议</b>把说明性正文抬到 13.5–14px、行高 1.75–1.85，12px 只留给元信息、标签与脚注。先改 heroNote、filterNote、设置说明、展签详解四处；版面变长可由已有分区导航与折叠吸收。</p>
+      </div>
+    </div>
+
+    <div class="find p2">
+      <div class="rail"><span class="code">U-07</span><span class="stamp p2">P2</span></div>
+      <div>
+        <h3>「AI 上身图 ↗」没开启的时候，是条死路</h3>
+        <p class="loc">位置 · <b>app/js/gen.js</b>（openGenModal：toast 后 return）· <b>app/index.html#btnAiWear</b></p>
+        <p>未开启「穿搭生图」时，点击主视觉上很醒目的「AI 上身图 ↗」只会弹一条 toast：「穿搭生图未开启照片发送 · 到「设置 → 穿搭生图」开启后可用」，不打开设置、不定位分区。用户得自己猜入口在哪——它在设置 12 个分区里的第 6 个。按钮长在 hero 最贵的位置，却把下一步留给用户找。</p>
+        <div class="ev"><b>实测</b>点击 #btnAiWear 后无 .modal.is-open，仅 toast 文本；设置分区顺序：档案 / 环境 / 入藏默认 / 预算 / 智能造型 / 穿搭生图 / AI 记忆 / 抠图 / 数据备份 / 外观 / 快捷键 / 关于。</div>
+        <p class="sug"><b>建议</b>未配置时点击直接 <code>openSettings('setGenSec')</code> 滚到该分区，并附一句开通说明；或先弹两行说明框，按钮「去开启」。也可以让按钮在未开启时改文案为「开启 AI 上身图」。</p>
+      </div>
+    </div>
+
+    <div class="find p2">
+      <div class="rail"><span class="code">U-08</span><span class="stamp p2">P2</span></div>
+      <div>
+        <h3>筛到 0 件时，展签还停在旧藏品上而且能点</h3>
+        <p class="loc">位置 · <b>app/js/gallery.js</b>（renderWall 与 selectItem 独立）· <b>app/index.html#labelPanel</b> · 见 图 4</p>
+        <p>搜索「zzzz」后，馆藏头写「0 件在藏」，墙里是空态「这一格是空的」；但右栏展签仍完整展示「驼色羊毛长大衣」，「今日着此件 →」按钮照常可点。页面一边说没有东西，一边还能给被筛掉的那件记一次着装；桌面端右栏常驻，这个矛盾非常显眼。</p>
+        <div class="ev"><b>实测</b>zeroState = { labelTitle: '驼色羊毛长大衣', wearBtn: '今日着此件→', wearVisible: true, colCount: '0 件在藏' }；同一屏 23-search-empty 中左侧空态与右侧完整展签并存。</div>
+        <p class="sug"><b>建议</b>0 结果时让展签落到空态（「当前筛选下没有藏品」+ 清除筛选），并禁用 / 隐藏动作；或清空选中，等用户重新点选。别让一个不可见的对象仍然可操作。</p>
+      </div>
+    </div>
+
+    <!-- ---------- P3 ---------- -->
+    <p class="kicker" style="margin-top:34px">P3 · 打磨 · 五条</p>
+
+    <div class="find p3">
+      <div class="rail"><span class="code">U-09</span><span class="stamp p3">P3</span></div>
+      <div>
+        <h3>新手引导条和 hero 入口重复，而且关掉就回不来</h3>
+        <p class="loc">位置 · <b>app/index.html#guideBar</b> · <b>app/app.js</b>（setGuide / dismissGuide）· <b>app/js/store.js</b>（settings.guideDone）</p>
+        <p>引导条四个链接是本周计划 / 图录 / 穿着志 / 问衣橱，前三个就在上方约 230px 的 hero 胶囊里，只有「问衣橱」是新的。点「知道了」或任一入口后写入 guideDone，界面里没有任何地方可以重新打开；换机、清数据或误点之后，这个唯一的「新手引导」就永久消失。</p>
+        <div class="ev"><b>实测</b>guideDone 只在 app.js / store.js / p25 出现，settings.js 无「新手 / 引导」；首启截图（图 1）中引导条与 hero 胶囊同屏重复三处。</div>
+        <p class="sug"><b>建议</b>设置「快捷键」或「关于」加「重新查看新手引导」；引导条改为指向真正没暴露的入口（问衣橱 / 行囊 / 扫码传图）或高亮已有入口，而不是再印一套同名链接。</p>
+      </div>
+    </div>
+
+    <div class="find p3">
+      <div class="rail"><span class="code">U-10</span><span class="stamp p3">P3</span></div>
+      <div>
+        <h3>手机首启的 toast 压住主按钮 3.8 秒</h3>
+        <p class="loc">位置 · <b>app/app.js</b>（toast(..., 3800)）· <b>app/styles.css</b>（.toast 移动端定位）· 见 图 2</p>
+        <p>390×844 上，首启 toast 位于 (98,716)、195×94，正好盖住 hero 的「今日着此件」（20,772、135×46）。虽然 pointer-events:none 不拦点击，但第一屏第一动作的文字被压住 3.8 秒——新用户第一眼看到的主按钮是「被打码」的。</p>
+        <div class="ev"><b>实测</b>overlap=true；toast [98,716,195,94]，btnRecord [20,772,135,46]；elementFromPoint 仍命中 btnRecord；3.8 秒后 toast 透明度归 0。</div>
+        <p class="sug"><b>建议</b>移动端 toast 移到顶部（顶栏下方）或避开行动区；首启的示例说明改用页面内联一句，不要用会压在内容上的浮层。</p>
+      </div>
+    </div>
+
+    <div class="find p3">
+      <div class="rail"><span class="code">U-11</span><span class="stamp p3">P3</span></div>
+      <div>
+        <h3>切换外观主题看不到实时效果</h3>
+        <p class="loc">位置 · <b>app/js/settings.js</b>（data-theme-mode 只改 setDraft；保存时才 applyTheme）</p>
+        <p>设置-外观里点「夜览」，界面仍是象牙，只在提示行写「当前：夜览 · 墨色底 + 古铜 · 保存后应用」；要比较象牙 / 夜览 / 跟随系统，就得保存两次、回来两次。提示是诚实的，但体验上是多出来的往返。</p>
+        <div class="ev"><b>实测</b>点选后 aria-pressed 已切到「夜览 Night」，html[data-theme] 仍为 light；提示行「…保存后应用」；保存后为 night，未保存关闭则回滚为 light。</div>
+        <p class="sug"><b>建议</b>点选即临时应用（data-theme 跟随草稿），取消或关闭时回滚；或者直接即时生效、取消时还原。</p>
+      </div>
+    </div>
+
+    <div class="find p3">
+      <div class="rail"><span class="code">U-12</span><span class="stamp p3">P3</span></div>
+      <div>
+        <h3>「清空收件箱」一次点光，没有确认也没有撤销</h3>
+        <p class="loc">位置 · <b>app/js/scan.js</b>（scanClear）</p>
+        <p>收件箱里是手机刚传来、还没入藏的照片。点「清空收件箱」会逐张 scanDelete 并立即清空，无二次确认、无撤销 toast；而其它删除路径——永久删除、出藏、移出图录、愿望、护理记录、整天日志——都有 6–10 秒撤销或确认。这里是唯一一个「已经收到本地、但一键消失」的入口。</p>
+        <div class="ev"><b>实测</b>scanClear 无 undo；对比 gallery.js / edit.js / journal.js / archive.js 的 .toast-undo。收件箱为空时按钮不出现，但有照片时（最多 24 张）风险实在。</div>
+        <p class="sug"><b>建议</b>复用其它路径的「立即执行 + 6 秒撤销」，或像删除整天记录那样二次确认；至少 toast 写明清掉了几张。</p>
+      </div>
+    </div>
+
+    <div class="find p3">
+      <div class="rail"><span class="code">U-13</span><span class="stamp p3">P3</span></div>
+      <div>
+        <h3>「0 件在藏」读起来像整个衣橱空了</h3>
+        <p class="loc">位置 · <b>app/js/gallery.js</b>（#colCount 用筛选后计数）· <b>app/index.html#colCount</b> · 见 图 4</p>
+        <p>搜索或筛选到 0 时，标题旁写「0 件在藏」，左栏各计数也全部归零。但「在藏」在别处表示「未出藏」（出藏 / 重新入藏），这里其实是筛选结果。搜索打错一个字母就看到「0 件在藏」，会有一瞬间以为藏品没了或全被出藏。</p>
+        <div class="ev"><b>实测</b>搜索 zzzz：#colCount「0 件在藏」，左栏全部 00，实际在藏 18 件；空态文案同时提供「＋ 入藏一件」。</div>
+        <p class="sug"><b>建议</b>筛选态写「筛选结果 0 / 共 18 件」，或「没有符合条件的藏品（共 18 件在藏）」；筛选时在左栏计数旁标「筛选中」。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 05 做得好的 ================= -->
+  <section id="passes" class="sec">
+    <div class="sec-head">
+      <h2>做得好的 <em>What Works</em></h2>
+      <p>这六处不是客套：是审计里逐项验证过、值得在改动时别弄丢的东西。</p>
+    </div>
+
+    <div class="passes">
+      <div class="pass">
+        <span class="tick">✓</span>
+        <div>
+          <h4>日常主循环短且可回退</h4>
+          <p>「今日着此套 →」一键记录，toast 带 6 秒撤销；「今日已着 ✓」的禁用态让状态一眼可读；更替一套、自定搭配、分享卡顺手排在同一行。</p>
+        </div>
+      </div>
+      <div class="pass">
+        <span class="tick">✓</span>
+        <div>
+          <h4>危险动作大多有回头路</h4>
+          <p>永久删除先列影响（N 条日志 / 搭配）再 10 秒撤销；出藏可重新入藏；移出图录、愿望、护理记录、整天日志都有撤销；顾问动作先确认再执行。唯一例外是扫码清空收件箱（U-12）。</p>
+        </div>
+      </div>
+      <div class="pass">
+        <span class="tick">✓</span>
+        <div>
+          <h4>空态与「没配置」都写得诚实</h4>
+          <p>AI 未配置时明说只做本地核查、不假装智能；扫码在浏览器预览里标注演示地址与内存模拟；搜索空态解释原因并给出入藏入口；年报空年告诉你下一次出门再来看。</p>
+        </div>
+      </div>
+      <div class="pass">
+        <span class="tick">✓</span>
+        <div>
+          <h4>无障碍底子扎实</h4>
+          <p>可见控件 0 个没有名称；焦点环 2px 全程可见；设置内 45 次 Tab 不逃逸，Esc 后焦点归位；「跳到馆藏」Enter 后直接落在第一张砖；44px 触控、夜览、减动效、两条主题对比度 AA。</p>
+        </div>
+      </div>
+      <div class="pass">
+        <span class="tick">✓</span>
+        <div>
+          <h4>视觉识别统一而且克制</h4>
+          <p>衬线 + 无衬线 + 等宽三层字族，象牙纸底、细线、展签 / 编目 / 图录的博物馆语汇贯穿所有面板；没有渐变发光按钮，也没有套壳仪表盘。</p>
+        </div>
+      </div>
+      <div class="pass">
+        <span class="tick">✓</span>
+        <div>
+          <h4>前两批的架构修补确实生效</h4>
+          <p>「更多」5 项都有副标题、点「外观」直达设置对应分区；hero 四连文本收成两组成对胶囊；设置 12 分区导航会记住上次分区；编目 7 分区 + 页脚常驻出藏 / 删除；穿着志按月折叠并可跳月、可回编年日历。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 06 路线图 ================= -->
+  <section id="road" class="sec">
+    <div class="sec-head">
+      <h2>路线图 <em>Roadmap</em></h2>
+      <p>按「改动小、每天都遇到」排序。P1 三条都在移动端与首启，合计 1–2 人日。</p>
+    </div>
+
+    <div class="road">
+      <article class="leg">
+        <span class="when">第一腿 · First Fix</span>
+        <h3>把移动端断点接上</h3>
+        <span class="cost">约 1–2 人日 · 4 项</span>
+        <ul>
+          <li><b>U-01</b><span>手机点砖后展签抽屉 / 滚动进入视口；卡片加「看展签」</span></li>
+          <li><b>U-02</b><span>#catbar 移回馆藏标题下（sticky）或收成「筛选」；洗护拆回待办</span></li>
+          <li><b>U-10</b><span>移动端 toast 避让 hero 行动区；首启用内联说明</span></li>
+          <li><b>U-03</b><span>「清空示例衣橱，从空白开始」或首启二选一</span></li>
+        </ul>
+      </article>
+      <article class="leg">
+        <span class="when">第二腿 · Structure</span>
+        <h3>统一命名，收一收密度</h3>
+        <span class="cost">约 1.5–2.5 人日 · 5 项</span>
+        <ul>
+          <li><b>U-04</b><span>图录 / 图录管理一对一名；存档室与档案馆加固定副标题或改名</span></li>
+          <li><b>U-05</b><span>左栏管理入口收起、待办折叠；hero 只留一主一次</span></li>
+          <li><b>U-06</b><span>说明性正文抬到 13.5–14px；12px 只做元信息</span></li>
+          <li><b>U-07</b><span>AI 上身图未开启时直接跳 setGenSec 并解释</span></li>
+          <li><b>U-08</b><span>0 结果时展签落空态并禁用动作</span></li>
+        </ul>
+      </article>
+      <article class="leg">
+        <span class="when">第三腿 · Polish</span>
+        <h3>打磨到顺</h3>
+        <span class="cost">约 0.5–1 人日 · 4 项</span>
+        <ul>
+          <li><b>U-09</b><span>设置加「重新查看新手引导」；引导条改成新入口</span></li>
+          <li><b>U-11</b><span>外观主题点选即临时预览，取消回滚</span></li>
+          <li><b>U-12</b><span>清空收件箱加确认或 6 秒撤销并报张数</span></li>
+          <li><b>U-13</b><span>筛选态计数改为「筛选结果 0 / 共 18 件」</span></li>
+        </ul>
+      </article>
+    </div>
+    <p style="font-size:12.5px;color:var(--ink-3);line-height:1.8;margin-top:16px">验收建议（可并入下一份守护）：390px 点砖后展签进入视口或抽屉可见；首屏可见交互控件 ≤ 30；0 结果时展签无可用动作；未配置 AI 点「AI 上身图」落到 setGenSec；heroNote / 设置说明 / 展签详解正文 ≥ 13.5px；示例衣橱可一键清空且不影响真实藏品。</p>
+  </section>
+
+  <!-- ================= 07 方法与局限 ================= -->
+  <section id="method" class="sec">
+    <div class="sec-head">
+      <h2>方法与局限 <em>Method &amp; Limits</em></h2>
+      <p>只读：没有改动产品代码；报告里的数值都可在本机复测。</p>
+    </div>
+
+    <div class="method">
+      <div>
+        <h3>怎么做的</h3>
+        <p>用 Playwright 驱动本机 Chromium（headless）打开真实页面，分别在 1480×930 与 390×844 两个视口、象牙主题、默认减动效下运行。首次启动示例数据 18 件，日期为审计当日 2027-01-01，所有点击都走真实事件（Tab / Enter / 点击 / 关闭）。</p>
+        <p>取证覆盖 28 张截图（首页首启 / 关引导后 / 展签 / 更多菜单 / 设置 / 档案室 / 档案馆 / 编目 / 顾问 / 计划 / 穿着志 / 图录 / 年报 / 扫码 / 提醒 / 行囊 / 自定搭配 / 搭配管理 / 分享卡 / 放映 / 清单 / CSV 导入 / 搜索空态，以及手机 5 张），并对以下项目做了逐项量测：首屏可见控件数与分组、Tab 站数与焦点环、弹窗焦点陷阱与归位、各面板滚动屏数、字号分布、点击前后的滚动位置与元素矩形、toast 与按钮的几何重叠、筛选到 0 时的展签状态、未配置 AI 时的点击结果、主题选择的即时性。</p>
+        <p>结论按八维加权。同一现象若跨维度，只记在主要责任维度一次（例如手机展签只计核心动线，不再重复扣响应式）。</p>
+      </div>
+      <div>
+        <h3>事实与边界</h3>
+        <div class="factbox">
+          <dl>
+            <div><dt>版本</dt><dd>v0.14.0 工作区（未提交，含第三批与次级建议）</dd></div>
+            <div><dt>视口</dt><dd>桌面 <b>1480×930</b> · 手机 <b>390×844</b></dd></div>
+            <div><dt>环境</dt><dd>Windows · Chromium headless · 象牙主题 · reduced-motion</dd></div>
+            <div><dt>样本</dt><dd>首次启动示例库 <b>18 件</b>，130 天 337 件次记录</dd></div>
+            <div><dt>数据</dt><dd>28 张截图 + 5 份 JSON 量测，存于 <code>src-tauri/target/audit-shots/ux/</code> 与 <code>src-tauri/target/ux-metrics*.json</code>（不提交）</dd></div>
+            <div><dt>评分</dt><dd>审计员判断；权重按对日常使用的影响分配，满分 100</dd></div>
+          </dl>
+        </div>
+        <p class="limits">未覆盖：真人用户测试（无可用性样本）；真机触屏与手势（iOS / Android 浏览器）；真实 Tauri 窗口的无边框拖拽与系统 DPI 缩放；读屏器（NVDA / VoiceOver）实测；AI 的真实网络延迟与失败态（只审了未配置路径）；抠图质量的主观判断；长时间使用后的视觉疲劳；不同系统字体回退下的排版差异。这些项目若后续要补，建议先做 5 人×15 分钟的移动端可用性测试——U-01 与 U-02 的严重度会被真实用户直接验证。</p>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <span><b>衣橱 · MAISON WARDROBE</b> — 体验审计 · UXA-2027-01-01</span>
+    <span>只读审计 · 未改产品代码 · 2027.01.01</span>
+  </div>
+</footer>
+
+</body>
+</html>

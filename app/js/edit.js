@@ -13,6 +13,52 @@ const edit = {
 };
 const OUT_REASONS = ['出售', '转赠', '捐赠', '淘汰', '其他'];
 
+/* ---- 审计第二批（A-10）：编目分区锚点导航 ---- */
+const EDIT_NAV_ITEMS = [
+  ['edSecImg', '图像'], ['edSecBasic', '基本信息'], ['edSecValue', '价值'],
+  ['edSecPlace', '陈列'], ['edSecCare', '洗护'], ['edSecExtra', '细节'], ['edSecFlow', '流转与出藏']
+];
+const editNavEl = $('#editNav'), editBodyEl = $('#editBody');
+function renderEditNav() {
+  if (!editNavEl || editNavEl.childElementCount) return;
+  editNavEl.innerHTML = EDIT_NAV_ITEMS.map(([id, label]) => `<button type="button" class="modal-nav-btn" data-editnav="${id}">${label}</button>`).join('');
+}
+function editScrollToSec(id, smooth) {
+  const sec = id ? document.getElementById(id) : null;
+  if (!sec || !editBodyEl) return;
+  if (editBodyEl.scrollHeight > editBodyEl.clientHeight + 4) {
+    const y = Math.max(0, sec.getBoundingClientRect().top - editBodyEl.getBoundingClientRect().top + editBodyEl.scrollTop - 8);
+    editBodyEl.scrollTo({ top: y, behavior: smooth && !reduceMotion ? 'smooth' : 'auto' });
+  } else if (smooth) {
+    try { sec.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' }); } catch (_) { sec.scrollIntoView(); }
+  }
+}
+function syncEditNav(activeId) {
+  if (!editNavEl || !editBodyEl || !editModal.classList.contains('is-open')) return;
+  let cur = activeId || '';
+  if (!cur) {
+    const bodyTop = editBodyEl.getBoundingClientRect().top;
+    const secs = EDIT_NAV_ITEMS.map(([id]) => document.getElementById(id)).filter(Boolean);
+    if (!secs.length) return;
+    cur = secs[0].id;
+    secs.forEach(sec => { if (sec.getBoundingClientRect().top - bodyTop <= 30) cur = sec.id; });
+    if (editBodyEl.scrollHeight > editBodyEl.clientHeight + 4 && editBodyEl.scrollTop + editBodyEl.clientHeight >= editBodyEl.scrollHeight - 2) cur = secs[secs.length - 1].id;
+  }
+  $$('.modal-nav-btn', editNavEl).forEach(b => {
+    const on = b.dataset.editnav === cur;
+    b.classList.toggle('is-active', on);
+    if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+  });
+}
+if (editNavEl) editNavEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-editnav]');
+  if (!b) return;
+  editScrollToSec(b.dataset.editnav, true);
+  syncEditNav(b.dataset.editnav);
+});
+if (editBodyEl) editBodyEl.addEventListener('scroll', () => syncEditNav(), { passive: true });
+if (editModal) editModal.addEventListener('scroll', () => syncEditNav(), { passive: true });
+
 function fillSelect(sel, current) {
   sel.innerHTML = ROOMS.map(r => `<option value="${esc(r)}"${r === current ? ' selected' : ''}>${esc(r)}</option>`).join('');
   if (current && !ROOMS.includes(current)) {
@@ -24,8 +70,26 @@ function disarmDelete() {
   const b = $('#edDelete');
   if (!b) return;
   b.classList.remove('armed');
-  b.textContent = '删除这件藏品';
+  b.textContent = '永久删除';
   delete b.dataset.armed;
+  const impact = $('#edDeleteImpact');
+  if (impact) { impact.hidden = true; impact.textContent = ''; }
+}
+// 删除前的影响清单：会把哪些关联数据一起带走（A-01）
+function deleteImpact(id) {
+  const it = getItem(id);
+  if (!it) return { logs: 0, looks: 0, media: 0 };
+  const logs = (db.logs || []).filter(l => l && l.id === id).length;
+  const looks = (db.looks || []).filter(l => l && (l.pieces || []).includes(id)).length;
+  const media = [it.img, it.orig, ...((it.extras || []).map(x => x && x.img))].filter(n => n && /^u-/.test(n)).length;
+  return { logs, looks, media };
+}
+function edImpactText(imp) {
+  const parts = [];
+  if (imp.logs) parts.push(`${imp.logs} 条穿着记录`);
+  if (imp.looks) parts.push(`${imp.looks} 套搭配引用`);
+  if (imp.media) parts.push(`${imp.media} 个媒体文件`);
+  return parts.length ? `将同时移除 ${parts.join(' · ')}；10 秒内可撤销，撤销前不删除媒体` : '10 秒内可撤销；撤销前不删除媒体';
 }
 function disarmArchive() {
   clearTimeout(edit.archTimer);
@@ -80,6 +144,8 @@ function renderEditCare(it) {
   const logEl = $('#edCareLog');
   if (logEl) {
     const logs = Array.isArray(it.careLog) ? it.careLog : [];
+    const foldN = $('#edFoldCareLogN');
+    if (foldN) foldN.textContent = logs.length ? `${logs.length} 笔` : '暂无';
     const sum = careCostOf(it);
     const toggleEl = $('#edCareCostToggle');
     const detailEl = $('#edCareCostDetail');
@@ -122,6 +188,8 @@ function renderEditExtras(it) {
   const box = $('#edExtras');
   if (!box) return;
   const list = Array.isArray(it.extras) ? it.extras : [];
+  const foldN = $('#edFoldExtrasN');
+  if (foldN) foldN.textContent = list.length ? `${list.length} 张` : '暂无';
   box.innerHTML = list.length
     ? list.map((x, i) => `<div class="extra-thumb">
         <img src="${mediaUrl(x.img)}" alt="${esc(x.name || EXTRA_LABEL[x.kind] || '细节图')}" draggable="false">
@@ -168,6 +236,10 @@ function renderEditFlow(it) {
   const out = isOut(it);
   flowIn.hidden = out;
   flowOut.hidden = !out;
+  // 页脚固定动作随状态切换（A-10）：在藏 → 出藏；已出藏 → 重新入藏
+  const footArch = $('#edArchive'), footRein = $('#edReinstate');
+  if (footArch) footArch.hidden = out;
+  if (footRein) footRein.hidden = !out;
   if (out) {
     const recovery = Number(it.outPrice) > 0 ? ` · 回血 ${fmtPrice(it.outPrice)}` : '';
     const to = it.outTo ? ` → ${esc(it.outTo)}` : '';
@@ -188,7 +260,7 @@ function openEdit(item) {
   if (!item) return;
   edit.id = item.id; edit.cat = item.cat; edit.season = item.seasons;
   $('#editNo').textContent = `N° ${pad(item.no)} — 已着 ${item.wears} 次`;
-  $('#edThumb').innerHTML = `<img class="${fxCls(item)}" src="${mediaUrl(item.img)}" alt="">`;
+  $('#edThumb').innerHTML = isDraftItem(item) ? '<span class="ed-thumb-draft">待补图</span>' : `<img class="${fxCls(item)}" src="${mediaUrl(item.img)}" alt="">`;
   $('#edPreviewName').textContent = item.name;
   const pp = pricePairOf(item);
   const priceTxt = pp.paid > 0
@@ -221,10 +293,17 @@ function openEdit(item) {
   resetEditExtrasInput();
   renderEditCare(item);
   renderEditExtras(item);
+  // 护理记录 / 细节图折叠：短列表默认展开，长列表默认收起以减少默认高度（用户可随时点开）
+  const foldCare = $('#edFoldCareLog'), foldEx = $('#edFoldExtras');
+  if (foldCare) foldCare.open = (Array.isArray(item.careLog) ? item.careLog.length : 0) <= 3;
+  if (foldEx) foldEx.open = (Array.isArray(item.extras) ? item.extras.length : 0) <= 4;
   renderEditFlow(item);
   disarmDelete();
   if (typeof updateEditImageTools === 'function') updateEditImageTools(item);
+  renderEditNav();
+  if (editBodyEl) editBodyEl.scrollTop = 0;
   openModal(editModal);
+  requestAnimationFrame(() => { syncEditNav('edSecImg'); });
 }
 
 // 出藏：不删档案、原片、日志与搭配引用，仅标记为 out 并从展厅/推荐隐藏
@@ -276,20 +355,53 @@ function deleteItem(id) {
   const idx = db.items.findIndex(i => i.id === id);
   if (idx < 0) return;
   const it = db.items[idx];
+  const name = it.name;
   const names = [it.img, it.orig, ...((it.extras || []).map(x => x && x.img))].filter(n => n && /^u-/.test(n));
+  // 快照：用于 10 秒内撤销（条目原位、日志原位、搭配引用原位）
+  const removedLogs = [];
+  (db.logs || []).forEach((l, i) => { if (l && l.id === id) removedLogs.push({ i, l }); });
+  const removedPieces = [];
+  (db.looks || []).forEach((lk, li) => {
+    (lk.pieces || []).forEach((p, pi) => { if (p === id) removedPieces.push({ li, pi }); });
+  });
   db.items.splice(idx, 1);
-  db.logs = (db.logs || []).filter(l => l.id !== id);
+  db.logs = (db.logs || []).filter(l => l && l.id !== id);
   db.looks.forEach(l => { l.pieces = (l.pieces || []).filter(p => p !== id); });
-  if (state.selected === id) {
+  const wasSelected = state.selected === id;
+  if (wasSelected) {
     const next = db.items[Math.min(idx, db.items.length - 1)];
     state.selected = next ? next.id : null;
   }
-  if (names.length) api.deleteMedia(names).catch(() => {});
   saveDb();
   disarmDelete();
   closeModal(editModal);
   renderAll();
-  toast(`「<b>${esc(it.name)}</b>」已从馆藏移出`);
+  // 媒体延迟到撤销窗口结束后再清；窗口内点「撤销」则不删
+  let undone = false;
+  let mediaTimer = null;
+  if (names.length) mediaTimer = setTimeout(() => { if (!undone) api.deleteMedia(names).catch(() => {}); }, 10000);
+  toast(`「<b>${esc(name)}</b>」已永久删除 <button type="button" class="toast-undo" id="toastUndoDelete" aria-label="撤销永久删除，恢复藏品及其记录">撤销</button>`, 10000);
+  const undo = $('#toastUndoDelete');
+  if (undo) undo.addEventListener('click', () => {
+    if (undone) return;
+    undone = true;
+    clearTimeout(mediaTimer);
+    if (!db.items.some(x => x.id === id)) db.items.splice(Math.min(idx, db.items.length), 0, it);
+    removedPieces.sort((a, b) => a.li - b.li || a.pi - b.pi).forEach(({ li, pi }) => {
+      const lk = db.looks[li];
+      if (!lk) return;
+      if (!Array.isArray(lk.pieces)) lk.pieces = [];
+      if (!lk.pieces.includes(id)) lk.pieces.splice(Math.min(pi, lk.pieces.length), 0, id);
+    });
+    removedLogs.sort((a, b) => a.i - b.i).forEach(({ i, l }) => {
+      if (!Array.isArray(db.logs)) db.logs = [];
+      db.logs.splice(Math.min(i, db.logs.length), 0, l);
+    });
+    if (wasSelected || !state.selected) state.selected = id;
+    saveDb();
+    renderAll();
+    toast(`已撤销 · 「<b>${esc(name)}</b>」已恢复`);
+  });
 }
 
 $('#edCats').addEventListener('click', e => {
@@ -305,11 +417,14 @@ $('#edSeasons').addEventListener('click', e => {
 $('#edDelete').addEventListener('click', () => {
   const b = $('#edDelete');
   if (b.dataset.armed !== '1') {
+    const imp = deleteImpact(edit.id);
     b.dataset.armed = '1';
     b.classList.add('armed');
-    b.textContent = '再点一次，确认删除';
+    b.textContent = '再点一次，确认永久删除';
+    const note = $('#edDeleteImpact');
+    if (note) { note.textContent = edImpactText(imp); note.hidden = false; }
     clearTimeout(edit.armTimer);
-    edit.armTimer = setTimeout(disarmDelete, 3600);
+    edit.armTimer = setTimeout(disarmDelete, 6000);
     return;
   }
   deleteItem(edit.id);
